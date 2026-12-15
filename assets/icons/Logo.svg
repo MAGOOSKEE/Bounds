@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1080 1080">
+  <defs>
+    <style>
+      .cls-1{fill:url(#linear-gradient-1)}
+      .cls-2{fill:#ffffff;stroke:#ffffff;stroke-width:36;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+    <linearGradient id="linear-gradient-1" x1="1017.243" y1="1018.703" x2="44.514" y2="45.973" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbb03b"/>
+      <stop offset="1" stop-color="#d45e5a"/>
+    </linearGradient>
+  </defs>
+  <title>Artboard 1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M124.054 0 L955.946 0 C1024.459 0 1080 55.541 1080 124.054 L1080 955.946 C1080 1024.459 1024.459 1080 955.946 1080 L124.054 1080 C55.541 1080 0 1024.459 0 955.946 L0 124.054 C0 55.541 55.541 0 124.054 0 Z" class="cls-1"/>
+    <rect x="190" y="488.539" width="446.324" height="149.353" class="cls-2"/>
+    <path d="M736.711 488.539 L850.149 488.539 C884.223 488.539 911.846 516.161 911.846 550.235 L911.846 878.518 C911.846 912.592 884.223 940.215 850.149 940.215 L736.711 940.215 Z" class="cls-2"/>
+    <rect x="190" y="115.094" width="175.135" height="289.828" class="cls-2"/>
+    <rect x="190" y="790.862" width="446.324" height="149.353" class="cls-2"/>
+  </g>
+</svg>

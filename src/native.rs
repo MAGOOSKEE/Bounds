@@ -1,0 +1,346 @@
+//! Explorer's own desktop icon list: read item names/positions, move fenced items off-screen,
+//! and put everything back. Loose (unfenced) icons are never touched.
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+use windows::Win32::System::Memory::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Controls::LVITEMW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::model::data_dir;
+
+const LVM_GETITEMCOUNT: u32 = 0x1004;
+const LVM_SETITEMPOSITION: u32 = 0x100F;
+const LVM_GETITEMPOSITION: u32 = 0x1010;
+const LVM_GETITEMSPACING: u32 = 0x1033;
+const LVM_GETITEMTEXTW: u32 = 0x1073;
+const LVIF_TEXT: u32 = 1;
+const LVS_AUTOARRANGE: i32 = 0x0100;
+/// Hidden icons sit far to the right: Explorer clamps negative positions back onto the desktop.
+pub const OFFSCREEN: i32 = 30000;
+
+fn is_off(p: &POINT) -> bool {
+    p.x >= 20000 || p.x <= -5000
+}
+
+unsafe extern "system" fn find_defview_cb(hwnd: HWND, lp: LPARAM) -> windows::core::BOOL {
+    let found = unsafe { FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null()) };
+    if let Ok(dv) = found {
+        unsafe { *(lp.0 as *mut HWND) = dv };
+        return false.into();
+    }
+    true.into()
+}
+
+/// The shell's icon list view. Win11 24H2 keeps DefView under Progman; older builds use a WorkerW.
+pub fn listview() -> Option<HWND> {
+    unsafe {
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok()?;
+        let mut dv = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()).unwrap_or_default();
+        if dv.is_invalid() {
+            let _ = EnumWindows(Some(find_defview_cb), LPARAM(&mut dv as *mut HWND as isize));
+        }
+        if dv.is_invalid() {
+            return None;
+        }
+        FindWindowExW(Some(dv), None, w!("SysListView32"), PCWSTR::null()).ok()
+    }
+}
+
+/// A small buffer inside Explorer's process, used to pass structures to list view messages.
+struct Remote {
+    proc: HANDLE,
+    base: *mut c_void,
+}
+const BUF: usize = 1024;
+const OFF_POINT: usize = 128;
+const OFF_TEXT: usize = 256;
+
+impl Remote {
+    fn open(lv: HWND) -> Option<Remote> {
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(lv, Some(&mut pid));
+            let proc = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, false, pid).ok()?;
+            let base = VirtualAllocEx(proc, None, BUF, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if base.is_null() {
+                let _ = CloseHandle(proc);
+                return None;
+            }
+            Some(Remote { proc, base })
+        }
+    }
+    fn at(&self, off: usize) -> *mut c_void {
+        (self.base as usize + off) as *mut c_void
+    }
+}
+impl Drop for Remote {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = VirtualFreeEx(self.proc, self.base, 0, MEM_RELEASE);
+            let _ = CloseHandle(self.proc);
+        }
+    }
+}
+
+fn send(lv: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    let mut res = 0usize;
+    unsafe {
+        let _ = SendMessageTimeoutW(lv, msg, WPARAM(wp), LPARAM(lp), SMTO_ABORTIFHUNG, 2000, Some(&mut res));
+    }
+    res as isize
+}
+
+/// Every native icon as (display name, position), in list order.
+pub fn list() -> Vec<(String, POINT)> {
+    let mut out = vec![];
+    let Some(lv) = listview() else { return out };
+    let Some(r) = Remote::open(lv) else { return out };
+    let count = send(lv, LVM_GETITEMCOUNT, 0, 0).max(0) as usize;
+    for i in 0..count {
+        unsafe {
+            let item = LVITEMW { mask: windows::Win32::UI::Controls::LVIF_TEXT, iItem: i as i32, pszText: windows::core::PWSTR(r.at(OFF_TEXT) as *mut u16), cchTextMax: 260, ..Default::default() };
+            let _ = LVIF_TEXT;
+            let _ = WriteProcessMemory(r.proc, r.base, &item as *const _ as *const c_void, std::mem::size_of::<LVITEMW>(), None);
+            send(lv, LVM_GETITEMTEXTW, i, r.base as isize);
+            let mut text = [0u16; 260];
+            let _ = ReadProcessMemory(r.proc, r.at(OFF_TEXT), text.as_mut_ptr() as *mut c_void, 520, None);
+            let n = text.iter().position(|&c| c == 0).unwrap_or(0);
+            let name = String::from_utf16_lossy(&text[..n]);
+            send(lv, LVM_GETITEMPOSITION, i, r.at(OFF_POINT) as isize);
+            let mut p = POINT::default();
+            let _ = ReadProcessMemory(r.proc, r.at(OFF_POINT), &mut p as *mut _ as *mut c_void, std::mem::size_of::<POINT>(), None);
+            out.push((name, p));
+        }
+    }
+    out
+}
+
+pub fn set_pos(lv: HWND, index: usize, x: i32, y: i32) {
+    let lp = ((y as i16 as u16 as u32) << 16 | (x as i16 as u16 as u32)) as isize;
+    send(lv, LVM_SETITEMPOSITION, index, lp);
+}
+
+/// Cell size the desktop uses for large icons (pixels).
+pub fn spacing() -> (i32, i32) {
+    match listview() {
+        Some(lv) => {
+            let r = send(lv, LVM_GETITEMSPACING, 0, 0) as u32;
+            let (cx, cy) = ((r & 0xFFFF) as i32, (r >> 16) as i32);
+            if cx > 20 && cy > 20 { (cx, cy) } else { (100, 100) }
+        }
+        None => (100, 100),
+    }
+}
+
+fn pos_file() -> std::path::PathBuf {
+    data_dir().join("positions.txt")
+}
+
+const LVM_GETEXTENDEDLISTVIEWSTYLE: u32 = 0x1037;
+const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
+const LVS_EX_SNAPTOGRID: usize = 0x0008_0000;
+
+#[derive(Default, Clone, Copy)]
+pub struct Flags {
+    auto: bool,
+    snap: bool,
+}
+
+fn load_saved() -> (HashMap<String, (i32, i32)>, Flags) {
+    let mut m = HashMap::new();
+    let mut auto = Flags::default();
+    if let Ok(t) = std::fs::read_to_string(pos_file()) {
+        for l in t.lines() {
+            if l == "#autoarrange" {
+                auto.auto = true;
+                continue;
+            }
+            if l == "#snap" {
+                auto.snap = true;
+                continue;
+            }
+            let mut p = l.split('\t');
+            if let (Some(n), Some(x), Some(y)) = (p.next(), p.next(), p.next()) {
+                if let (Ok(x), Ok(y)) = (x.parse(), y.parse()) {
+                    m.insert(n.to_string(), (x, y));
+                }
+            }
+        }
+    }
+    (m, auto)
+}
+
+fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
+    if m.is_empty() && !f.auto && !f.snap {
+        let _ = std::fs::remove_file(pos_file());
+        return;
+    }
+    let mut s = String::new();
+    if f.auto {
+        s.push_str("#autoarrange\n");
+    }
+    if f.snap {
+        s.push_str("#snap\n");
+    }
+    for (n, (x, y)) in m {
+        s.push_str(&format!("{n}\t{x}\t{y}\n"));
+    }
+    let _ = std::fs::write(pos_file(), s);
+}
+
+/// Make the desktop match the fences: icons named in `fenced` go off-screen, all others are on-screen.
+pub fn sync(fenced: &HashSet<String>) {
+    let Some(lv) = listview() else { return };
+    let (mut saved, mut flags) = load_saved();
+    unsafe {
+        let style = GetWindowLongW(lv, GWL_STYLE);
+        if style & LVS_AUTOARRANGE != 0 && !fenced.is_empty() {
+            // Explorer will not keep an icon off-screen while auto-arrange is on.
+            SetWindowLongW(lv, GWL_STYLE, style & !LVS_AUTOARRANGE);
+            flags.auto = true;
+        }
+    }
+    if !fenced.is_empty() && send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
+        // "Align icons to grid" clamps every icon back onto the visible desktop.
+        send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, 0);
+        flags.snap = true;
+    }
+    for (i, (name, pos)) in list().into_iter().enumerate() {
+        let off = is_off(&pos);
+        if fenced.contains(&name) {
+            if !off {
+                saved.entry(name).or_insert((pos.x, pos.y));
+                set_pos(lv, i, OFFSCREEN, OFFSCREEN);
+            }
+        } else if off {
+            let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+            set_pos(lv, i, x, y);
+        }
+    }
+    write_saved(&saved, flags);
+}
+
+/// Put one icon (by display name) at a desktop position and forget it.
+pub fn place(name: &str, x: i32, y: i32) {
+    let Some(lv) = listview() else { return };
+    for (i, (n, _)) in list().into_iter().enumerate() {
+        if n == name {
+            set_pos(lv, i, x, y);
+        }
+    }
+}
+
+/// Undo everything: every off-screen icon returns, auto-arrange and visibility are restored.
+pub fn restore_all() {
+    let Some(lv) = listview() else { return };
+    let (mut saved, flags) = load_saved();
+    for (i, (name, pos)) in list().into_iter().enumerate() {
+        if is_off(&pos) {
+            let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+            set_pos(lv, i, x, y);
+        }
+    }
+    clear_alpha();
+    unsafe {
+        let _ = ShowWindow(lv, SW_SHOWNA);
+        if flags.auto {
+            let style = GetWindowLongW(lv, GWL_STYLE);
+            SetWindowLongW(lv, GWL_STYLE, style | LVS_AUTOARRANGE);
+        }
+        if flags.snap {
+            send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID as isize);
+        }
+    }
+    let _ = std::fs::remove_file(pos_file());
+}
+
+pub fn set_visible(visible: bool) {
+    if let Some(lv) = listview() {
+        unsafe {
+            let _ = ShowWindow(lv, if visible { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+}
+
+/// Diagnostics: (extended style bits, auto-arrange on).
+pub fn view_flags() -> (u32, bool) {
+    match listview() {
+        Some(lv) => unsafe { (send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as u32, GetWindowLongW(lv, GWL_STYLE) & LVS_AUTOARRANGE != 0) },
+        None => (0, false),
+    }
+}
+
+/// Is this screen point on a desktop icon or its label? (Used to tell a drag on empty desktop apart.)
+pub fn hit_icon(screen: POINT) -> bool {
+    let Some(lv) = listview() else { return false };
+    let Some(r) = Remote::open(lv) else { return false };
+    let mut c = screen;
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(lv, &mut c);
+        let info = windows::Win32::UI::Controls::LVHITTESTINFO { pt: c, ..Default::default() };
+        let _ = WriteProcessMemory(r.proc, r.base, &info as *const _ as *const c_void, std::mem::size_of_val(&info), None);
+        let mut res = 0usize;
+        // 0x1012 = LVM_HITTEST; short timeout so a stuck Explorer cannot stall the mouse.
+        let ok = SendMessageTimeoutW(lv, 0x1012, WPARAM(0), LPARAM(r.base as isize), SMTO_ABORTIFHUNG, 150, Some(&mut res));
+        ok.0 != 0 && (res as i32) >= 0
+    }
+}
+
+/// How many desktop icons are currently selected.
+pub fn selected_count() -> i32 {
+    match listview() {
+        Some(lv) => send(lv, 0x1032, 0, 0) as i32, // LVM_GETSELECTEDCOUNT
+        None => 0,
+    }
+}
+
+/// Positions of every icon that is currently on the desktop surface (not held in a fence).
+pub fn visible_positions() -> Vec<(String, i32, i32)> {
+    list().into_iter().filter(|(_, p)| !is_off(p)).map(|(n, p)| (n, p.x, p.y)).collect()
+}
+
+/// Put several icons (by display name) at desktop positions in one pass.
+pub fn place_many(items: &[(String, i32, i32)]) {
+    let Some(lv) = listview() else { return };
+    for (i, (n, _)) in list().into_iter().enumerate() {
+        if let Some((_, x, y)) = items.iter().find(|(m, _, _)| *m == n) {
+            set_pos(lv, i, *x, *y);
+        }
+    }
+}
+
+/// Fade the whole icon list (0 = invisible, 255 = normal) by making it a layered window.
+pub fn set_alpha(a: u8) {
+    let Some(lv) = listview() else { return };
+    unsafe {
+        let ex = GetWindowLongW(lv, GWL_EXSTYLE);
+        if ex & WS_EX_LAYERED.0 as i32 == 0 {
+            SetWindowLongW(lv, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as i32);
+        }
+        let _ = SetLayeredWindowAttributes(lv, COLORREF(0), a, LWA_ALPHA);
+    }
+}
+
+/// Back to an ordinary window.
+pub fn clear_alpha() {
+    let Some(lv) = listview() else { return };
+    unsafe {
+        let ex = GetWindowLongW(lv, GWL_EXSTYLE);
+        if ex & WS_EX_LAYERED.0 as i32 != 0 {
+            SetWindowLongW(lv, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as i32));
+        }
+    }
+}
+
+/// The display scaling the desktop's icon list is laid out at.
+pub fn dpi() -> i32 {
+    match listview() {
+        Some(lv) => (unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(lv) } as i32).max(96),
+        None => 96,
+    }
+}
