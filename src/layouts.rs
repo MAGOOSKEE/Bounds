@@ -1,4 +1,4 @@
-//! Saved layouts: the fences, the loose icon positions and the monitor set-up, with a preview
+//! Saved layouts: the bounds, the loose icon positions and the monitor set-up, with a preview
 //! image. Manual saves are kept until you delete them; automatic (daily) saves are pruned to a
 //! set number. Layouts made on one monitor set can be restored onto another.
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
 
-use crate::model::{self, data_dir, FenceData};
+use crate::model::{self, data_dir, BoundData};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -35,13 +35,13 @@ pub struct Meta {
     pub created: u64,
     pub signature: String,
     pub origin: (i32, i32),
-    pub fences: usize,
+    pub bounds: usize,
     pub mons: Vec<Mon>,
 }
 
 pub struct Loaded {
     pub meta: Meta,
-    pub fences: Vec<FenceData>,
+    pub bounds: Vec<BoundData>,
     pub icons: Vec<(String, i32, i32)>,
 }
 
@@ -110,11 +110,11 @@ fn config_path(sig: &str) -> PathBuf {
 }
 
 /// The newest layout remembered for this exact monitor set (written on every save).
-pub fn write_config(sig: &str, fences: &[FenceData]) {
-    let _ = std::fs::write(config_path(sig), model::to_text(fences));
+pub fn write_config(sig: &str, bounds: &[BoundData]) {
+    let _ = std::fs::write(config_path(sig), model::to_text(bounds));
 }
 
-pub fn read_config(sig: &str) -> Option<Vec<FenceData>> {
+pub fn read_config(sig: &str) -> Option<Vec<BoundData>> {
     std::fs::read_to_string(config_path(sig)).ok().map(|t| model::parse(&t))
 }
 
@@ -125,7 +125,7 @@ fn kind_str(k: Kind) -> &'static str {
 }
 
 fn meta_text(m: &Meta) -> String {
-    let mut s = format!("name={}\nkind={}\ncreated={}\nsignature={}\norigin={},{}\nfences={}\n", m.name.replace('\n', " "), kind_str(m.kind), m.created, m.signature, m.origin.0, m.origin.1, m.fences);
+    let mut s = format!("name={}\nkind={}\ncreated={}\nsignature={}\norigin={},{}\nbounds={}\n", m.name.replace('\n', " "), kind_str(m.kind), m.created, m.signature, m.origin.0, m.origin.1, m.bounds);
     for mo in &m.mons {
         s.push_str(&format!("mon={}|{}|{}|{}|{}|{}\n", mo.device, mo.rect.left, mo.rect.top, mo.rect.right, mo.rect.bottom, mo.primary as i32));
     }
@@ -133,7 +133,7 @@ fn meta_text(m: &Meta) -> String {
 }
 
 fn parse_meta(id: &str, t: &str) -> Meta {
-    let mut m = Meta { id: id.to_string(), name: id.to_string(), kind: Kind::Manual, created: 0, signature: String::new(), origin: (0, 0), fences: 0, mons: vec![] };
+    let mut m = Meta { id: id.to_string(), name: id.to_string(), kind: Kind::Manual, created: 0, signature: String::new(), origin: (0, 0), bounds: 0, mons: vec![] };
     for l in t.lines() {
         let Some((k, v)) = l.split_once('=') else { continue };
         match k {
@@ -146,7 +146,7 @@ fn parse_meta(id: &str, t: &str) -> Meta {
                     m.origin = (a.parse().unwrap_or(0), b.parse().unwrap_or(0));
                 }
             }
-            "fences" => m.fences = v.parse().unwrap_or(0),
+            "bounds" => m.bounds = v.parse().unwrap_or(0),
             "mon" => {
                 let p: Vec<&str> = v.split('|').collect();
                 if p.len() == 6 {
@@ -161,7 +161,7 @@ fn parse_meta(id: &str, t: &str) -> Meta {
 }
 
 /// Write a layout folder. `preview` is a bitmap to store as `preview.png`.
-pub fn write(meta: &Meta, fences: &[FenceData], icons: &[(String, i32, i32)], preview: Option<HBITMAP>) -> bool {
+pub fn write(meta: &Meta, bounds: &[BoundData], icons: &[(String, i32, i32)], preview: Option<HBITMAP>) -> bool {
     let dir = root().join(&meta.id);
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
@@ -171,7 +171,7 @@ pub fn write(meta: &Meta, fences: &[FenceData], icons: &[(String, i32, i32)], pr
         ic.push_str(&format!("{n}\t{x}\t{y}\n"));
     }
     let ok = std::fs::write(dir.join("meta.ini"), meta_text(meta)).is_ok()
-        && std::fs::write(dir.join("fences.ini"), model::to_text(fences)).is_ok()
+        && std::fs::write(dir.join("bounds.ini"), model::to_text(bounds)).is_ok()
         && std::fs::write(dir.join("icons.txt"), ic).is_ok();
     if let Some(bmp) = preview {
         save_image(bmp, &dir.join("preview.jpg"), true);
@@ -182,7 +182,7 @@ pub fn write(meta: &Meta, fences: &[FenceData], icons: &[(String, i32, i32)], pr
 pub fn read(id: &str) -> Option<Loaded> {
     let dir = root().join(id);
     let meta = parse_meta(id, &std::fs::read_to_string(dir.join("meta.ini")).ok()?);
-    let fences = model::parse(&std::fs::read_to_string(dir.join("fences.ini")).ok()?);
+    let bounds = model::parse(&std::fs::read_to_string(dir.join("bounds.ini")).ok()?);
     let mut icons = vec![];
     if let Ok(t) = std::fs::read_to_string(dir.join("icons.txt")) {
         for l in t.lines() {
@@ -194,7 +194,7 @@ pub fn read(id: &str) -> Option<Loaded> {
             }
         }
     }
-    Some(Loaded { meta, fences, icons })
+    Some(Loaded { meta, bounds, icons })
 }
 
 /// All saved layouts, newest first.
@@ -234,16 +234,16 @@ pub fn prune(keep: usize) -> usize {
 
 // ---------------------------------------------------------------- restoring onto other monitors
 
-/// Move fences saved on `saved` monitors so they land sensibly on the `now` monitors:
-/// each fence keeps its monitor (matched by device name, then by position in the list, else the
+/// Move bounds saved on `saved` monitors so they land sensibly on the `now` monitors:
+/// each bound keeps its monitor (matched by device name, then by position in the list, else the
 /// primary) and its proportional position on it.
-pub fn remap(fences: &mut [FenceData], meta: &Meta, now: &[Mon]) {
+pub fn remap(bounds: &mut [BoundData], meta: &Meta, now: &[Mon]) {
     if now.is_empty() || meta.mons.is_empty() || meta.signature == signature(now) {
         return;
     }
     let cur_origin = virtual_origin(now);
     let primary = now.iter().position(|m| m.primary).unwrap_or(0);
-    for d in fences.iter_mut() {
+    for d in bounds.iter_mut() {
         let (sx, sy) = (d.x + meta.origin.0, d.y + meta.origin.1);
         let (cx, cy) = (sx + d.w / 2, sy + d.h / 2);
         let si = meta.mons.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or(0);
@@ -373,6 +373,15 @@ pub fn rename(id: &str, name: &str) {
 
 /// Load an image file as a 32-bit bitmap: (bitmap, width, height).
 pub fn load_bitmap(path: &Path) -> Option<(HBITMAP, i32, i32)> {
+    load_with(path, &GUID_WICPixelFormat32bppBGR)
+}
+
+/// A picture with its transparency kept (premultiplied BGRA), for textures that overhang a bound.
+pub fn load_bitmap_alpha(path: &Path) -> Option<(HBITMAP, i32, i32)> {
+    load_with(path, &GUID_WICPixelFormat32bppPBGRA)
+}
+
+fn load_with(path: &Path, format: &windows::core::GUID) -> Option<(HBITMAP, i32, i32)> {
     let f = factory()?;
     let wp: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
@@ -381,7 +390,7 @@ pub fn load_bitmap(path: &Path) -> Option<(HBITMAP, i32, i32)> {
         let (mut w, mut h) = (0u32, 0u32);
         frame.GetSize(&mut w, &mut h).ok()?;
         let conv = f.CreateFormatConverter().ok()?;
-        conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        conv.Initialize(&frame, format, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
         let dc = GetDC(None);
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();

@@ -14,10 +14,28 @@ jobs:
         run: cargo test --release
       - name: Build
         run: cargo build --release
+      - name: Installer
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          .\scripts\build_installer.ps1
+      - name: Release notes
+        shell: pwsh
+        run: |
+          # The section of CHANGELOG.md for this version.
+          $v = '${{ github.ref_name }}'.TrimStart('v')
+          $text = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($v))\s*\r?\n(.*?)(?=^## |\z)")
+          $body = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Bounds $v" }
+          Set-Content notes.md ("## What's new`n`n" + $body + "`n`nDownload the setup program, or the two programs on their own (keep them in the same folder).")
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          name: Bounds ${{ github.ref_name }}
+          body_path: notes.md
+          fail_on_unmatched_files: false
           files: |
+            dist/*.exe
             target/release/bounds.exe
             target/release/bounds-settings.exe
-          generate_release_notes: true

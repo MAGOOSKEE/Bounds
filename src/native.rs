@@ -1,5 +1,5 @@
-//! Explorer's own desktop icon list: read item names/positions, move fenced items off-screen,
-//! and put everything back. Loose (unfenced) icons are never touched.
+//! Explorer's own desktop icon list: read item names/positions, move boundd items off-screen,
+//! and put everything back. Loose (unboundd) icons are never touched.
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 
@@ -125,16 +125,36 @@ pub fn set_pos(lv: HWND, index: usize, x: i32, y: i32) {
     send(lv, LVM_SETITEMPOSITION, index, lp);
 }
 
-/// Cell size the desktop uses for large icons (pixels).
+use std::sync::atomic::{AtomicI64, Ordering};
+
+static SPACING_CACHE: AtomicI64 = AtomicI64::new(0); // packed (cx, cy)
+static SPACING_AT: AtomicI64 = AtomicI64::new(0);
+static DPI_CACHE: AtomicI64 = AtomicI64::new(0);
+static DPI_AT: AtomicI64 = AtomicI64::new(0);
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Cell size the desktop uses for large icons (pixels). Cached for a few seconds, so painting and
+/// mouse handling do not keep asking Explorer.
 pub fn spacing() -> (i32, i32) {
-    match listview() {
+    let now = now_ms();
+    let cached = SPACING_CACHE.load(Ordering::Relaxed);
+    if cached != 0 && now - SPACING_AT.load(Ordering::Relaxed) < 4000 {
+        return ((cached >> 32) as i32, (cached & 0xFFFF_FFFF) as i32);
+    }
+    let fresh = match listview() {
         Some(lv) => {
             let r = send(lv, LVM_GETITEMSPACING, 0, 0) as u32;
             let (cx, cy) = ((r & 0xFFFF) as i32, (r >> 16) as i32);
             if cx > 20 && cy > 20 { (cx, cy) } else { (100, 100) }
         }
         None => (100, 100),
-    }
+    };
+    SPACING_CACHE.store(((fresh.0 as i64) << 32) | fresh.1 as i64, Ordering::Relaxed);
+    SPACING_AT.store(now, Ordering::Relaxed);
+    fresh
 }
 
 fn pos_file() -> std::path::PathBuf {
@@ -193,26 +213,26 @@ fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
     let _ = std::fs::write(pos_file(), s);
 }
 
-/// Make the desktop match the fences: icons named in `fenced` go off-screen, all others are on-screen.
-pub fn sync(fenced: &HashSet<String>) {
+/// Make the desktop match the bounds: icons named in `boundd` go off-screen, all others are on-screen.
+pub fn sync(boundd: &HashSet<String>) {
     let Some(lv) = listview() else { return };
     let (mut saved, mut flags) = load_saved();
     unsafe {
         let style = GetWindowLongW(lv, GWL_STYLE);
-        if style & LVS_AUTOARRANGE != 0 && !fenced.is_empty() {
+        if style & LVS_AUTOARRANGE != 0 && !boundd.is_empty() {
             // Explorer will not keep an icon off-screen while auto-arrange is on.
             SetWindowLongW(lv, GWL_STYLE, style & !LVS_AUTOARRANGE);
             flags.auto = true;
         }
     }
-    if !fenced.is_empty() && send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
+    if !boundd.is_empty() && send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
         // "Align icons to grid" clamps every icon back onto the visible desktop.
         send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, 0);
         flags.snap = true;
     }
     for (i, (name, pos)) in list().into_iter().enumerate() {
         let off = is_off(&pos);
-        if fenced.contains(&name) {
+        if boundd.contains(&name) {
             if !off {
                 saved.entry(name).or_insert((pos.x, pos.y));
                 set_pos(lv, i, OFFSCREEN, OFFSCREEN);
@@ -299,7 +319,7 @@ pub fn selected_count() -> i32 {
     }
 }
 
-/// Positions of every icon that is currently on the desktop surface (not held in a fence).
+/// Positions of every icon that is currently on the desktop surface (not held in a bound).
 pub fn visible_positions() -> Vec<(String, i32, i32)> {
     list().into_iter().filter(|(_, p)| !is_off(p)).map(|(n, p)| (n, p.x, p.y)).collect()
 }
@@ -337,10 +357,47 @@ pub fn clear_alpha() {
     }
 }
 
-/// The display scaling the desktop's icon list is laid out at.
+/// The display scaling the desktop's icon list is laid out at (cached for a few seconds).
 pub fn dpi() -> i32 {
-    match listview() {
+    let now = now_ms();
+    let c = DPI_CACHE.load(Ordering::Relaxed);
+    if c != 0 && now - DPI_AT.load(Ordering::Relaxed) < 4000 {
+        return c as i32;
+    }
+    let d = match listview() {
         Some(lv) => (unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(lv) } as i32).max(96),
         None => 96,
+    };
+    DPI_CACHE.store(d as i64, Ordering::Relaxed);
+    DPI_AT.store(now, Ordering::Relaxed);
+    d
+}
+
+/// Does a loose desktop icon sit inside this screen rectangle? Used so that a drag that swept over
+/// icons never offers to make a bound, whatever the list says about its selection.
+pub fn icon_in_rect(r: &RECT) -> bool {
+    let Some(lv) = listview() else { return false };
+    let mut o = POINT { x: 0, y: 0 };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(lv, &mut o);
+    }
+    let (cx, cy) = spacing();
+    let (iw, ih) = (cx * 2 / 3, cy * 2 / 3);
+    visible_positions().iter().any(|(_, x, y)| {
+        let l = o.x + x + (cx - iw) / 2;
+        let t = o.y + y + (cy - ih) / 3;
+        l < r.right && r.left < l + iw && t < r.bottom && r.top < t + ih
+    })
+}
+
+/// Give the desktop's icon list the keyboard focus and repaint it, so a fresh selection shows.
+pub fn focus_and_repaint() {
+    let Some(lv) = listview() else { return };
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        if GetFocus() != lv {
+            let _ = SetFocus(Some(lv));
+        }
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(lv), None, false);
     }
 }

@@ -42,7 +42,7 @@ fn task_xml(exe: &Path) -> String {
 }
 
 /// Start Bounds when you sign in. A scheduled task (not a Run entry) so there is no start-up
-/// delay, and it runs at above-normal priority so the fences are ready as the desktop appears.
+/// delay, and it runs at above-normal priority so the bounds are ready as the desktop appears.
 pub fn set_start_with_windows(on: bool, exe: &Path) {
     reg(&["delete", RUN_KEY, "/v", "Bounds", "/f"]); // an older install may have used this
     if on {
@@ -64,6 +64,17 @@ pub fn set_start_with_windows(on: bool, exe: &Path) {
     }
 }
 
+/// The Bounds logo as an `.ico` file in the data folder (written when missing or out of date).
+pub fn logo_file() -> std::path::PathBuf {
+    const ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo.ico"));
+    let p = crate::model::data_dir().join("logo.ico");
+    if std::fs::metadata(&p).map(|m| m.len() as usize).ok() != Some(ICO.len()) {
+        let _ = std::fs::create_dir_all(crate::model::data_dir());
+        let _ = std::fs::write(&p, ICO);
+    }
+    p
+}
+
 pub fn desktop_entry() -> bool {
     reg(&["query", MENU_KEY])
 }
@@ -74,7 +85,8 @@ pub fn set_desktop_entry(on: bool, exe: &Path) {
         let e = exe.display().to_string();
         reg(&["add", MENU_KEY, "/ve", "/d", "Configure Bounds", "/f"]);
         reg(&["add", MENU_KEY, "/v", "Position", "/d", "Top", "/f"]);
-        reg(&["add", MENU_KEY, "/v", "Icon", "/d", &format!("\"{e}\""), "/f"]);
+        // The logo as a file on a local drive: Explorer's menus will not show an icon from a network drive. No quotes: the menu does not read a quoted path.
+        reg(&["add", MENU_KEY, "/v", "Icon", "/d", &format!("{},0", logo_file().display()), "/f"]);
         reg(&["add", &format!(r"{MENU_KEY}\command"), "/ve", "/d", &format!("\"{e}\" --config"), "/f"]);
     } else {
         reg(&["delete", MENU_KEY, "/f"]);

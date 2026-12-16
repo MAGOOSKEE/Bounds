@@ -1,10 +1,12 @@
-//! Bounds: free desktop fences. Fenced items leave the desktop (their native icon is moved
+//! Bounds: free desktop bounds. Boundd items leave the desktop (their native icon is moved
 //! off-screen); every other icon stays a normal desktop icon. Everything is put back on exit.
 #![windows_subsystem = "windows"]
 
+mod comp;
 mod icons;
 mod native;
 
+use bounds_core::theme::{self, Theme};
 use bounds_core::{ipc, layouts, model, settings, update};
 
 use std::cell::{Cell, RefCell};
@@ -31,7 +33,7 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use model::{data_dir, FenceData};
+use model::{data_dir, BoundData};
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
@@ -39,8 +41,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
 
 // ---------------------------------------------------------------- styles
 
+/// What a bound looks like right now: a theme turned into drawing colours and options.
 struct Style {
-    name: &'static str,
     body: COLORREF,
     band: COLORREF,
     rule: COLORREF,
@@ -50,25 +52,96 @@ struct Style {
     sel_edge: COLORREF,
     tab: COLORREF,
     alpha: u8,
+    band_alpha: u8,
     shadow: bool,
     band_on_hover: bool,
     radius: i32,
-    outline: Option<COLORREF>,
+    outline: Option<(COLORREF, i32)>,
+    gradient: Option<(COLORREF, bool)>,
+    title_font: String,
+    title_size: i32,
+    title_bold: bool,
+    label_font: String,
+    label_size: i32,
+    title_italic: bool,
+    title_underline: bool,
+    label_bold: bool,
+    label_italic: bool,
+    label_underline: bool,
+    header: i32,
+    header_image: String,
+    header_fit: u8,
+    header_opacity: u8,
+    top_image: String,
+    top_height: i32,
+    top_over: i32,
+    top_mode: u8,
+    top_cap: i32,
+    top_cap_r: i32,
+    top_side: i32,
+    keep_hover: bool,
+    keep_buttons: bool,
+    buttons: bool,
+    image: String,
+    image_fit: u8,
+    image_opacity: u8,
 }
 
-const STYLES: [Style; 11] = [
-    Style { name: "Dark", body: rgb(0x15, 0x17, 0x1b), band: rgb(0x1f, 0x22, 0x29), rule: rgb(0x2f, 0x34, 0x3d), text: rgb(0xec, 0xee, 0xf1), dim: rgb(0x8a, 0x90, 0x9b), sel: rgb(0x1f, 0x3a, 0x63), sel_edge: rgb(0x3b, 0x8c, 0xff), tab: rgb(0x2f, 0x35, 0x40), alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: None },
-    Style { name: "Light", body: rgb(0xee, 0xf1, 0xf6), band: rgb(0xdc, 0xe2, 0xec), rule: rgb(0xc4, 0xcc, 0xda), text: rgb(0x18, 0x1c, 0x24), dim: rgb(0x6a, 0x72, 0x80), sel: rgb(0xb4, 0xd0, 0xfa), sel_edge: rgb(0x3b, 0x8c, 0xff), tab: rgb(0xf8, 0xfa, 0xfd), alpha: 228, shadow: false, band_on_hover: false, radius: 12, outline: None },
-    Style { name: "Solid", body: rgb(0x15, 0x17, 0x1b), band: rgb(0x24, 0x38, 0x5c), rule: rgb(0x3b, 0x8c, 0xff), text: rgb(0xec, 0xee, 0xf1), dim: rgb(0x9a, 0xa7, 0xbd), sel: rgb(0x1f, 0x3a, 0x63), sel_edge: rgb(0x3b, 0x8c, 0xff), tab: rgb(0x3b, 0x5f, 0x99), alpha: 255, shadow: true, band_on_hover: false, radius: 12, outline: None },
-    Style { name: "Glass", body: rgb(0x0e, 0x10, 0x14), band: rgb(0x1a, 0x1d, 0x23), rule: rgb(0x2a, 0x2e, 0x36), text: rgb(0xff, 0xff, 0xff), dim: rgb(0xb0, 0xb6, 0xc0), sel: rgb(0x2a, 0x4a, 0x7a), sel_edge: rgb(0x6a, 0xa8, 0xff), tab: rgb(0x2c, 0x31, 0x3b), alpha: 175, shadow: true, band_on_hover: true, radius: 12, outline: None },
-    Style { name: "Blue", body: rgb(0x12, 0x1e, 0x34), band: rgb(0x1e, 0x38, 0x64), rule: rgb(0x2c, 0x4e, 0x86), text: rgb(0xee, 0xf3, 0xfc), dim: rgb(0x8f, 0xa6, 0xc8), sel: rgb(0x2a, 0x4a, 0x7a), sel_edge: rgb(0x6a, 0xa8, 0xff), tab: rgb(0x2c, 0x4e, 0x86), alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: None },
-    Style { name: "Midnight", body: rgb(0x0a, 0x0c, 0x18), band: rgb(0x14, 0x1a, 0x34), rule: rgb(0x24, 0x30, 0x5c), text: rgb(0xe6, 0xea, 0xff), dim: rgb(0x7c, 0x88, 0xb8), sel: rgb(0x22, 0x30, 0x66), sel_edge: rgb(0x7a, 0x8c, 0xff), tab: rgb(0x24, 0x30, 0x5c), alpha: 232, shadow: true, band_on_hover: false, radius: 10, outline: Some(rgb(0x2a, 0x38, 0x70)) },
-    Style { name: "Forest", body: rgb(0x10, 0x1e, 0x18), band: rgb(0x18, 0x34, 0x26), rule: rgb(0x28, 0x50, 0x3c), text: rgb(0xe6, 0xf4, 0xec), dim: rgb(0x86, 0xa8, 0x96), sel: rgb(0x22, 0x56, 0x3a), sel_edge: rgb(0x3d, 0xdc, 0x84), tab: rgb(0x28, 0x50, 0x3c), alpha: 232, shadow: true, band_on_hover: false, radius: 12, outline: None },
-    Style { name: "Sunset", body: rgb(0x22, 0x14, 0x1c), band: rgb(0x4a, 0x22, 0x2c), rule: rgb(0x70, 0x34, 0x3c), text: rgb(0xff, 0xec, 0xe2), dim: rgb(0xc8, 0x9c, 0x94), sel: rgb(0x78, 0x34, 0x38), sel_edge: rgb(0xfb, 0xb0, 0x3b), tab: rgb(0x70, 0x34, 0x3c), alpha: 232, shadow: true, band_on_hover: false, radius: 14, outline: None },
-    Style { name: "Paper", body: rgb(0xfa, 0xf7, 0xf0), band: rgb(0xec, 0xe6, 0xd8), rule: rgb(0xd6, 0xcc, 0xb4), text: rgb(0x28, 0x24, 0x1e), dim: rgb(0x80, 0x76, 0x64), sel: rgb(0xe0, 0xd6, 0xbc), sel_edge: rgb(0xb4, 0x96, 0x5a), tab: rgb(0xf4, 0xee, 0xe0), alpha: 240, shadow: false, band_on_hover: false, radius: 6, outline: Some(rgb(0xd6, 0xcc, 0xb4)) },
-    Style { name: "Outline", body: rgb(0x0c, 0x0e, 0x12), band: rgb(0x16, 0x19, 0x1f), rule: rgb(0x78, 0x80, 0x8c), text: rgb(0xff, 0xff, 0xff), dim: rgb(0xb0, 0xb6, 0xc0), sel: rgb(0x2a, 0x32, 0x44), sel_edge: rgb(0xcc, 0xd4, 0xe0), tab: rgb(0x24, 0x28, 0x32), alpha: 150, shadow: true, band_on_hover: true, radius: 14, outline: Some(rgb(0x78, 0x80, 0x8c)) },
-    Style { name: "Mono", body: rgb(0x1c, 0x1c, 0x1c), band: rgb(0x2c, 0x2c, 0x2c), rule: rgb(0x40, 0x40, 0x40), text: rgb(0xea, 0xea, 0xea), dim: rgb(0x90, 0x90, 0x90), sel: rgb(0x44, 0x44, 0x44), sel_edge: rgb(0xcc, 0xcc, 0xcc), tab: rgb(0x3c, 0x3c, 0x3c), alpha: 238, shadow: true, band_on_hover: false, radius: 4, outline: None },
-];
+fn colorref(c: u32) -> COLORREF {
+    rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+fn style_from(t: &Theme) -> Style {
+    Style {
+        body: colorref(t.body),
+        band: colorref(t.band),
+        rule: colorref(t.solid(2)),
+        text: colorref(t.solid(3)),
+        dim: colorref(t.solid(4)),
+        sel: colorref(t.solid(5)),
+        sel_edge: colorref(t.solid(6)),
+        tab: colorref(t.solid(7)),
+        alpha: (t.alpha as u32 * t.opac[0] as u32 / 255) as u8,
+        band_alpha: (t.alpha as u32 * t.opac[1] as u32 / 255) as u8,
+        shadow: t.shadow,
+        band_on_hover: t.band_on_hover,
+        radius: t.radius,
+        outline: t.outline.then(|| (colorref(t.solid(8)), t.outline_width)),
+        gradient: t.gradient.then(|| (colorref(t.solid(9)), t.gradient_horizontal)),
+        title_font: t.title_font.clone(),
+        title_size: t.title_size,
+        title_bold: t.title_bold,
+        label_font: t.label_font.clone(),
+        label_size: t.label_size,
+        title_italic: t.title_italic,
+        title_underline: t.title_underline,
+        label_bold: t.label_bold,
+        label_italic: t.label_italic,
+        label_underline: t.label_underline,
+        header: t.header_h,
+        header_image: t.header_image.clone(),
+        header_fit: t.header_fit,
+        header_opacity: t.header_opacity,
+        top_image: t.top_image.clone(),
+        top_height: t.top_height,
+        top_over: t.top_over.min(t.top_height),
+        top_mode: t.top_mode,
+        top_cap: t.top_cap,
+        top_cap_r: if t.top_cap_r > 0 { t.top_cap_r } else { t.top_cap },
+        top_side: t.top_side,
+        keep_hover: t.keep_hover,
+        keep_buttons: t.keep_buttons,
+        buttons: t.buttons,
+        image: t.image.clone(),
+        image_fit: t.image_fit,
+        image_opacity: t.image_opacity,
+    }
+}
+
+/// The look for a theme id (falling back to the first built-in theme if it has gone).
+fn style_of(a: &App, id: &str) -> Style {
+    a.themes.iter().find(|t| t.id == id).or_else(|| a.themes.first()).map(style_from).unwrap_or_else(|| style_from(&Theme::builtins()[0]))
+}
 
 // ---------------------------------------------------------------- items
 
@@ -321,12 +394,13 @@ struct Win {
 }
 
 struct App {
-    data: Vec<FenceData>,
+    data: Vec<BoundData>,
     wins: Vec<Win>,
     desk: Vec<Item>,
     title_font: HFONT,
     label_font: HFONT,
     fonts: Vec<(i32, HFONT, HFONT)>,
+    themes: Vec<Theme>,
     max_dpi: i32,
     icon_px: i32,
     quick_hidden: bool,
@@ -353,7 +427,7 @@ const WM_EDIT_COMMIT: u32 = WM_APP + 10;
 const WM_EDIT_CANCEL: u32 = WM_APP + 11;
 const T_RELOAD: usize = 1;
 const T_ANIM: usize = 77;
-const REVEAL_MS: f32 = 170.0;
+static ROLL_MS: AtomicU32 = AtomicU32::new(400);
 const HK_QUICKHIDE: i32 = 1;
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -399,10 +473,189 @@ fn client(hwnd: HWND) -> RECT {
     r
 }
 
+const WM_PRESENT: u32 = WM_APP + 30;
+const WM_OUTSIDE_CLICK: u32 = WM_APP + 14;
+static FADE: AtomicU32 = AtomicU32::new(255);
+static USE_COMP: AtomicBool = AtomicBool::new(false);
+
+/// Draw through DirectComposition? Only when the desktop window has no redirection bitmap
+/// (Windows 11 24H2 and later): there a per-pixel layered child never shows, elsewhere it does.
+fn use_comp() -> bool {
+    USE_COMP.load(Ordering::Relaxed)
+}
+
+fn decide_renderer(parent: HWND) {
+    let noredir = unsafe { GetWindowLongW(parent, GWL_EXSTYLE) } & 0x0020_0000 != 0;
+    let on = (noredir || std::env::var_os("BOUNDS_FORCE_DCOMP").is_some()) && comp::available();
+    USE_COMP.store(on, Ordering::Relaxed);
+    log(&format!("renderer: {}", if on { "DirectComposition" } else { "layered window" }));
+}
+thread_local! {
+    static BG_ONLY: Cell<bool> = const { Cell::new(false) };
+    static SURF: RefCell<std::collections::HashMap<isize, (HDC, HBITMAP, i32, i32)>> = RefCell::new(std::collections::HashMap::new());
+    static PENDING: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+}
+
+/// Ask for a redraw of a bound (coalesced; done on the next message loop turn).
 fn invalidate(hwnd: HWND) {
-    unsafe {
-        let _ = InvalidateRect(Some(hwnd), None, false);
+    let first = PENDING.with(|p| p.borrow_mut().insert(hwnd.0 as isize));
+    if first {
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_PRESENT, WPARAM(0), LPARAM(0));
+        }
     }
+}
+
+fn drop_surface(hwnd: HWND) {
+    if let Some((dc, bmp, ..)) = SURF.with(|s| s.borrow_mut().remove(&(hwnd.0 as isize))) {
+        unsafe {
+            let _ = DeleteDC(dc);
+            let _ = DeleteObject(bmp.into());
+        }
+    }
+}
+
+fn push_surface(hwnd: HWND, dc: HDC, w: i32, h: i32) {
+    unsafe {
+        let screen = GetDC(None);
+        let own = WIN_OP.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()).unwrap_or(1.0);
+        let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: (FADE.load(Ordering::Relaxed).min(255) as f32 * own) as u8, AlphaFormat: 1 };
+        let size = SIZE { cx: w, cy: h };
+        let src = POINT { x: 0, y: 0 };
+        if let Err(e) = UpdateLayeredWindow(hwnd, Some(screen), None, Some(&size), Some(dc), Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA) {
+            log(&format!("UpdateLayeredWindow failed: {e}"));
+        }
+        ReleaseDC(None, screen);
+    }
+}
+
+thread_local! { static WIN_OP: RefCell<std::collections::HashMap<isize, f32>> = RefCell::new(std::collections::HashMap::new()); }
+
+/// One bound's own strength (0 to 1), on top of the whole-desktop fade.
+fn set_window_opacity(h: HWND, v: f32) {
+    let v = v.clamp(0.0, 1.0);
+    WIN_OP.with(|m| {
+        if v >= 1.0 {
+            m.borrow_mut().remove(&(h.0 as isize));
+        } else {
+            m.borrow_mut().insert(h.0 as isize, v);
+        }
+    });
+    if use_comp() {
+        comp::set_opacity(h, v);
+    } else if let Some((dc, w, hh)) = SURF.with(|s| s.borrow().get(&(h.0 as isize)).map(|v| (v.0, v.2, v.3))) {
+        push_surface(h, dc, w, hh);
+    }
+}
+
+/// Whole-desktop fade (quick hide): re-show every bound's last picture at a new strength.
+fn set_fade(v: u32) {
+    FADE.store(v.min(255), Ordering::Relaxed);
+    comp::fade(v.min(255) as f32 / 255.0);
+    let all: Vec<(isize, HDC, i32, i32)> = SURF.with(|s| s.borrow().iter().map(|(k, v)| (*k, v.0, v.2, v.3)).collect());
+    for (k, dc, w, h) in all {
+        push_surface(HWND(k as *mut c_void), dc, w, h);
+    }
+}
+
+/// Draw a bound into a picture with per-pixel opacity: the background has the theme's
+/// transparency, everything drawn on it (icons, text, highlights, outline) stays fully solid.
+/// A bound's picture with per-pixel opacity (premultiplied BGRA): a DC holding it, its bitmap and
+/// its pixels. The background has the theme's transparency; everything drawn on it stays solid.
+unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
+    unsafe {
+        let (w, h) = (cr.right, cr.bottom);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let (a_body, a_band, title_h, band, radius) = app(|a| {
+            let wi = win_index(a, hwnd)?;
+            let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
+            let st = style_of(a, &leader.theme);
+            let title_h = lay(hwnd, cr, false, native::spacing(), a.icon_px).title_h;
+            let band = !st.band_on_hover || a.wins[wi].hover_win || st.keep_hover;
+            Some((st.alpha.max(2), st.band_alpha.max(2), title_h, band, st.radius))
+        })
+        .flatten()?;
+        let screen = GetDC(None);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let (mut b1, mut b0) = (std::ptr::null_mut::<c_void>(), std::ptr::null_mut::<c_void>());
+        let d1 = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut b1, None, 0).unwrap_or_default();
+        let d0 = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut b0, None, 0).unwrap_or_default();
+        if d1.is_invalid() || d0.is_invalid() || b1.is_null() || b0.is_null() {
+            ReleaseDC(None, screen);
+            return None;
+        }
+        let (m1, m0) = (CreateCompatibleDC(Some(screen)), CreateCompatibleDC(Some(screen)));
+        ReleaseDC(None, screen);
+        SelectObject(m1, d1.into());
+        let o0 = SelectObject(m0, d0.into());
+        render(hwnd, m1, cr);
+        BG_ONLY.with(|b| b.set(true));
+        render(hwnd, m0, cr);
+        BG_ONLY.with(|b| b.set(false));
+        let _ = GdiFlush();
+        let n = (w * h) as usize;
+        let p1 = std::slice::from_raw_parts_mut(b1 as *mut u32, n);
+        let p0 = std::slice::from_raw_parts(b0 as *const u32, n);
+        for y in 0..h as usize {
+            let surf = if band && (y as i32) < title_h { a_band } else { a_body } as u32;
+            for x in 0..w as usize {
+                let i = y * w as usize + x;
+                let c = p1[i];
+                let a = if (c ^ p0[i]) & 0x00FF_FFFF == 0 { surf } else { 255 };
+                let pm = |sh: u32| ((((c >> sh) & 0xFF) * a + 127) / 255) << sh;
+                p1[i] = (a << 24) | pm(16) | pm(8) | pm(0);
+            }
+        }
+        SelectObject(m0, o0);
+        let _ = DeleteDC(m0);
+        let _ = DeleteObject(d0.into());
+        // Round the corners in the picture itself (a composition visual ignores the window region).
+        let rad = radius * dpi_of(hwnd) / 96 / 2;
+        if rad > 0 {
+            let (wu, hu) = (w as usize, h as usize);
+            for cy in 0..(rad as usize).min(hu) {
+                for cx in 0..(rad as usize).min(wu) {
+                    let dx = rad as f32 - cx as f32 - 0.5;
+                    let dy = rad as f32 - cy as f32 - 0.5;
+                    let d = (dx * dx + dy * dy).sqrt() - rad as f32;
+                    if d > -1.0 {
+                        let keep = (-d).clamp(0.0, 1.0);
+                        for (x, y) in [(cx, cy), (wu - 1 - cx, cy), (cx, hu - 1 - cy), (wu - 1 - cx, hu - 1 - cy)] {
+                            let i = y * wu + x;
+                            let c = p1[i];
+                            let sc = |sh: u32| ((((c >> sh) & 0xFF) as f32 * keep) as u32) << sh;
+                            p1[i] = sc(24) | sc(16) | sc(8) | sc(0);
+                        }
+                    }
+                }
+            }
+        }
+        Some((m1, d1, b1 as *mut u32))
+    }
+}
+
+/// Draw a bound and show it (composition visual, or per-pixel layered window).
+fn present(hwnd: HWND) {
+    PENDING.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize)));
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        let cr = client(hwnd);
+        let (w, h) = (cr.right, cr.bottom);
+        let Some((m1, d1, bits)) = compose(hwnd, &cr) else { return };
+        if use_comp() && comp::show(hwnd, std::slice::from_raw_parts(bits, (w * h) as usize), w, h) {
+            let _ = DeleteDC(m1);
+            let _ = DeleteObject(d1.into());
+        } else {
+            push_surface(hwnd, m1, w, h);
+            drop_surface(hwnd);
+            SURF.with(|s| s.borrow_mut().insert(hwnd.0 as isize, (m1, d1, w, h)));
+        }
+    }
+    deco_update(hwnd);
 }
 
 fn rect_in_parent(hwnd: HWND) -> RECT {
@@ -432,10 +685,17 @@ struct Lay {
     sb: i32,
 }
 
+thread_local! { static HEADER_H: RefCell<std::collections::HashMap<isize, i32>> = RefCell::new(std::collections::HashMap::new()); }
+
+/// Title bar height (at 100% scaling) for a bound window.
+fn header96(hwnd: HWND) -> i32 {
+    HEADER_H.with(|h| h.borrow().get(&(hwnd.0 as isize)).copied()).unwrap_or(28)
+}
+
 fn lay(hwnd: HWND, cr: &RECT, portal: bool, cell: (i32, i32), icon_px: i32) -> Lay {
     let dpi = dpi_of(hwnd);
     let s = |v: i32| v * dpi / 96;
-    let title_h = s(28);
+    let title_h = s(header96(hwnd));
     let b = s(4);
     // The desktop's icon cell is in its own scaling; follow this monitor's.
     let nd = native::dpi().max(1);
@@ -453,7 +713,7 @@ fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
 }
 
 fn cols_of(l: &Lay, cr: &RECT) -> i32 {
-    ((cr.right - 2 * l.pad - l.sb) / l.cw).max(1)
+    ((cr.right - 2 * l.pad) / l.cw).max(1)
 }
 
 fn item_rect(l: &Lay, cr: &RECT, scroll: i32, i: usize) -> RECT {
@@ -513,7 +773,7 @@ fn resize_zone(l: &Lay, cr: &RECT, rolled: bool, x: i32, y: i32) -> u8 {
 
 // ---------------------------------------------------------------- app logic
 
-fn fenced_display_names(a: &App) -> HashSet<String> {
+fn boundd_display_names(a: &App) -> HashSet<String> {
     let mut set = HashSet::new();
     for d in a.data.iter().filter(|d| d.portal.is_empty()) {
         for p in &d.items {
@@ -525,7 +785,7 @@ fn fenced_display_names(a: &App) -> HashSet<String> {
     set
 }
 
-fn portal_folder(d: &FenceData, nav: &[PathBuf]) -> PathBuf {
+fn portal_folder(d: &BoundData, nav: &[PathBuf]) -> PathBuf {
     nav.last().cloned().unwrap_or_else(|| PathBuf::from(&d.portal))
 }
 
@@ -559,7 +819,7 @@ fn rebuild_win_items(a: &mut App, wi: usize) {
     w.anchor = w.anchor.filter(|&i| i < w.items.len());
 }
 
-/// Re-read the desktop and every fence, then make the native icons match.
+/// Re-read the desktop and every bound, then make the native icons match.
 fn reload_all() {
     let hwnds = app(|a| {
         let new_desk = {
@@ -575,7 +835,7 @@ fn reload_all() {
         for it in old {
             it.free();
         }
-        // Forget fenced items that no longer exist on the desktop.
+        // Forget boundd items that no longer exist on the desktop.
         if !a.desk.is_empty() {
             let desk: Vec<String> = a.desk.iter().map(|i| i.parse.to_lowercase()).collect();
             for d in a.data.iter_mut().filter(|d| d.portal.is_empty()) {
@@ -588,7 +848,7 @@ fn reload_all() {
         a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()
     });
     if let Some(hwnds) = hwnds {
-        let names = app(|a| fenced_display_names(a)).unwrap_or_default();
+        let names = app(|a| boundd_display_names(a)).unwrap_or_default();
         native::sync(&names);
         // Items just moved onto the desktop get placed once Explorer has shown them.
         let todo: Vec<(String, i32, i32, u8)> = PENDING_PLACE.with(|p| p.borrow_mut().drain(..).collect());
@@ -598,7 +858,7 @@ fn reload_all() {
             native::place_many(&ready.iter().map(|(n, x, y, _)| (n.clone(), *x, *y)).collect::<Vec<_>>());
             PENDING_PLACE.with(|p| p.borrow_mut().extend(later.into_iter().filter(|t| t.3 < 8).map(|(n, x, y, k)| (n, x, y, k + 1))));
         }
-        raise_fences();
+        raise_bounds();
         for h in hwnds {
             invalidate(h);
         }
@@ -629,13 +889,16 @@ fn save_all() {
     });
 }
 
-fn create_window(d: &FenceData) -> HWND {
+fn create_window(d: &BoundData, header: i32) -> HWND {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let parent = PARENT.with(|p| p.get());
+        // Drawn through DirectComposition where it works (the desktop of Windows 11 24H2 and later
+        // only shows those); otherwise as a per-pixel layered window.
+        let ex = if use_comp() { WS_EX_TOOLWINDOW } else { WS_EX_LAYERED | WS_EX_TOOLWINDOW };
         let hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW,
-            w!("BoundsFence"),
+            ex,
+            w!("BoundsPanel"),
             w!("Bounds"),
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
             d.x,
@@ -649,40 +912,421 @@ fn create_window(d: &FenceData) -> HWND {
         )
         .unwrap_or_default();
         if !hwnd.is_invalid() {
-            let style = style_of(d.style);
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), style.alpha, LWA_ALPHA);
+            HEADER_H.with(|m| m.borrow_mut().insert(hwnd.0 as isize, header));
             if d.rolled {
-                let h = 28 * dpi_of(hwnd) / 96;
+                let h = header * dpi_of(hwnd) / 96;
                 let _ = SetWindowPos(hwnd, None, 0, 0, d.w.max(200), h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
-            let target: IDropTarget = FenceDrop { hwnd }.into();
+            let target: IDropTarget = BoundDrop { hwnd }.into();
             let _ = RegisterDragDrop(hwnd, &target);
         }
         hwnd
     }
 }
 
-/// Explorer keeps its icon layer above sibling windows, so fences are brought back to the top.
-fn raise_fences() {
-    let hwnds = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
-    for h in hwnds {
+/// The theme id of the bound group a window shows.
+fn w_theme(a: &App, w: &Win) -> String {
+    a.data.iter().find(|d| d.id == w.group).map(|d| d.theme.clone()).unwrap_or_default()
+}
+
+thread_local! {
+    static FONT_CACHE: RefCell<std::collections::HashMap<String, HFONT>> = RefCell::new(std::collections::HashMap::new());
+    static IMG_SRC: RefCell<std::collections::HashMap<String, Option<(HBITMAP, i32, i32)>>> = RefCell::new(std::collections::HashMap::new());
+    static IMG_SCALED: RefCell<std::collections::HashMap<String, HBITMAP>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// A theme's own fonts, or the Windows system fonts when it names none.
+fn style_fonts(a: &App, st: &Style, dpi: i32) -> (HFONT, HFONT) {
+    let (bt, bl) = fonts_for(a, dpi);
+    let t = if st.title_font.is_empty() && st.title_size == 0 && st.title_bold && !st.title_italic && !st.title_underline { bt } else { custom_font(bt, &st.title_font, st.title_size, st.title_bold, st.title_italic, st.title_underline, dpi, "t") };
+    let l = if st.label_font.is_empty() && st.label_size == 0 && !st.label_bold && !st.label_italic && !st.label_underline { bl } else { custom_font(bl, &st.label_font, st.label_size, st.label_bold, st.label_italic, st.label_underline, dpi, "l") };
+    (t, l)
+}
+
+fn custom_font(base: HFONT, family: &str, size_pt: i32, bold: bool, italic: bool, underline: bool, dpi: i32, kind: &str) -> HFONT {
+    let key = format!("{kind}|{family}|{size_pt}|{bold}|{italic}|{underline}|{dpi}|{}", base.0 as usize);
+    if let Some(f) = FONT_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        return f;
+    }
+    unsafe {
+        let mut lf = LOGFONTW::default();
+        GetObjectW(base.into(), std::mem::size_of::<LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut c_void));
+        if !family.is_empty() {
+            lf.lfFaceName = [0; 32];
+            for (i, ch) in family.encode_utf16().take(31).enumerate() {
+                lf.lfFaceName[i] = ch;
+            }
+        }
+        if size_pt > 0 {
+            lf.lfHeight = -(size_pt * dpi / 72);
+        }
+        lf.lfWeight = if bold { 700 } else { 400 };
+        lf.lfItalic = italic as u8;
+        lf.lfUnderline = underline as u8;
+        let f = CreateFontIndirectW(&lf);
+        FONT_CACHE.with(|c| c.borrow_mut().insert(key, f));
+        f
+    }
+}
+
+fn gradient_fill(dc: HDC, r: &RECT, c1: COLORREF, c2: COLORREF, horizontal: bool) {
+    let tv = |x: i32, y: i32, c: COLORREF| TRIVERTEX { x, y, Red: ((c.0 & 0xFF) as u16) << 8, Green: (((c.0 >> 8) & 0xFF) as u16) << 8, Blue: (((c.0 >> 16) & 0xFF) as u16) << 8, Alpha: 0 };
+    let v = [tv(r.left, r.top, c1), tv(r.right, r.bottom, c2)];
+    let g = GRADIENT_RECT { UpperLeft: 0, LowerRight: 1 };
+    unsafe {
+        let _ = GradientFill(dc, &v, &g as *const _ as *const c_void, 1, if horizontal { GRADIENT_FILL_RECT_H } else { GRADIENT_FILL_RECT_V });
+    }
+}
+
+/// A theme picture, scaled once to the size of `dest` and kept, then blended into it.
+fn theme_image(dc: HDC, dest: &RECT, path: &str, fit: u8, opacity: u8) {
+    let (dw, dh) = (dest.right - dest.left, dest.bottom - dest.top);
+    if dw < 4 || dh < 4 || path.is_empty() {
+        return;
+    }
+    let key = format!("{path}|{dw}x{dh}|{fit}");
+    let cached = IMG_SCALED.with(|c| c.borrow().get(&key).copied());
+    let bmp = match cached {
+        Some(b) => Some(b),
+        None => {
+            let src = IMG_SRC.with(|c| {
+                let mut c = c.borrow_mut();
+                *c.entry(path.to_string()).or_insert_with(|| layouts::load_bitmap(std::path::Path::new(path)))
+            });
+            src.map(|(sb, iw, ih)| unsafe {
+                let screen = GetDC(None);
+                let out = CreateCompatibleBitmap(screen, dw, dh);
+                let (sdc, ddc) = (CreateCompatibleDC(Some(screen)), CreateCompatibleDC(Some(screen)));
+                let (so, d_o) = (SelectObject(sdc, sb.into()), SelectObject(ddc, out.into()));
+                SetStretchBltMode(ddc, HALFTONE);
+                let (sw, sh, x, y) = match fit {
+                    1 => (dw, dh, 0, 0),
+                    2 => (iw, ih, (dw - iw) / 2, (dh - ih) / 2),
+                    _ => {
+                        let s = (dw as f32 / iw as f32).max(dh as f32 / ih as f32);
+                        let (sw, sh) = (((iw as f32) * s).ceil() as i32, ((ih as f32) * s).ceil() as i32);
+                        (sw, sh, (dw - sw) / 2, (dh - sh) / 2)
+                    }
+                };
+                fill(ddc, &RECT { left: 0, top: 0, right: dw, bottom: dh }, rgb(0, 0, 0));
+                let _ = StretchBlt(ddc, x, y, sw, sh, Some(sdc), 0, 0, iw, ih, SRCCOPY);
+                SelectObject(sdc, so);
+                SelectObject(ddc, d_o);
+                let _ = DeleteDC(sdc);
+                let _ = DeleteDC(ddc);
+                ReleaseDC(None, screen);
+                IMG_SCALED.with(|c| {
+                    let mut c = c.borrow_mut();
+                    if c.len() > 24 {
+                        for (_, b) in c.drain() {
+                            let _ = DeleteObject(b.into());
+                        }
+                    }
+                    c.insert(key.clone(), out);
+                });
+                out
+            })
+        }
+    };
+    if let Some(b) = bmp {
         unsafe {
-            let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let mem = CreateCompatibleDC(Some(dc));
+            let old = SelectObject(mem, b.into());
+            let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: opacity, AlphaFormat: 0 };
+            let _ = AlphaBlend(dc, dest.left, dest.top, dw, dh, mem, 0, 0, dw, dh, bf);
+            SelectObject(mem, old);
+            let _ = DeleteDC(mem);
         }
     }
 }
 
-fn style_of(i: usize) -> &'static Style {
-    &STYLES[i.min(STYLES.len() - 1)]
+thread_local! {
+    /// Decorative-top pictures as loaded (premultiplied), by path.
+    static TEX_SRC: RefCell<std::collections::HashMap<String, Option<(HBITMAP, i32, i32)>>> = RefCell::new(std::collections::HashMap::new());
+    /// Decorative tops laid out at a given size: (dc holding the picture, its bitmap).
+    static TEX: RefCell<std::collections::HashMap<String, (HDC, HBITMAP)>> = RefCell::new(std::collections::HashMap::new());
+    /// The window that shows the part of a bound's decorative top sticking out above it.
+    /// (overhang window, how far it reaches left of and above the bound).
+    static DECO: RefCell<std::collections::HashMap<isize, (HWND, i32, i32)>> = RefCell::new(std::collections::HashMap::new());
 }
 
-/// Create the runtime window for the group led by `leader` (a fence id) if it has none.
+/// The decorative top laid out `w` x `h` pixels (premultiplied alpha), kept for reuse.
+fn texture(st: &Style, w: i32, h: i32) -> Option<HDC> {
+    if st.top_image.is_empty() || w < 2 || h < 2 {
+        return None;
+    }
+    let key = format!("{}|{w}x{h}|{}|{}|{}", st.top_image, st.top_mode, st.top_cap, st.top_cap_r);
+    if let Some(dc) = TEX.with(|t| t.borrow().get(&key).map(|v| v.0)) {
+        return Some(dc);
+    }
+    let (sb, iw, ih) = TEX_SRC.with(|c| *c.borrow_mut().entry(st.top_image.clone()).or_insert_with(|| layouts::load_bitmap_alpha(std::path::Path::new(&st.top_image))))?;
+    unsafe {
+        let screen = GetDC(None);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let mut bits = std::ptr::null_mut::<c_void>();
+        let out = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let ddc = CreateCompatibleDC(Some(screen));
+        let sdc = CreateCompatibleDC(Some(screen));
+        ReleaseDC(None, screen);
+        SelectObject(ddc, out.into());
+        let so = SelectObject(sdc, sb.into());
+        let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+        let ab = |dx: i32, dw: i32, sx: i32, sw: i32| {
+            if dw > 0 && sw > 0 {
+                let _ = AlphaBlend(ddc, dx, 0, dw, h, sdc, sx, 0, sw, ih, bf);
+            }
+        };
+        match st.top_mode {
+            1 => {
+                // Repeat across, each copy scaled to the height.
+                let tw = ((iw as f32) * h as f32 / ih as f32).round().max(1.0) as i32;
+                let mut x = 0;
+                while x < w {
+                    ab(x, tw, 0, iw);
+                    x += tw;
+                }
+            }
+            2 | 3 => {
+                // Fixed ends (they keep their shape at this height); the middle stretches (2) or repeats (3).
+                let (cl, cr) = (st.top_cap.clamp(0, iw / 2), st.top_cap_r.clamp(0, iw / 2));
+                let k = h as f32 / ih as f32;
+                let (ol, or) = (((cl as f32) * k).round() as i32, ((cr as f32) * k).round() as i32);
+                let (ol, or) = (ol.min(w / 2), or.min(w / 2));
+                ab(0, ol, 0, cl);
+                ab(w - or, or, iw - cr, cr);
+                let (mw, sm) = (w - ol - or, iw - cl - cr);
+                if st.top_mode == 2 {
+                    ab(ol, mw, cl, sm);
+                } else if sm > 0 {
+                    let tw = ((sm as f32) * k).round().max(1.0) as i32;
+                    let mut x = 0;
+                    while x < mw {
+                        let part = tw.min(mw - x);
+                        // The last copy is cut, not squeezed.
+                        let src_w = ((part as f32) / k).round().max(1.0) as i32;
+                        ab(ol + x, part, cl, src_w.min(sm));
+                        x += tw;
+                    }
+                }
+            }
+            _ => ab(0, w, 0, iw),
+        }
+        SelectObject(sdc, so);
+        let _ = DeleteDC(sdc);
+        TEX.with(|t| {
+            let mut t = t.borrow_mut();
+            if t.len() > 32 {
+                for (_, (dc, b)) in t.drain() {
+                    let _ = DeleteDC(dc);
+                    let _ = DeleteObject(b.into());
+                }
+            }
+            t.insert(key, (ddc, out));
+        });
+        Some(ddc)
+    }
+}
+
+/// Keep a bound's overhang window in step with it: create, redraw, move or remove it.
+fn deco_update(hwnd: HWND) {
+    let info = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
+        Some(style_of(a, &leader.theme))
+    })
+    .flatten();
+    let key = hwnd.0 as isize;
+    let existing = DECO.with(|d| d.borrow().get(&key).map(|v| v.0));
+    let dpi = dpi_of(hwnd);
+    let want = info.filter(|st| !st.top_image.is_empty() && (st.top_over > 0 || st.top_side > 0));
+    let Some(st) = want else {
+        if let Some(d) = existing {
+            DECO.with(|m| m.borrow_mut().remove(&key));
+            comp::drop_window(d);
+            drop_surface(d);
+            unsafe {
+                let _ = DestroyWindow(d);
+            }
+        }
+        return;
+    };
+    let rb = rect_in_parent(hwnd);
+    let (bw, bh) = (rb.right - rb.left, rb.bottom - rb.top);
+    let (h, over, side) = (st.top_height * dpi / 96, st.top_over * dpi / 96, st.top_side * dpi / 96);
+    // The overhang window covers the whole decorative top; the part over the bound itself is
+    // left empty there (the bound draws it, under its title and icons).
+    let w = bw + 2 * side;
+    let Some(tdc) = texture(&st, w, h) else { return };
+    unsafe {
+        let d = match existing {
+            Some(d) => d,
+            None => {
+                let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+                let d = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("BoundsDeco"), w!(""), WS_CHILD | WS_VISIBLE, rb.left - side, rb.top - over, w, h, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+                if d.is_invalid() {
+                    return;
+                }
+                if use_comp() {
+                    // Its own pixels are all the key colour, so the window itself shows nothing and
+                    // lets every click through; the picture is the composition visual on top.
+                    let _ = SetLayeredWindowAttributes(d, COLORREF(0), 0, LWA_COLORKEY);
+                }
+                d
+            }
+        };
+        DECO.with(|m| m.borrow_mut().insert(key, (d, side, over)));
+        let screen = GetDC(None);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let mut bits = std::ptr::null_mut::<c_void>();
+        let Ok(bmp) = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            ReleaseDC(None, screen);
+            return;
+        };
+        let mdc = CreateCompatibleDC(Some(screen));
+        ReleaseDC(None, screen);
+        SelectObject(mdc, bmp.into());
+        let _ = BitBlt(mdc, 0, 0, w, h, Some(tdc), 0, 0, SRCCOPY);
+        let _ = GdiFlush();
+        if !bits.is_null() {
+            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+            for y in over.max(0)..(over + bh).min(h) {
+                for x in side..(side + bw).min(w) {
+                    px[(y * w + x) as usize] = 0;
+                }
+            }
+        }
+        // Just under the bound, so the bound always stays in front of it.
+        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, rb.top - over, w, h, SWP_NOACTIVATE);
+        if use_comp() && !bits.is_null() && comp::show(d, std::slice::from_raw_parts(bits as *const u32, (w * h) as usize), w, h) {
+            let _ = DeleteDC(mdc);
+            let _ = DeleteObject(bmp.into());
+            let _ = ShowWindow(d, if IsWindowVisible(hwnd).as_bool() { SW_SHOWNA } else { SW_HIDE });
+            return;
+        }
+        push_surface(d, mdc, w, h);
+        drop_surface(d);
+        SURF.with(|s| s.borrow_mut().insert(d.0 as isize, (mdc, bmp, w, h)));
+        let _ = ShowWindow(d, if IsWindowVisible(hwnd).as_bool() { SW_SHOWNA } else { SW_HIDE });
+    }
+}
+
+/// The bound moved: take its overhang along.
+fn deco_follow(hwnd: HWND) {
+    let Some((d, side, over)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) else { return };
+    let rb = rect_in_parent(hwnd);
+    unsafe {
+        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, rb.top - over, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+    }
+}
+
+fn deco_destroy(hwnd: HWND) {
+    if let Some((d, ..)) = DECO.with(|m| m.borrow_mut().remove(&(hwnd.0 as isize))) {
+        comp::drop_window(d);
+        drop_surface(d);
+        unsafe {
+            let _ = DestroyWindow(d);
+        }
+    }
+}
+
+/// Themes changed on disk (or one was applied): reload the library and repaint every bound.
+fn refresh_themes() {
+    unsafe {
+        IMG_SCALED.with(|c| {
+            for (_, b) in c.borrow_mut().drain() {
+                let _ = DeleteObject(b.into());
+            }
+        });
+        TEX.with(|t| {
+            for (_, (dc, b)) in t.borrow_mut().drain() {
+                let _ = DeleteDC(dc);
+                let _ = DeleteObject(b.into());
+            }
+        });
+        TEX_SRC.with(|c| {
+            for (_, v) in c.borrow_mut().drain() {
+                if let Some((b, ..)) = v {
+                    let _ = DeleteObject(b.into());
+                }
+            }
+        });
+        IMG_SRC.with(|c| {
+            for (_, v) in c.borrow_mut().drain() {
+                if let Some((b, ..)) = v {
+                    let _ = DeleteObject(b.into());
+                }
+            }
+        });
+    }
+    let hs = app(|a| {
+        a.themes = theme::load_all();
+        a.wins.iter().map(|w| (w.hwnd, style_of(a, &w_theme(a, w)).alpha)).collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for (h, alpha) in hs {
+        set_alpha(h, alpha);
+        let hdr = app(|a| win_index(a, h).and_then(|wi| a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| (style_of(a, &d.theme).header, d.rolled && a.wins[wi].reveal == 0.0)))).flatten();
+        if let Some((hd, rolled)) = hdr {
+            HEADER_H.with(|m| m.borrow_mut().insert(h.0 as isize, hd));
+            if rolled {
+                let r = rect_in_parent(h);
+                unsafe {
+                    let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, hd * dpi_of(h) / 96, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+        round_corners(h);
+        invalidate(h);
+    }
+}
+
+/// Bounds' windows share the desktop's input queue, so keyboard focus or mouse capture left on one
+/// of them could keep the desktop's icon list from selecting. Hand both back.
+fn return_focus_to_desktop() {
+    unsafe {
+        let f = GetFocus();
+        if !f.is_invalid() && app(|a| a.wins.iter().any(|w| w.hwnd == f && w.edit.is_none())).unwrap_or(false) {
+            if let Some(lv) = native::listview() {
+                let _ = SetFocus(Some(lv));
+            }
+        }
+        let c = GetCapture();
+        if !c.is_invalid() && app(|a| a.wins.iter().any(|w| w.hwnd == c && w.drag.is_none() && w.sb_drag.is_none() && w.marquee.is_none())).unwrap_or(false) {
+            let _ = ReleaseCapture();
+        }
+    }
+}
+
+/// Explorer keeps its icon layer above sibling windows, so bounds are brought back to the top.
+fn raise_bounds() {
+    let hwnds = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    for h in hwnds {
+        unsafe {
+            // Only reorder when something other than another bound is above this one.
+            let above = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
+            if !above.is_invalid() {
+                let mut cls = [0u16; 32];
+                let n = GetClassNameW(above, &mut cls) as usize;
+                let c = String::from_utf16_lossy(&cls[..n]);
+                if c == "BoundsPanel" || c == "BoundsDeco" {
+                    continue;
+                }
+            }
+            let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(h.0 as isize)).copied()) {
+                let _ = SetWindowPos(d, Some(h), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+/// Create the runtime window for the group led by `leader` (a bound id) if it has none.
 fn ensure_window(a: &mut App, leader: u32) {
     if a.wins.iter().any(|w| w.group == leader) {
         return;
     }
     let Some(mut d) = a.data.iter().find(|d| d.id == leader).cloned() else { return };
-    // A fence saved at another display scaling keeps its proportions on this one.
+    // A bound saved at another display scaling keeps its proportions on this one.
     let mut o = POINT { x: 0, y: 0 };
     unsafe {
         let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
@@ -692,28 +1336,28 @@ fn ensure_window(a: &mut App, leader: u32) {
         d.w = d.w * cur_dpi / d.dpi;
         d.h = d.h * cur_dpi / d.dpi;
     }
-    let hwnd = create_window(&d);
+    let hwnd = create_window(&d, style_of(a, &d.theme).header);
     if hwnd.is_invalid() {
-        log(&format!("create_window FAILED for fence {leader}: {:?}", windows::core::Error::from_thread()));
+        log(&format!("create_window FAILED for bound {leader}: {:?}", windows::core::Error::from_thread()));
         return;
     }
     {
         let mut r = RECT::default();
         unsafe {
             let _ = GetWindowRect(hwnd, &mut r);
-            log(&format!("fence window {:?} parent={:?} vis={} rect={},{} {}x{} dpi={}", hwnd.0, GetParent(hwnd).map(|p| p.0).unwrap_or(std::ptr::null_mut()), IsWindowVisible(hwnd).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top, dpi_of(hwnd)));
+            log(&format!("bound window {:?} parent={:?} vis={} rect={},{} {}x{} dpi={}", hwnd.0, GetParent(hwnd).map(|p| p.0).unwrap_or(std::ptr::null_mut()), IsWindowVisible(hwnd).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top, dpi_of(hwnd)));
         }
     }
     a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
 }
 
-fn add_fence(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
-    log(&format!("add_fence at {x},{y} size {w}x{h} portal={portal:?}"));
+fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
+    log(&format!("add_bound at {x},{y} size {w}x{h} portal={portal:?}"));
     let mut created = None;
     app(|a| {
         let id = a.next_id;
         a.next_id += 1;
-        let mut d = FenceData::new(id, if portal.is_some() { "Folder portal" } else { "New fence" }, x, y);
+        let mut d = BoundData::new(id, if portal.is_some() { "Folder portal" } else { "New bound" }, x, y);
         d.w = w.max(200);
         d.h = h.max(120);
         if let Some(p) = &portal {
@@ -723,24 +1367,24 @@ fn add_fence(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
         a.data.push(d);
         created = Some(id);
     });
-    log(&format!("add_fence created={created:?}"));
+    log(&format!("add_bound created={created:?}"));
     if let Some(id) = created {
         app(|a| ensure_window(a, id));
         let n = app(|a| a.wins.len());
         log(&format!("windows now {n:?}"));
-        raise_fences();
+        raise_bounds();
         reload_all();
         save_all();
     }
 }
 
-/// Move items into a fence (or portal folder). Paths come from a drop.
-fn add_paths(fence_id: u32, paths: Vec<String>) {
+/// Move items into a bound (or portal folder). Paths come from a drop.
+fn add_paths(bound_id: u32, paths: Vec<String>) {
     let (portal, dest) = app(|a| {
-        let d = a.data.iter().find(|d| d.id == fence_id).cloned();
+        let d = a.data.iter().find(|d| d.id == bound_id).cloned();
         match d {
             Some(d) if !d.portal.is_empty() => {
-                let wi = a.wins.iter().position(|w| w.active == fence_id);
+                let wi = a.wins.iter().position(|w| w.active == bound_id);
                 let nav = wi.map(|i| a.wins[i].nav.clone()).unwrap_or_default();
                 (true, Some(portal_folder(&d, &nav)))
             }
@@ -778,7 +1422,7 @@ fn add_paths(fence_id: u32, paths: Vec<String>) {
                 for d in a.data.iter_mut() {
                     d.items.retain(|x| !x.eq_ignore_ascii_case(p));
                 }
-                if let Some(d) = a.data.iter_mut().find(|d| d.id == fence_id) {
+                if let Some(d) = a.data.iter_mut().find(|d| d.id == bound_id) {
                     d.items.push(p.clone());
                 }
             }
@@ -788,7 +1432,7 @@ fn add_paths(fence_id: u32, paths: Vec<String>) {
     save_all();
 }
 
-/// Take items out of every fence and put their native icons at a desktop point.
+/// Take items out of every bound and put their native icons at a desktop point.
 fn release_items(items: &[(String, String)], screen: POINT) {
     app(|a| {
         for (parse, _) in items {
@@ -810,7 +1454,7 @@ fn release_items(items: &[(String, String)], screen: POINT) {
     save_all();
 }
 
-fn delete_fence(id: u32) {
+fn delete_bound(id: u32) {
     let hwnd_to_kill = app(|a| {
         let Some(wi) = a.wins.iter().position(|w| w.active == id || w.group == id) else { return None };
         let group = a.wins[wi].group;
@@ -848,7 +1492,7 @@ fn delete_fence(id: u32) {
     save_all();
 }
 
-/// A fence moved to a monitor with different scaling (or the scaling changed): keep it in proportion.
+/// A bound moved to a monitor with different scaling (or the scaling changed): keep it in proportion.
 fn check_dpi(hwnd: HWND) {
     let now = dpi_of(hwnd);
     let change = app(|a| {
@@ -883,10 +1527,8 @@ fn refresh_display_metrics() {
     reload_all();
 }
 
-fn set_alpha(hwnd: HWND, style: usize) {
-    unsafe {
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), style_of(style).alpha, LWA_ALPHA);
-    }
+fn set_alpha(hwnd: HWND, _alpha: u8) {
+    invalidate(hwnd);
 }
 
 fn smooth(t: f32) -> f32 {
@@ -894,7 +1536,7 @@ fn smooth(t: f32) -> f32 {
     1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t) // ease-out cubic
 }
 
-/// A rolled-up fence slides open while the pointer is on its title bar and closes when it leaves.
+/// A rolled-up bound slides open while the pointer is on its title bar and closes when it leaves.
 fn reveal_set(hwnd: HWND, target: f32) {
     let go = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -921,7 +1563,7 @@ fn reveal_set(hwnd: HWND, target: f32) {
     }
 }
 
-/// One animation frame for every fence that is still opening or closing.
+/// One animation frame for every bound that is still opening or closing.
 fn anim_tick() {
     let hs = app(|a| a.wins.iter().filter(|w| w.reveal != w.reveal_to).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
     if hs.is_empty() {
@@ -943,7 +1585,7 @@ fn reveal_step(hwnd: HWND) {
         let dpi = dpi_of(hwnd);
         let title_h = lay(hwnd, &client(hwnd), false, cell, a.icon_px).title_h;
         let w = &mut a.wins[wi];
-        let dt = now.saturating_sub(w.tick) as f32 / REVEAL_MS;
+        let dt = now.saturating_sub(w.tick) as f32 / ROLL_MS.load(Ordering::Relaxed).max(20) as f32;
         w.tick = now;
         w.reveal = if w.reveal_to > w.reveal { (w.reveal + dt).min(w.reveal_to) } else { (w.reveal - dt).max(w.reveal_to) };
         let full = w.full_h.max(title_h + 10);
@@ -959,7 +1601,6 @@ fn reveal_step(hwnd: HWND) {
             if GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom > mi.rcWork.bottom {
                 top = w.rest.top + title_h - h;
             }
-            sr.top = 0;
         }
         let done = w.reveal == w.reveal_to;
         let _ = dpi;
@@ -970,7 +1611,8 @@ fn reveal_step(hwnd: HWND) {
     unsafe {
         let _ = SetWindowPos(hwnd, None, x, y, w_, h, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    invalidate(hwnd);
+    round_corners(hwnd);
+    present(hwnd);
 }
 
 fn cursor_in_window(hwnd: HWND) -> bool {
@@ -982,7 +1624,7 @@ fn cursor_in_window(hwnd: HWND) -> bool {
     c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom
 }
 
-/// After a menu or drag ends, close any revealed fence the pointer is no longer over.
+/// After a menu or drag ends, close any revealed bound the pointer is no longer over.
 fn settle_reveals() {
     let hs = app(|a| a.wins.iter().filter(|w| w.reveal_to > 0.0).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
     for h in hs {
@@ -1013,9 +1655,27 @@ fn toggle_rollup(hwnd: HWND) {
     })
     .flatten();
     if let Some(h) = target {
+        // A bound resting on the bottom of the screen (or the taskbar) folds down to its bottom
+        // edge and opens upwards, so it stays put against the bottom.
+        let r = rect_in_parent(hwnd);
+        let mut top = r.top;
         unsafe {
-            let _ = SetWindowPos(hwnd, None, 0, 0, cr.right, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let mut o = POINT { x: 0, y: 0 };
+            let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+            let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
+            let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96 {
+                top = r.bottom - h;
+            }
+            let _ = SetWindowPos(hwnd, None, r.left, top, cr.right, h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        app(|a| {
+            if let Some(wi) = win_index(a, hwnd) {
+                a.wins[wi].rest = RECT { left: r.left, top, right: r.right, bottom: top + h };
+            }
+        });
+        round_corners(hwnd);
         invalidate(hwnd);
         save_all();
     }
@@ -1049,6 +1709,58 @@ fn round_fill(dc: HDC, r: &RECT, fillc: COLORREF, edge: Option<COLORREF>, radius
     }
 }
 
+/// Shorten `t` with an ellipsis so it fits `avail` pixels.
+fn ellipsize(dc: HDC, t: &str, avail: i32) -> String {
+    if text_w(dc, t) <= avail {
+        return t.to_string();
+    }
+    let mut v: Vec<char> = t.chars().collect();
+    while !v.is_empty() {
+        v.pop();
+        let c: String = v.iter().collect::<String>() + "\u{2026}";
+        if text_w(dc, &c) <= avail {
+            return c;
+        }
+    }
+    "\u{2026}".into()
+}
+
+/// An icon's name the way the desktop shows it: wrapped at spaces onto at most `max` lines; a word
+/// too long for a line (or text that runs past the last line) ends in an ellipsis.
+fn label_lines(dc: HDC, name: &str, avail: i32, max: usize) -> Vec<String> {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let mut lines: Vec<String> = vec![];
+    let mut cur = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        let try_ = if cur.is_empty() { words[i].to_string() } else { format!("{cur} {}", words[i]) };
+        if text_w(dc, &try_) <= avail {
+            cur = try_;
+            i += 1;
+        } else if cur.is_empty() {
+            // One word wider than the line: show its start and an ellipsis, then go on to the next line.
+            lines.push(ellipsize(dc, words[i], avail));
+            i += 1;
+            if lines.len() == max {
+                return lines;
+            }
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            if lines.len() == max - 1 {
+                // Everything left goes on the last line.
+                let rest = words[i..].join(" ");
+                lines.push(ellipsize(dc, &rest, avail));
+                return lines;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines.truncate(max);
+    lines
+}
+
 fn text_at(dc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT, color: COLORREF, shadow: bool) {
     let mut wv: Vec<u16> = s.encode_utf16().collect();
     unsafe {
@@ -1077,22 +1789,13 @@ fn glyph_up(dc: HDC, r: &RECT, c: COLORREF, _s: i32) {
 fn paint(hwnd: HWND) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let cr = client(hwnd);
-        let mem = CreateCompatibleDC(Some(hdc));
-        let bmp = CreateCompatibleBitmap(hdc, cr.right.max(1), cr.bottom.max(1));
-        let old = SelectObject(mem, bmp.into());
-        SetBkMode(mem, TRANSPARENT);
-        render(hwnd, mem, &cr);
-        let _ = BitBlt(hdc, 0, 0, cr.right, cr.bottom, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        let _ = DeleteObject(bmp.into());
-        let _ = DeleteDC(mem);
+        let _ = BeginPaint(hwnd, &mut ps);
         let _ = EndPaint(hwnd, &ps);
     }
+    present(hwnd);
 }
 
-/// Draw one fence into any device context (used for painting and for layout previews).
+/// Draw one bound into any device context (used for painting and for layout previews).
 unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
     unsafe {
         SetBkMode(mem, TRANSPARENT);
@@ -1106,26 +1809,66 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         let w = &a.wins[wi];
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
-        let st = style_of(leader.style);
+        let st = style_of(a, &leader.theme);
         let portal = !d.portal.is_empty();
         let explore = portal && d.explore;
         let l = lay(hwnd, &cr, explore, cell, a.icon_px);
         let rolled = cr.bottom <= l.title_h + 2;
-        let (title_font, label_font) = fonts_for(a, l.s);
+        let (title_font, label_font) = style_fonts(a, &st, l.s);
         let mem_ids = members_ro(a, w.group);
 
-        fill(mem, &cr, st.body);
+        match st.gradient {
+            Some((c2, horizontal)) => gradient_fill(mem, &cr, st.body, c2, horizontal),
+            None => fill(mem, &cr, st.body),
+        }
         // Title band, visually separate from the body.
-        let show_band = !st.band_on_hover || w.hover_win;
+        // A theme can keep the pointer-over look all the time (readable over pictures).
+        let hov = w.hover_win || st.keep_hover;
+        let show_band = !st.band_on_hover || hov;
         if show_band {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
             if !rolled {
                 fill(mem, &RECT { left: 0, top: l.title_h - 1, right: cr.right, bottom: l.title_h }, st.rule);
             }
         }
+        // Pictures sit on the background. One picture used for both parts spreads across them.
+        if !st.image.is_empty() && st.image == st.header_image && st.image_fit == st.header_fit {
+            theme_image(mem, &cr, &st.image, st.image_fit, st.image_opacity);
+        } else {
+            if !st.image.is_empty() && cr.bottom > l.title_h {
+                theme_image(mem, &RECT { left: 0, top: l.title_h, right: cr.right, bottom: cr.bottom }, &st.image, st.image_fit, st.image_opacity);
+            }
+            if !st.header_image.is_empty() {
+                theme_image(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, &st.header_image, st.header_fit, st.header_opacity);
+            }
+        }
+        if BG_ONLY.with(|b| b.get()) {
+            return Some(());
+        }
+        // The part of the decorative top that lies on the bound, under the title and the icons.
+        if !st.top_image.is_empty() {
+            let (th, over, side) = (st.top_height * l.s / 96, st.top_over * l.s / 96, st.top_side * l.s / 96);
+            if th > over {
+                if let Some(tdc) = texture(&st, cr.right + 2 * side, th) {
+                    let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+                    let ih = (th - over).min(cr.bottom);
+                    let _ = AlphaBlend(mem, 0, 0, cr.right, ih, tdc, side, over, cr.right, ih, bf);
+                }
+            }
+        }
         SelectObject(mem, title_font.into());
-        let ctl_c = if w.hover_win { st.text } else { st.dim };
-        if w.hover_win {
+        // The menu and close buttons have their own "keep" option.
+        let btn = (w.hover_win || st.keep_buttons) && st.buttons;
+        let ctl_c = if btn { st.text } else { st.dim };
+        if st.keep_buttons && st.buttons && !w.hover_win {
+            // A backing behind the buttons, so they read over a picture.
+            round_fill(mem, &l.ham, st.tab, None, 6);
+            round_fill(mem, &l.close, st.tab, None, 6);
+            if explore {
+                round_fill(mem, &l.up, st.tab, None, 6);
+            }
+        }
+        if btn {
             if w.hover == Hit::Ham {
                 round_fill(mem, &l.ham, st.tab, None, 6);
             }
@@ -1189,6 +1932,10 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             let mid = (l.strip.left + l.strip.right) / 2;
             let mut x = (mid - total / 2).max(l.strip.left + 4);
             let (ty0, ty1) = (l.title_h / 2 - l.s * 11 / 96, l.title_h / 2 + l.s * 11 / 96);
+            if st.keep_hover && w.edit.is_none() {
+                // A backing behind the whole title.
+                round_fill(mem, &RECT { left: x - l.s * 4 / 96, top: ty0, right: (x + total + l.s * 4 / 96).min(l.strip.right), bottom: ty1 }, st.tab, None, 8);
+            }
             if portal {
                 let ir = RECT { left: x, top: l.title_h / 2 - ico / 2, right: x + ico, bottom: l.title_h / 2 + ico / 2 };
                 icons::draw(mem, icons::FOLDER, &ir, st.dim, 100);
@@ -1205,7 +1952,7 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 if !editing {
                     let mut tr = RECT { left: sr.left + seg_pad, right: sr.right - seg_pad, ..sr };
                     let last = i + 1 == segs.len();
-                    text_at(mem, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if last { st.text } else { st.dim }, false);
+                    text_at(mem, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if last { st.text } else { st.dim }, st.shadow);
                 }
                 rects.push(sr);
                 x += widths[i];
@@ -1241,8 +1988,13 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let _ = DrawIconEx(mem, ix, iy, it.icon, l.icon, l.icon, 0, None, DI_NORMAL);
                 let editing = matches!(w.edit, Some((_, EditKind::Item(k))) if k == i);
                 if !editing {
-                    let mut lr = RECT { left: r.left + 2, top: iy + l.icon + 2, right: r.right - 2, bottom: (iy + l.icon + 2 + line_h * 2 + 2).min(r.bottom - 1) };
-                    text_at(mem, &it.name, &mut lr, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX, st.text, st.shadow);
+                    let avail = (r.right - r.left - 4).max(10);
+                    let mut y = iy + l.icon + 2;
+                    for ln in label_lines(mem, &it.name, avail, 2) {
+                        let mut lr = RECT { left: r.left + 2, top: y, right: r.right - 2, bottom: y + line_h };
+                        text_at(mem, &ln, &mut lr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.text, st.shadow);
+                        y += line_h;
+                    }
                 }
             }
             if let Some((a0, b0)) = w.marquee {
@@ -1254,7 +2006,7 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             }
             SelectClipRgn(mem, None);
             let _ = DeleteObject(clip.into());
-            // The scrollbar appears while the pointer is over the fence (or being dragged).
+            // The scrollbar appears while the pointer is over the bound (or being dragged).
             if w.hover_win || w.sb_drag.is_some() {
                 if let Some((_, thumb, _)) = scrollbar(&l, &cr, w.scroll, w.items.len()) {
                     let grip = l.s * 6 / 96;
@@ -1264,17 +2016,20 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                     icons::pill(mem, &pr, if hot { st.text } else { st.dim }, if hot { 230 } else { 150 });
                 }
             }
-            if w.items.is_empty() {
+            // (A demo recording can ask for the empty-bound hint to be left out.)
+            if w.items.is_empty() && std::env::var_os("BOUNDS_DEMO_NOHINT").is_none() {
                 let mut r = RECT { top: l.title_h, ..cr };
                 let msg = if portal { "This folder is empty" } else { "Drag icons here" };
                 text_at(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, st.dim, false);
             }
         }
-        if let Some(c) = st.outline {
-            let pen = CreatePen(PS_SOLID, 1, c);
+        if let Some((c, wpx)) = st.outline {
+            let wpx = (wpx * l.s / 96).max(1);
+            let pen = CreatePen(PS_SOLID, wpx, c);
             let (op, ob) = (SelectObject(mem, pen.into()), SelectObject(mem, GetStockObject(NULL_BRUSH)));
             let rr = st.radius * l.s / 96;
-            let _ = RoundRect(mem, 0, 0, cr.right, cr.bottom, rr, rr);
+            let half = wpx / 2;
+            let _ = RoundRect(mem, half, half, cr.right - half, cr.bottom - half, rr, rr);
             SelectObject(mem, op);
             SelectObject(mem, ob);
             let _ = DeleteObject(pen.into());
@@ -1294,7 +2049,7 @@ fn round_corners(hwnd: HWND) {
     let radius = app(|a| {
         let wi = win_index(a, hwnd)?;
         let g = a.wins[wi].group;
-        a.data.iter().find(|d| d.id == g).map(|d| style_of(d.style).radius)
+        a.data.iter().find(|d| d.id == g).map(|d| style_of(a, &d.theme).radius)
     })
     .flatten()
     .unwrap_or(12);
@@ -1341,11 +2096,12 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         let ntabs = members(a, w.group).len();
         let sbar = scrollbar(&l, &cr, w.scroll, w.items.len());
         let zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled, x, y) };
+        let buttons = style_of(a, &leader.theme).buttons;
         let hit = if zone != 0 {
             Hit::None
-        } else if pt_in(&l.ham, x, y) {
+        } else if buttons && pt_in(&l.ham, x, y) {
             Hit::Ham
-        } else if pt_in(&l.close, x, y) {
+        } else if buttons && pt_in(&l.close, x, y) {
             Hit::Close
         } else if explore && pt_in(&l.up, x, y) {
             Hit::Up
@@ -1371,7 +2127,17 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
     .flatten()
 }
 
+/// Demo recording (BOUNDS_DEMO): a virtual pointer that the recorder moves with WM_DEMO_CURSOR,
+/// so demonstrations can be recorded without touching the real mouse.
+static DEMO_CURSOR: Mutex<Option<POINT>> = Mutex::new(None);
+const WM_DEMO_CURSOR: u32 = WM_APP + 50;
+
 fn cursor_pos() -> POINT {
+    if let Ok(d) = DEMO_CURSOR.lock() {
+        if let Some(p) = *d {
+            return p;
+        }
+    }
     let mut c = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut c);
@@ -1379,7 +2145,7 @@ fn cursor_pos() -> POINT {
     c
 }
 
-/// The gap to leave between neighbouring fences: the most common gap already between your fences
+/// The gap to leave between neighbouring bounds: the most common gap already between your bounds
 /// (so new layouts match the spacing you use), else a default.
 fn detect_gap(others: &[RECT], default: i32) -> i32 {
     let mut gaps: Vec<i32> = vec![];
@@ -1421,8 +2187,8 @@ fn nearest(value: i32, targets: &[i32], thr: i32) -> Option<i32> {
     targets.iter().map(|t| t - value).filter(|d| d.abs() <= thr).min_by_key(|d| d.abs())
 }
 
-/// Snap a fence rectangle (screen coordinates) to the screen edges and to other fences.
-/// `mode` 0 = moving the whole fence, otherwise the resize edges being dragged (L=1 R=2 T=4 B=8).
+/// Snap a bound rectangle (screen coordinates) to the screen edges and to other bounds.
+/// `mode` 0 = moving the whole bound, otherwise the resize edges being dragged (L=1 R=2 T=4 B=8).
 /// Holding Alt turns snapping off.
 fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
     if !SNAP.load(Ordering::Relaxed) || unsafe { GetKeyState(VK_MENU.0 as i32) } < 0 {
@@ -1445,7 +2211,7 @@ fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
     .unwrap_or_default();
     let gap = detect_gap(&others, 10 * dpi / 96);
 
-    // Candidate x positions for the fence's left edge and right edge (and y for top/bottom).
+    // Candidate x positions for the bound's left edge and right edge (and y for top/bottom).
     let mut lefts = vec![work.left];
     let mut rights = vec![work.right];
     let mut tops = vec![work.top];
@@ -1467,8 +2233,16 @@ fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
         }
     }
     if mode == 0 {
-        let dx = [nearest(r.left, &lefts, thr), nearest(r.right, &rights, thr)].into_iter().flatten().min_by_key(|d| d.abs());
-        let dy = [nearest(r.top, &tops, thr), nearest(r.bottom, &bottoms, thr)].into_iter().flatten().min_by_key(|d| d.abs());
+        // Centres: the middle of the screen, and the middle of any other bound.
+        let mut cxs = vec![(work.left + work.right) / 2];
+        let mut cys = vec![(work.top + work.bottom) / 2];
+        for o in &others {
+            cxs.push((o.left + o.right) / 2);
+            cys.push((o.top + o.bottom) / 2);
+        }
+        let (mx, my) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let dx = [nearest(r.left, &lefts, thr), nearest(r.right, &rights, thr), nearest(mx, &cxs, thr)].into_iter().flatten().min_by_key(|d| d.abs());
+        let dy = [nearest(r.top, &tops, thr), nearest(r.bottom, &bottoms, thr), nearest(my, &cys, thr)].into_iter().flatten().min_by_key(|d| d.abs());
         if let Some(d) = dx { r.left += d; r.right += d; }
         if let Some(d) = dy { r.top += d; r.bottom += d; }
     } else {
@@ -1491,21 +2265,90 @@ fn apply_drag(hwnd: HWND, d: Drag) {
         r.top += dy;
         r.bottom += dy;
     } else {
-        let (min_w, min_h) = (l.cw * 2 + l.pad * 2, l.title_h + l.ch);
+        let (min_w, min_h) = (l.cw + l.pad * 2, l.title_h + l.ch);
         if d.mode & 1 != 0 { r.left = (r.left + dx).min(r.right - min_w); }
         if d.mode & 2 != 0 { r.right = (r.right + dx).max(r.left + min_w); }
         if d.mode & 4 != 0 { r.top = (r.top + dy).min(r.bottom - min_h); }
         if d.mode & 8 != 0 { r.bottom = (r.bottom + dy).max(r.top + min_h); }
     }
+    // Dragging a side edge snaps the width to a whole number of icon columns (one column stacks them).
+    if d.mode != 0 && d.mode & 12 != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
+        // Bottom or top edge: whole rows of icons.
+        let h = r.bottom - r.top;
+        let rows = ((h - l.title_h - 2 * l.pad) as f32 / l.ch as f32).round().max(1.0) as i32;
+        let target = l.title_h + 2 * l.pad + rows * l.ch;
+        if (h - target).abs() <= 10 * l.s / 96 {
+            if d.mode & 8 != 0 {
+                r.bottom = r.top + target;
+            } else {
+                r.top = r.bottom - target;
+            }
+        }
+    }
+    if d.mode != 0 && d.mode & 3 != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
+        let w = r.right - r.left;
+        let cols = ((w - 2 * l.pad) as f32 / l.cw as f32).round().max(1.0) as i32;
+        let target = 2 * l.pad + cols * l.cw;
+        if (w - target).abs() <= 10 * l.s / 96 {
+            if d.mode & 2 != 0 {
+                r.right = r.left + target;
+            } else {
+                r.left = r.right - target;
+            }
+        }
+    }
+    // A rolled-up bound snaps by its rolled height, not the height it opens to.
+    let full_bottom = r.bottom;
+    let rolled = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        a.data.iter().find(|x| x.id == a.wins[wi].group).map(|x| x.rolled)
+    })
+    .flatten()
+    .unwrap_or(false);
+    let open_h = r.bottom - r.top;
+    if rolled && d.mode == 0 {
+        r.bottom = r.top + l.title_h;
+    }
+    let _ = full_bottom;
     // Snap in screen coordinates, then convert back to the desktop's own.
     let mut o = POINT { x: 0, y: 0 };
     unsafe {
         let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
     }
     let sr = snap_rect(hwnd, RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y }, d.mode);
-    let r = RECT { left: sr.left - o.x, top: sr.top - o.y, right: sr.right - o.x, bottom: sr.bottom - o.y };
+    let mut r = RECT { left: sr.left - o.x, top: sr.top - o.y, right: sr.right - o.x, bottom: sr.bottom - o.y };
+    if rolled && d.mode == 0 {
+        // Remember where it rests, so closing it again does not send it back to the old spot.
+        app(|a| {
+            if let Some(wi) = win_index(a, hwnd) {
+                a.wins[wi].rest = RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + l.title_h };
+            }
+        });
+        r.bottom = r.top + open_h;
+    } else if rolled {
+        // Resizing a rolled-up bound: remember the new width (and, while it is open, the new
+        // height) so rolling back up does not restore the old size.
+        let th = l.title_h;
+        app(|a| {
+            if let Some(wi) = win_index(a, hwnd) {
+                let w = &mut a.wins[wi];
+                w.rest.left = r.left;
+                w.rest.right = r.right;
+                if d.mode & 4 != 0 && w.reveal == 0.0 {
+                    w.rest.top = r.top;
+                }
+                if d.mode & 12 != 0 && r.bottom - r.top > th + 4 {
+                    w.full_h = r.bottom - r.top;
+                }
+            }
+        });
+    }
     unsafe {
         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if d.mode != 0 {
+        round_corners(hwnd);
+        present(hwnd);
     }
 }
 
@@ -1526,8 +2369,8 @@ fn set_hover(hwnd: HWND, in_win: bool, hit: Hit) {
     }
 }
 
-/// Is `p` (screen) over another fence window? Returns that window.
-fn fence_under(p: POINT, except: HWND) -> Option<HWND> {
+/// Is `p` (screen) over another bound window? Returns that window.
+fn bound_under(p: POINT, except: HWND) -> Option<HWND> {
     app(|a| a.wins.iter().map(|w| w.hwnd).filter(|h| *h != except).find(|h| unsafe {
         let mut r = RECT::default();
         let _ = GetWindowRect(*h, &mut r);
@@ -1536,10 +2379,64 @@ fn fence_under(p: POINT, except: HWND) -> Option<HWND> {
     .flatten()
 }
 
-/// After dragging a fence by its title, drop onto another fence to make a tab group.
+const T_TWEEN: usize = 16;
+const TWEEN_MS: f32 = 220.0;
+thread_local! {
+    /// A bound gliding into the one it was dropped on: (it, target, from, to, start).
+    static MERGE: Cell<Option<(HWND, HWND, RECT, RECT, u64)>> = const { Cell::new(None) };
+    /// Bounds fading in after being taken out of a tab group: (window, start).
+    static FADE_IN: RefCell<Vec<(HWND, u64)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// After dragging a bound by its title, drop onto another bound to make a tab group. The bound
+/// first glides into place and fades, then becomes a tab.
 fn try_merge_tabs(hwnd: HWND) {
     let c = cursor_pos();
-    let Some(target) = fence_under(c, hwnd) else { return };
+    let Some(target) = bound_under(c, hwnd) else { return };
+    let (from, mut to) = (rect_in_parent(hwnd), rect_in_parent(target));
+    // Aim at the target's title bar, at the dragged bound's own width.
+    to.bottom = to.top + (from.bottom - from.top).min(to.bottom - to.top);
+    MERGE.with(|m| m.set(Some((hwnd, target, from, to, now_ms()))));
+    unsafe {
+        SetTimer(Some(CTL.with(|c| c.get())), T_TWEEN, 15, None);
+    }
+}
+
+/// One frame of the tab animations.
+fn tween_tick() {
+    let now = now_ms();
+    if let Some((src, target, from, to, t0)) = MERGE.with(|m| m.get()) {
+        let f = smooth(now.saturating_sub(t0) as f32 / TWEEN_MS);
+        let lerp = |a: i32, b: i32| a + ((b - a) as f32 * f) as i32;
+        unsafe {
+            let _ = SetWindowPos(src, None, lerp(from.left, to.left), lerp(from.top, to.top), lerp(from.right - from.left, to.right - to.left), lerp(from.bottom - from.top, to.bottom - to.top), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        present(src);
+        set_window_opacity(src, 1.0 - f);
+        if f >= 1.0 {
+            MERGE.with(|m| m.set(None));
+            WIN_OP.with(|m| m.borrow_mut().remove(&(src.0 as isize)));
+            merge_into(src, target);
+        }
+    }
+    let fades: Vec<(HWND, u64)> = FADE_IN.with(|f| f.borrow().clone());
+    let mut left = vec![];
+    for (h, t0) in fades {
+        let f = smooth(now.saturating_sub(t0) as f32 / TWEEN_MS);
+        set_window_opacity(h, f);
+        if f < 1.0 {
+            left.push((h, t0));
+        }
+    }
+    FADE_IN.with(|f| *f.borrow_mut() = left.clone());
+    if left.is_empty() && MERGE.with(|m| m.get()).is_none() {
+        unsafe {
+            let _ = KillTimer(Some(CTL.with(|c| c.get())), T_TWEEN);
+        }
+    }
+}
+
+fn merge_into(hwnd: HWND, target: HWND) {
     let mut gone = None;
     app(|a| {
         let (Some(si), Some(ti)) = (win_index(a, hwnd), win_index(a, target)) else { return };
@@ -1566,7 +2463,7 @@ fn try_merge_tabs(hwnd: HWND) {
     }
 }
 
-/// Shift-drag a tab out of its group into its own fence.
+/// Shift-drag a tab out of its group into its own bound.
 fn tear_off(hwnd: HWND, tab: usize) {
     let c = cursor_pos();
     let mut p = c;
@@ -1598,7 +2495,19 @@ fn tear_off(hwnd: HWND, tab: usize) {
     })
     .flatten();
     if let Some(id) = new_id {
-        app(|a| ensure_window(a, id));
+        let made = app(|a| {
+            ensure_window(a, id);
+            a.wins.iter().find(|w| w.group == id).map(|w| w.hwnd)
+        })
+        .flatten();
+        // The separated bound fades in.
+        if let Some(h) = made {
+            set_window_opacity(h, 0.0);
+            FADE_IN.with(|f| f.borrow_mut().push((h, now_ms())));
+            unsafe {
+                SetTimer(Some(CTL.with(|c| c.get())), T_TWEEN, 15, None);
+            }
+        }
         reload_all();
         save_all();
         invalidate(hwnd);
@@ -1606,6 +2515,23 @@ fn tear_off(hwnd: HWND, tab: usize) {
 }
 
 // ---------------------------------------------------------------- rename editor
+
+unsafe extern "system" fn deco_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCHITTEST {
+        return LRESULT(-1); // HTTRANSPARENT: clicks go to what is underneath
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+unsafe extern "system" fn edit_host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_CTLCOLOREDIT {
+        let bound = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut c_void);
+        if !bound.is_invalid() {
+            return unsafe { SendMessageW(bound, msg, Some(wp), Some(lp)) };
+        }
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
 
 unsafe extern "system" fn edit_sub(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, parent: usize) -> LRESULT {
     let parent = HWND(parent as *mut c_void);
@@ -1645,13 +2571,13 @@ fn begin_edit(hwnd: HWND, kind: EditKind) {
                     r.left = mid - min_w / 2;
                     r.right = mid + min_w / 2;
                 }
-                Some((r, d.title.clone(), fonts_for(a, l.s).0, false))
+                Some((r, d.title.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).0, false))
             }
             EditKind::Item(i) => {
                 let ir = item_rect(&l, &cr, w.scroll, i);
                 let top = ir.top + l.s * 4 / 96 + l.icon;
                 let r = RECT { left: ir.left, top, right: ir.right, bottom: (top + l.s * 40 / 96).min(cr.bottom) };
-                Some((r, w.items.get(i)?.name.clone(), fonts_for(a, l.s).1, true))
+                Some((r, w.items.get(i)?.name.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).1, true))
             }
         }
     })
@@ -1664,8 +2590,21 @@ fn begin_edit(hwnd: HWND, kind: EditKind) {
             style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_MULTILINE as u32) | WINDOW_STYLE(ES_AUTOVSCROLL as u32);
         }
         let tw = wide(&text);
-        let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(tw.as_ptr()), style, r.left, r.top, r.right - r.left, r.bottom - r.top, Some(hwnd), None, Some(hinst), None).unwrap_or_default();
+        // The bound is drawn as one per-pixel picture, which cannot hold child controls, so the
+        // text box lives in a small host window beside it on the desktop surface.
+        let rb = rect_in_parent(hwnd);
+        let (ew, eh) = (r.right - r.left, r.bottom - r.top);
+        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + r.top, ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+        if host.is_invalid() {
+            return;
+        }
+        SetWindowLongPtrW(host, GWLP_USERDATA, hwnd.0 as isize);
+        // A layered window gets its own surface, so it (and the text box in it) shows on any desktop.
+        let _ = SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetWindowPos(host, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(tw.as_ptr()), style, 0, 0, ew, eh, Some(host), None, Some(hinst), None).unwrap_or_default();
         if edit.is_invalid() {
+            let _ = DestroyWindow(host);
             return;
         }
         SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
@@ -1693,7 +2632,11 @@ fn finish_edit(hwnd: HWND, commit: bool) {
         let n = GetWindowTextW(edit, &mut buf);
         text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
         let _ = RemoveWindowSubclass(edit, Some(edit_sub), 1);
+        let host = GetParent(edit).unwrap_or_default();
         let _ = DestroyWindow(edit);
+        if !host.is_invalid() && class_of(host) == "BoundsEditHost" {
+            let _ = DestroyWindow(host);
+        }
     }
     invalidate(hwnd);
     let text = text.trim().to_string();
@@ -1778,7 +2721,56 @@ fn local_stamp(with_time: bool) -> String {
     }
 }
 
-/// A small picture of the desktop: wallpaper, loose icons and every fence, over all monitors.
+/// A small picture of the desktop: wallpaper, loose icons and every bound, over all monitors.
+/// The whole desktop window, rendered by Windows into a `w` x `h` picture whose top-left is the
+/// virtual-screen point (ox, oy). None if the capture came back empty.
+fn capture_desktop(ox: i32, oy: i32, w: i32, h: i32) -> Option<HBITMAP> {
+    let desk = PARENT.with(|p| p.get());
+    if desk.is_invalid() || w <= 0 || h <= 0 {
+        return None;
+    }
+    unsafe {
+        let mut dr = RECT::default();
+        let _ = GetWindowRect(desk, &mut dr);
+        let (dw, dh) = (dr.right - dr.left, dr.bottom - dr.top);
+        if dw <= 0 || dh <= 0 {
+            return None;
+        }
+        let screen = GetDC(None);
+        let cap_dc = CreateCompatibleDC(Some(screen));
+        let cap = CreateCompatibleBitmap(screen, dw, dh);
+        let o1 = SelectObject(cap_dc, cap.into());
+        // PW_RENDERFULLCONTENT: includes content drawn by DirectComposition.
+        let ok = windows::Win32::Storage::Xps::PrintWindow(desk, cap_dc, windows::Win32::Storage::Xps::PRINT_WINDOW_FLAGS(2)).as_bool();
+        let mut result = None;
+        if ok {
+            // A blank (all black) result means the capture did not work.
+            let mut lit = 0;
+            for i in 0..64 {
+                let c = GetPixel(cap_dc, (i * 37) % dw, (i * 53) % dh);
+                if c.0 & 0x00FF_FFFF != 0 {
+                    lit += 1;
+                }
+            }
+            if lit > 4 {
+                let out_dc = CreateCompatibleDC(Some(screen));
+                let out = CreateCompatibleBitmap(screen, w, h);
+                let o2 = SelectObject(out_dc, out.into());
+                fill(out_dc, &RECT { left: 0, top: 0, right: w, bottom: h }, rgb(0x0f, 0x10, 0x13));
+                let _ = BitBlt(out_dc, dr.left - ox, dr.top - oy, dw, dh, Some(cap_dc), 0, 0, SRCCOPY);
+                SelectObject(out_dc, o2);
+                let _ = DeleteDC(out_dc);
+                result = Some(out);
+            }
+        }
+        SelectObject(cap_dc, o1);
+        let _ = DeleteDC(cap_dc);
+        let _ = DeleteObject(cap.into());
+        ReleaseDC(None, screen);
+        result
+    }
+}
+
 fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
     if mons.is_empty() {
         return None;
@@ -1786,8 +2778,14 @@ fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
     let (ox, oy) = layouts::virtual_origin(mons);
     let vw = mons.iter().map(|m| m.rect.right).max()? - ox;
     let vh = mons.iter().map(|m| m.rect.bottom).max()? - oy;
-    let scale = (960.0 / vw.max(1) as f32).min(1.0);
+    // Full resolution: the preview shows the desktop exactly as it was.
+    let scale = 1.0f32;
     let (pw, ph) = (((vw as f32) * scale) as i32, ((vh as f32) * scale) as i32);
+    // Best: ask Windows for the desktop exactly as shown (wallpaper, icons with their names, and
+    // the bounds), at full resolution.
+    if let Some(bmp) = capture_desktop(ox, oy, pw, ph) {
+        return Some(bmp);
+    }
     let loose = native::visible_positions();
     let hwnds = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
     unsafe {
@@ -1819,7 +2817,7 @@ fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
                 }
             }
         });
-        // The fences, drawn exactly as on the desktop.
+        // The bounds, drawn exactly as on the desktop.
         let mut o = POINT { x: 0, y: 0 };
         let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
         SetStretchBltMode(dc, HALFTONE);
@@ -1829,15 +2827,13 @@ fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
             if w_ < 4 || h_ < 4 {
                 continue;
             }
-            let tmp = CreateCompatibleDC(Some(screen));
-            let tb = CreateCompatibleBitmap(screen, w_, h_);
-            let to = SelectObject(tmp, tb.into());
-            render(h, tmp, &RECT { left: 0, top: 0, right: w_, bottom: h_ });
             let (dx, dy) = (((r.left + o.x - ox) as f32 * scale) as i32, ((r.top + o.y - oy) as f32 * scale) as i32);
-            let _ = StretchBlt(dc, dx, dy, ((w_ as f32) * scale) as i32, ((h_ as f32) * scale) as i32, Some(tmp), 0, 0, w_, h_, SRCCOPY);
-            SelectObject(tmp, to);
-            let _ = DeleteObject(tb.into());
-            let _ = DeleteDC(tmp);
+            if let Some((pdc, pbmp, _)) = compose(h, &RECT { left: 0, top: 0, right: w_, bottom: h_ }) {
+                let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+                let _ = AlphaBlend(dc, dx, dy, ((w_ as f32) * scale) as i32, ((h_ as f32) * scale) as i32, pdc, 0, 0, w_, h_, bf);
+                let _ = DeleteDC(pdc);
+                let _ = DeleteObject(pbmp.into());
+            }
         }
         SelectObject(dc, old);
         let _ = DeleteDC(dc);
@@ -1850,8 +2846,8 @@ fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
 fn save_layout(kind: layouts::Kind, name: Option<String>) -> Option<String> {
     save_all();
     let data = app(|a| a.data.clone())?;
-    let fenced = app(|a| fenced_display_names(a)).unwrap_or_default();
-    let icons: Vec<(String, i32, i32)> = native::visible_positions().into_iter().filter(|(n, _, _)| !fenced.contains(n)).collect();
+    let boundd = app(|a| boundd_display_names(a)).unwrap_or_default();
+    let icons: Vec<(String, i32, i32)> = native::visible_positions().into_iter().filter(|(n, _, _)| !boundd.contains(n)).collect();
     let mons = layouts::monitors();
     let now = unix_now();
     let kind_s = if kind == layouts::Kind::Auto { "auto" } else { "manual" };
@@ -1862,7 +2858,7 @@ fn save_layout(kind: layouts::Kind, name: Option<String>) -> Option<String> {
         created: now,
         signature: layouts::signature(&mons),
         origin: layouts::virtual_origin(&mons),
-        fences: data.iter().filter(|d| d.tab == 0).count(),
+        bounds: data.iter().filter(|d| d.tab == 0).count(),
         mons: mons.clone(),
     };
     let preview = render_preview(&mons);
@@ -1872,12 +2868,12 @@ fn save_layout(kind: layouts::Kind, name: Option<String>) -> Option<String> {
             let _ = DeleteObject(b.into());
         }
     }
-    log(&format!("layout saved {} ok={ok} fences={}", meta.id, meta.fences));
+    log(&format!("layout saved {} ok={ok} bounds={}", meta.id, meta.bounds));
     ok.then_some(meta.id)
 }
 
-/// Swap the whole fence set for another (layout restore, monitor change).
-fn replace_fences(new: Vec<FenceData>) {
+/// Swap the whole bound set for another (layout restore, monitor change).
+fn replace_bounds(new: Vec<BoundData>) {
     let old = app(|a| {
         let hs: Vec<HWND> = a.wins.iter().map(|w| w.hwnd).collect();
         for w in a.wins.drain(..) {
@@ -1910,8 +2906,8 @@ fn restore_layout(id: &str) -> bool {
     let Some(mut l) = layouts::read(id) else { return false };
     let mons = layouts::monitors();
     let same = l.meta.signature == layouts::signature(&mons);
-    layouts::remap(&mut l.fences, &l.meta, &mons);
-    replace_fences(l.fences);
+    layouts::remap(&mut l.bounds, &l.meta, &mons);
+    replace_bounds(l.bounds);
     if same {
         native::place_many(&l.icons); // loose icons only line up when the monitors are the same
     }
@@ -1951,10 +2947,10 @@ fn on_display_change() {
         return;
     }
     log(&format!("display change -> {sig}"));
-    if let Some(fences) = layouts::read_config(&sig) {
-        replace_fences(fences);
+    if let Some(bounds) = layouts::read_config(&sig) {
+        replace_bounds(bounds);
     } else {
-        // Never seen this set-up: keep the fences but make sure they are on a monitor.
+        // Never seen this set-up: keep the bounds but make sure they are on a monitor.
         let (ox, oy) = layouts::virtual_origin(&mons);
         let primary = mons.iter().find(|m| m.primary).cloned();
         app(|a| {
@@ -1969,7 +2965,7 @@ fn on_display_change() {
                 }
             }
         });
-        replace_fences(app(|a| a.data.clone()).unwrap_or_default());
+        replace_bounds(app(|a| a.data.clone()).unwrap_or_default());
     }
 }
 
@@ -2102,13 +3098,46 @@ fn on_update_ready() {
 }
 
 
+// ---------------------------------------------------------------- first run and update news
+
+const T_FIRSTRUN: usize = 15;
+static NEWS_BALLOON: AtomicBool = AtomicBool::new(false);
+/// The settings page that lists what each version brought.
+const PAGE_WHATS_NEW: &str = "14";
+
+/// A moment after start: welcome a new user, or tell an existing one what an update brought.
+fn first_run_checks() {
+    if std::env::var_os("BOUNDS_TEST").is_some() || std::env::var_os("BOUNDS_MULTI").is_some() {
+        return;
+    }
+    let st = settings::load();
+    let cur = update::current_version().to_string();
+    if !st.welcomed {
+        settings::update(|s| {
+            s.welcomed = true;
+            s.seen_version = cur.clone();
+        });
+        open_settings_with(&["--welcome"]);
+    } else if st.seen_version != cur {
+        settings::update(|s| s.seen_version = cur.clone());
+        if !st.seen_version.is_empty() {
+            NEWS_BALLOON.store(true, Ordering::Relaxed);
+            balloon(&format!("Bounds was updated to {cur}"), "Click here to see what's new.");
+        }
+    }
+}
+
 // ---------------------------------------------------------------- settings window and commands
 
 fn open_settings() {
+    open_settings_with(&[]);
+}
+
+fn open_settings_with(args: &[&str]) {
     if let Ok(exe) = std::env::current_exe() {
         let sp = exe.with_file_name("bounds-settings.exe");
         if sp.exists() {
-            let _ = std::process::Command::new(sp).spawn();
+            let _ = std::process::Command::new(sp).args(args).spawn();
             return;
         }
     }
@@ -2138,25 +3167,25 @@ fn check_and_install() {
     });
 }
 
-fn fence_command(id: u32, rest: &[&str]) {
+fn bound_command(id: u32, rest: &[&str]) {
     match rest {
-        ["delete"] => delete_fence(id),
+        ["delete"] => delete_bound(id),
         ["set", key, value] => {
             let leader = app(|a| {
                 let d = a.data.iter_mut().find(|d| d.id == id)?;
                 match *key {
                     "title" => d.title = value.trim().to_string(),
-                    "style" => d.style = value.parse::<usize>().unwrap_or(0).min(STYLES.len() - 1),
+                    "theme" => d.theme = value.to_string(),
                     "locked" => d.locked = *value == "1",
                     "explore" => d.explore = *value == "1",
                     _ => {}
                 }
                 let group = if d.tab == 0 { d.id } else { d.tab };
-                let (style, locked) = (d.style, d.locked);
-                // Style and lock belong to the whole tab group.
-                if *key == "style" || *key == "locked" {
+                let (theme_id, locked) = (d.theme.clone(), d.locked);
+                // Theme and lock belong to the whole tab group.
+                if *key == "theme" || *key == "locked" {
                     for m in a.data.iter_mut().filter(|m| (if m.tab == 0 { m.id } else { m.tab }) == group) {
-                        m.style = style;
+                        m.theme = theme_id.clone();
                         m.locked = locked;
                     }
                 }
@@ -2166,13 +3195,12 @@ fn fence_command(id: u32, rest: &[&str]) {
                         w.scroll = 0;
                     }
                 }
-                a.wins.iter().find(|w| w.group == group).map(|w| (w.hwnd, style))
+                let alpha = style_of(a, &theme_id).alpha;
+                a.wins.iter().find(|w| w.group == group).map(|w| (w.hwnd, alpha))
             })
             .flatten();
-            if let Some((h, style)) = leader {
-                set_alpha(h, style);
-                round_corners(h);
-                invalidate(h);
+            if leader.is_some() {
+                refresh_themes();
             }
             reload_all();
             save_all();
@@ -2192,12 +3220,22 @@ fn run_commands() {
             }
             ["restore-layout", id] => confirm_restore(id),
             ["preview-layout", id] => show_preview(id),
-            ["new-fence"] => add_fence(120, 120, 420, 300, None),
+            ["new-bound"] => add_bound(120, 120, 420, 300, None),
+            ["reload-themes"] => refresh_themes(),
+            ["theme-all", id] => {
+                app(|a| {
+                    for d in a.data.iter_mut() {
+                        d.theme = id.to_string();
+                    }
+                });
+                refresh_themes();
+                save_all();
+            }
             ["install-update"] => check_and_install(),
             ["check-update"] => check_updates(true),
-            ["fence", id, rest @ ..] => {
+            ["bound", id, rest @ ..] => {
                 if let Ok(id) = id.parse::<u32>() {
-                    fence_command(id, rest);
+                    bound_command(id, rest);
                 }
             }
             _ => log(&format!("unknown command: {line}")),
@@ -2315,10 +3353,10 @@ fn preview_tick() {
     }
 }
 
-/// Ask before replacing the current fences with a saved layout.
+/// Ask before replacing the current bounds with a saved layout.
 fn confirm_restore(id: &str) {
     let name = layouts::list().into_iter().find(|m| m.id == id).map(|m| m.name).unwrap_or_default();
-    let text = format!("Restore “{name}”?\n\nYour current fences will be replaced with the ones saved in this layout.\n\nTip: save the current layout first if you want to be able to come back to it.");
+    let text = format!("Restore “{name}”?\n\nYour current bounds will be replaced with the ones saved in this layout.\n\nTip: save the current layout first if you want to be able to come back to it.");
     if message_box(&text, "Restore layout", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         restore_layout(id);
     }
@@ -2355,37 +3393,54 @@ fn add(menu: HMENU, id: usize, text: PCWSTR, checked: bool) {
     }
 }
 
-/// The hamburger / title-bar menu for the active fence of a window.
-fn fence_menu(hwnd: HWND) {
+/// Right-click on a tab: take it out of the group, or open the usual bound menu.
+fn tab_menu(hwnd: HWND, tab: usize) {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        add(menu, 1, w!("Separate bound"), false);
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        add(menu, 2, w!("Bound options..."), false);
+        let cmd = track(menu);
+        let _ = DestroyMenu(menu);
+        match cmd {
+            1 => tear_off(hwnd, tab),
+            2 => bound_menu(hwnd),
+            _ => {}
+        }
+    }
+}
+
+/// The hamburger / title-bar menu for the active bound of a window.
+fn bound_menu(hwnd: HWND) {
     let info = app(|a| {
         let wi = win_index(a, hwnd)?;
         let w = &a.wins[wi];
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
-        Some((d.id, leader.rolled, leader.locked, leader.style, !d.portal.is_empty(), d.explore))
+        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>()))
     })
     .flatten();
-    let Some((id, rolled, locked, style, portal, explore)) = info else { return };
+    let Some((id, rolled, locked, theme_id, portal, explore, themes)) = info else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(styles) = CreatePopupMenu() else { return };
-        for (i, s) in STYLES.iter().enumerate() {
-            let n = wide(s.name);
-            add(styles, 200 + i, PCWSTR(n.as_ptr()), i == style);
+        for (i, (tid, name)) in themes.iter().enumerate().take(60) {
+            let n = wide(name);
+            add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
         }
-        add(menu, 1, w!("Rename fence"), false);
-        let _ = AppendMenuW(menu, MF_POPUP, styles.0 as usize, w!("Style"));
+        add(menu, 1, w!("Rename bound"), false);
+        let _ = AppendMenuW(menu, MF_POPUP, styles.0 as usize, w!("Theme"));
         add(menu, 2, if rolled { w!("Roll down") } else { w!("Roll up") }, false);
-        add(menu, 3, w!("Lock fence"), locked);
+        add(menu, 3, w!("Lock bound"), locked);
         if portal {
             add(menu, 4, w!("Open folder in Explorer"), false);
-            add(menu, 8, w!("Explore folders in this fence"), explore);
+            add(menu, 8, w!("Explore folders in this bound"), explore);
         } else {
             add(menu, 5, w!("Sort icons by name"), false);
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        add(menu, 6, w!("New fence here"), false);
-        add(menu, 7, w!("Delete fence"), false);
+        add(menu, 6, w!("New bound here"), false);
+        add(menu, 7, w!("Delete bound"), false);
         let cmd = track(menu);
         let _ = DestroyMenu(menu);
         match cmd {
@@ -2427,19 +3482,20 @@ fn fence_menu(hwnd: HWND) {
                 save_all();
             }
             6 => create_default(false),
-            7 => delete_fence(id),
+            7 => delete_bound(id),
             c if c >= 200 => {
-                let new_style = (c - 200) as usize;
+                let new_theme = themes.get((c - 200) as usize).map(|t| t.0.clone()).unwrap_or_default();
                 let h = app(|a| {
                     let wi = win_index(a, hwnd)?;
                     let g = a.wins[wi].group;
                     for m in members(a, g) {
-                        a.data[m].style = new_style;
+                        a.data[m].theme = new_theme.clone();
                     }
-                    Some(())
-                });
-                if h.is_some() {
-                    set_alpha(hwnd, new_style);
+                    Some(style_of(a, &new_theme).alpha)
+                })
+                .flatten();
+                if let Some(_alpha) = h {
+                    refresh_themes();
                     round_corners(hwnd);
                     invalidate(hwnd);
                     save_all();
@@ -2686,7 +3742,7 @@ fn set_desktop_entry(on: bool) {
     }
 }
 
-/// Bounds' own menu: tray icon, desktop right-click entry, empty fence area.
+/// Bounds' own menu: tray icon, desktop right-click entry, empty bound area.
 fn app_menu() {
     let hidden = app(|a| a.quick_hidden).unwrap_or(false);
     let entry = desktop_entry_installed();
@@ -2694,15 +3750,15 @@ fn app_menu() {
         let Ok(menu) = CreatePopupMenu() else { return };
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        add(menu, 1, w!("New fence here"), false);
+        add(menu, 1, w!("New bound here"), false);
         add(menu, 5, w!("New folder portal here…"), false);
         let Ok(btn) = CreatePopupMenu() else { return };
         let mode = BAND_MODE.load(Ordering::Relaxed);
         add(btn, 20, w!("Right mouse button"), mode == 2);
         add(btn, 21, w!("Left and right buttons together"), mode == 3);
         add(btn, 22, w!("Left mouse button"), mode == 1);
-        let _ = AppendMenuW(menu, MF_POPUP, btn.0 as usize, w!("Draw fences on the desktop with"));
-        add(menu, 2, if hidden { w!("Show fences\tCtrl+Alt+H") } else { w!("Hide fences\tCtrl+Alt+H") }, false);
+        let _ = AppendMenuW(menu, MF_POPUP, btn.0 as usize, w!("Draw bounds on the desktop with"));
+        add(menu, 2, if hidden { w!("Show bounds\tCtrl+Alt+H") } else { w!("Hide bounds\tCtrl+Alt+H") }, false);
         add(menu, 3, w!("Refresh"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         // Layouts: save, restore, preview.
@@ -2791,7 +3847,7 @@ const T_QH: usize = 11;
 const QH_MS: u64 = 230;
 thread_local! { static QH_ANIM: Cell<(u64, bool)> = const { Cell::new((0, false)) }; }
 
-/// Hide or show every fence and icon with a quick fade.
+/// Hide or show every bound and icon with a quick fade.
 fn toggle_quick_hide() {
     let hiding = app(|a| {
         a.quick_hidden = !a.quick_hidden;
@@ -2799,16 +3855,21 @@ fn toggle_quick_hide() {
     })
     .unwrap_or(false);
     QH_HIDDEN.store(hiding, Ordering::Relaxed);
+    let mode = HIDE_MODE.load(Ordering::Relaxed);
     if !hiding {
         // Make everything visible at zero strength, then fade up.
-        for (h, _) in fence_styles() {
-            unsafe {
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
-                let _ = ShowWindow(h, SW_SHOWNA);
+        if mode != 1 {
+            set_fade(0);
+            for (h, _) in bound_styles() {
+                unsafe {
+                    let _ = ShowWindow(h, SW_SHOWNA);
+                }
             }
         }
-        native::set_alpha(0);
-        native::set_visible(true);
+        if mode != 2 {
+            native::set_alpha(0);
+            native::set_visible(true);
+        }
     }
     QH_ANIM.with(|q| q.set((now_ms(), hiding)));
     unsafe {
@@ -2816,14 +3877,14 @@ fn toggle_quick_hide() {
     }
 }
 
-/// (window, its style's opacity) for every fence.
-fn fence_styles() -> Vec<(HWND, u8)> {
+/// (window, its style's opacity) for every bound.
+fn bound_styles() -> Vec<(HWND, u8)> {
     app(|a| {
         a.wins
             .iter()
             .map(|w| {
-                let st = a.data.iter().find(|d| d.id == w.group).map(|d| d.style).unwrap_or(0);
-                (w.hwnd, style_of(st).alpha)
+                let t = a.data.iter().find(|d| d.id == w.group).map(|d| d.theme.clone()).unwrap_or_default();
+                (w.hwnd, style_of(a, &t).alpha)
             })
             .collect()
     })
@@ -2834,34 +3895,36 @@ fn qh_tick() {
     let (t0, hiding) = QH_ANIM.with(|q| q.get());
     let f = (now_ms().saturating_sub(t0) as f32 / QH_MS as f32).min(1.0);
     let p = smooth(if hiding { 1.0 - f } else { f });
-    for (h, alpha) in fence_styles() {
-        unsafe {
-            let _ = SetLayeredWindowAttributes(h, COLORREF(0), (alpha as f32 * p) as u8, LWA_ALPHA);
-        }
+    // Quick-hide can cover everything, only the loose icons, or only the bounds.
+    let mode = HIDE_MODE.load(Ordering::Relaxed);
+    if mode != 1 {
+        set_fade((255.0 * p) as u32);
     }
-    native::set_alpha((255.0 * p) as u8);
+    if mode != 2 {
+        native::set_alpha((255.0 * p) as u8);
+    }
     if f >= 1.0 {
         unsafe {
             let _ = KillTimer(Some(CTL.with(|c| c.get())), T_QH);
         }
         if hiding {
-            for (h, _) in fence_styles() {
-                unsafe {
-                    let _ = ShowWindow(h, SW_HIDE);
+            if mode != 1 {
+                for (h, _) in bound_styles() {
+                    unsafe {
+                        let _ = ShowWindow(h, SW_HIDE);
+                    }
                 }
             }
-            native::set_visible(false);
-        }
-        native::clear_alpha();
-        for (h, alpha) in fence_styles() {
-            unsafe {
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA);
+            if mode != 2 {
+                native::set_visible(false);
             }
         }
+        native::clear_alpha();
+        set_fade(255);
         if hiding && !settings::load().intro_shown {
             settings::update(|s| s.intro_shown = true);
             message_box(
-                "You double-clicked an empty part of your desktop. That hides every fence and icon so you can see your wallpaper.\n\nDouble-click an empty spot again to bring them back. You can also press Ctrl+Alt+H, or use the Bounds icon in the tray.\n\nThis note only appears once. You can turn the double-click off in Settings.",
+                "You double-clicked an empty part of your desktop. That hides every bound and icon so you can see your wallpaper.\n\nDouble-click an empty spot again to bring them back. You can also press Ctrl+Alt+H, or use the Bounds icon in the tray.\n\nThis note only appears once. You can turn the double-click off in Settings.",
                 "Where did your Bounds go?",
                 MB_OK | MB_ICONINFORMATION,
             );
@@ -2869,7 +3932,7 @@ fn qh_tick() {
     }
 }
 
-// ---------------------------------------------------------------- desktop drag to create a fence
+// ---------------------------------------------------------------- desktop drag to create a bound
 
 const WM_BAND_START: u32 = WM_APP + 5;
 const WM_BAND_MOVE: u32 = WM_APP + 6;
@@ -2877,9 +3940,12 @@ const WM_BAND_END: u32 = WM_APP + 7;
 const WM_RAISE: u32 = WM_APP + 8;
 const WM_QUICKHIDE: u32 = WM_APP + 9;
 const WM_BAND_CANCEL: u32 = WM_APP + 12;
+const WM_DESKTOP_DBLCLICK: u32 = WM_APP + 13;
+/// Marks mouse input Bounds itself sends, so its own watcher never reacts to it.
+const MAGIC: usize = 0xB0B0_0001;
 const T_RAISE: usize = 5;
 
-/// Buttons that must be held to draw a fence: 1 = left, 2 = right, 3 = both.
+/// Buttons that must be held to draw a bound: 1 = left, 2 = right, 3 = both.
 static BAND_MODE: AtomicU32 = AtomicU32::new(1);
 static CTL_RAW: AtomicIsize = AtomicIsize::new(0);
 
@@ -2894,9 +3960,13 @@ struct HookState {
     last_down_pt: POINT,
     last_moved: bool,
     last_valid: bool,
+    /// Right-button drawing: the right button was taken from Windows and is replayed as a left drag.
+    right_pending: bool,
+    synth: bool,
 }
-static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false });
+static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false, right_pending: false, synth: false });
 static DBLHIDE: AtomicBool = AtomicBool::new(true);
+static TEST_INPUT: AtomicBool = AtomicBool::new(false);
 static QH_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 fn pack(p: POINT) -> LPARAM {
@@ -2927,11 +3997,33 @@ fn post_ctl(msg: u32, wp: usize, lp: LPARAM) {
     }
 }
 
-/// Returns true to swallow the event.
+/// Send mouse input to Windows (marked as ours).
+fn inject(flags: MOUSE_EVENT_FLAGS, p: POINT) {
+    unsafe {
+        let (vx, vy, vw, vh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        let ax = ((p.x - vx) as i64 * 65535 / (vw.max(2) - 1) as i64) as i32;
+        let ay = ((p.y - vy) as i64 * 65535 / (vh.max(2) - 1) as i64) as i32;
+        let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: ax, dy: ay, mouseData: 0, dwFlags: flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, time: 0, dwExtraInfo: MAGIC } } };
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Returns true to swallow the event. Everything here is quick and local: the watcher never calls
+/// into Explorer, so it cannot slow down or disturb the desktop's own mouse handling.
 fn on_mouse(msg: u32, pt: POINT) -> bool {
     let req = BAND_MODE.load(Ordering::Relaxed);
     let Ok(mut s) = HOOK.try_lock() else { return false };
+    if DIAG.load(Ordering::Relaxed) && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+        let name = match msg {
+            WM_LBUTTONDOWN => "left-down",
+            WM_LBUTTONUP => "left-up",
+            WM_RBUTTONDOWN => "right-down",
+            _ => "right-up",
+        };
+        diag_event(format!("{} EVENT {name} at ({},{}) armed={} active={} right_pending={}", now_ms(), pt.x, pt.y, s.armed, s.active, s.right_pending));
+    }
     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
+        post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
         let (l, r) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0, GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0) };
         s.down = (if msg == WM_LBUTTONDOWN || l { 1 } else { 0 }) | (if msg == WM_RBUTTONDOWN || r { 2 } else { 0 });
         let desktop = over_desktop(pt);
@@ -2939,15 +4031,15 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
             // Clicking the desktop cancels a creation popup that is still showing.
             post_ctl(WM_BAND_CANCEL, 0, LPARAM(0));
         }
-        // Double-click on an empty part of the desktop: hide or show everything.
+        // Double-click on an empty part of the desktop: hide or show everything. Bounds checks
+        // that no icon is under the pointer (not here, to keep this callback free of Explorer calls).
         if msg == WM_LBUTTONDOWN && desktop && DBLHIDE.load(Ordering::Relaxed) {
             let now = now_ms();
             let (dc_ms, dx) = unsafe { (GetDoubleClickTime() as u64, GetSystemMetrics(SM_CXDOUBLECLK) / 2) };
             let near = (pt.x - s.last_down_pt.x).abs() <= dx.max(2) && (pt.y - s.last_down_pt.y).abs() <= dx.max(2);
-            // While hidden the icons are invisible, so only look for an icon under the pointer when they are shown.
-            if s.last_valid && !s.last_moved && now.saturating_sub(s.last_down_ms) <= dc_ms && near && (QH_HIDDEN.load(Ordering::Relaxed) || !native::hit_icon(pt)) {
+            if s.last_valid && !s.last_moved && now.saturating_sub(s.last_down_ms) <= dc_ms && near {
                 s.last_valid = false;
-                post_ctl(WM_QUICKHIDE, 0, LPARAM(0));
+                post_ctl(WM_DESKTOP_DBLCLICK, 0, pack(pt));
             } else {
                 s.last_valid = true;
                 s.last_down_ms = now;
@@ -2955,11 +4047,34 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
                 s.last_moved = false;
             }
         }
-        // Arm a possible fence drag. Whether it started on an icon is checked only once it moves.
-        if s.down == req && !s.armed && desktop {
+        // Right button only: Windows draws no selection rectangle for it and would open its menu, so
+        // Bounds takes the button and, once it moves, replays it as a left drag. The shell then draws
+        // its own selection rectangle.
+        if req == 2 && msg == WM_RBUTTONDOWN && desktop && !s.armed {
+            if QH_HIDDEN.load(Ordering::Relaxed) || !native::hit_icon(pt) {
+                s.armed = true;
+                s.active = false;
+                s.synth = false;
+                s.right_pending = true;
+                s.start = pt;
+                return true;
+            }
+            return false;
+        }
+        if msg == WM_RBUTTONDOWN && !l {
+            s.suppress_rup = false;
+        }
+        if req != 2 && s.down == req && !s.armed && desktop {
             s.armed = true;
             s.active = false;
             s.start = pt;
+        }
+        // Both buttons: Windows must never see the right button, or it opens its menu.
+        if req == 3 && desktop && s.down == 3 {
+            s.suppress_rup = true;
+            if msg == WM_RBUTTONDOWN {
+                return true;
+            }
         }
         return false;
     }
@@ -2967,18 +4082,16 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
         if s.last_valid && ((pt.x - s.last_down_pt.x).abs() > 4 || (pt.y - s.last_down_pt.y).abs() > 4) {
             s.last_moved = true;
         }
-        if s.armed {
-            if !s.active && ((pt.x - s.start.x).abs() > 6 || (pt.y - s.start.y).abs() > 6) {
-                if !QH_HIDDEN.load(Ordering::Relaxed) && native::hit_icon(s.start) {
-                    s.armed = false; // the drag began on an icon: an ordinary icon drag, not a new fence
-                    return false;
-                }
-                s.active = true;
-                post_ctl(WM_BAND_START, 0, pack(s.start));
+        if s.armed && !s.active && ((pt.x - s.start.x).abs() > 6 || (pt.y - s.start.y).abs() > 6) {
+            s.active = true;
+            if s.right_pending {
+                s.synth = true;
+                let start = s.start;
+                inject(MOUSEEVENTF_MOVE, start);
+                inject(MOUSEEVENTF_LEFTDOWN, start);
+                inject(MOUSEEVENTF_MOVE, pt);
             }
-            if s.active {
-                post_ctl(WM_BAND_MOVE, 0, pack(pt));
-            }
+            post_ctl(WM_BAND_START, 0, pack(s.start));
         }
         return false;
     }
@@ -2991,6 +4104,22 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
         // The release that ends a right-button drag must not reach Explorer, or it opens its own menu.
         if bit == 2 && s.suppress_rup {
             s.suppress_rup = false;
+            return true;
+        }
+        if req == 2 && msg == WM_RBUTTONUP && s.right_pending {
+            let synth = s.synth;
+            s.right_pending = false;
+            s.armed = false;
+            s.active = false;
+            s.synth = false;
+            if synth {
+                inject(MOUSEEVENTF_LEFTUP, pt);
+                post_ctl(WM_BAND_END, 1, pack(pt));
+            } else {
+                // A plain right-click: give it back to Windows.
+                inject(MOUSEEVENTF_RIGHTDOWN, pt);
+                inject(MOUSEEVENTF_RIGHTUP, pt);
+            }
             return true;
         }
         if s.armed && (s.down & req) != req {
@@ -3014,7 +4143,8 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
 unsafe extern "system" fn ll_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let ms = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
-        if ms.flags & 1 == 0 && on_mouse(wp.0 as u32, ms.pt) {
+        // Simulated input is ignored, except in a test copy (BOUNDS_TEST) so the watcher can be exercised.
+        if ms.dwExtraInfo != MAGIC && (ms.flags & 1 == 0 || TEST_INPUT.load(Ordering::Relaxed)) && on_mouse(wp.0 as u32, ms.pt) {
             return LRESULT(1);
         }
     }
@@ -3059,9 +4189,18 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 fn band_start(start: POINT) {
     pop_close(); // never leave an old rectangle or popup behind
     BAND_START.with(|b| b.set(start));
+}
+
+thread_local! { static BAND_END_PT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) }; }
+
+/// The drag ended. Windows drew the selection rectangle while it lasted; now Bounds draws the same
+/// rectangle itself and keeps it while the popup is up. Evaluate shortly after release so Explorer
+/// has finished its own selection (a bound is only offered if the drag selected nothing).
+/// The rectangle that stays where a bound-drawing drag ended, under the Create popup.
+fn band_window(r: RECT) {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsBand"), w!(""), WS_POPUP | WS_VISIBLE, start.x, start.y, 1, 1, None, None, Some(hinst), None).unwrap_or_default();
+        let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsBand"), w!(""), WS_POPUP | WS_VISIBLE, r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1), None, None, Some(hinst), None).unwrap_or_default();
         if !h.is_invalid() {
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), 110, LWA_ALPHA);
             BAND.with(|b| b.set(h));
@@ -3069,24 +4208,10 @@ fn band_start(start: POINT) {
     }
 }
 
-fn band_move(to: POINT) {
-    let h = BAND.with(|b| b.get());
-    if h.is_invalid() {
-        return;
-    }
-    let r = band_rect(BAND_START.with(|b| b.get()), to);
-    unsafe {
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1), SWP_NOACTIVATE);
-        let _ = InvalidateRect(Some(h), None, false);
-    }
-}
-
-thread_local! { static BAND_END_PT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) }; }
-
-/// The rectangle stays while the popup is up. Evaluate shortly after release so Explorer has
-/// finished its own selection (we only offer a fence if the drag selected nothing).
 fn band_end(to: POINT) {
-    band_move(to);
+    pop_close();
+    // Nothing is drawn yet: only once the drag turns out to be on empty desktop (not a selection
+    // or icons being moved) does the rectangle appear, with the popup.
     POP_STATE.with(|s| s.set(1));
     POP_BORN.with(|b| b.set(now_ms()));
     BAND_END_PT.with(|b| b.set(to));
@@ -3098,6 +4223,15 @@ fn band_end(to: POINT) {
 
 static SNAP: AtomicBool = AtomicBool::new(true);
 static REVEAL_HOVER: AtomicBool = AtomicBool::new(true);
+static DIAG: AtomicBool = AtomicBool::new(false);
+static HIDE_MODE: AtomicU32 = AtomicU32::new(0);
+static DBL_ROLL: AtomicBool = AtomicBool::new(true);
+static TAB_HOVER: AtomicBool = AtomicBool::new(false);
+static SNAP_CELLS: AtomicBool = AtomicBool::new(true);
+static DIAG_EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DIAG_SHOT_NOW: AtomicBool = AtomicBool::new(false);
+const T_DIAG: usize = 13;
+const T_HOVER: usize = 14;
 static AUTOSAVE: AtomicBool = AtomicBool::new(true);
 
 /// Read settings.ini into the live switches (at start, and when the settings window changes it).
@@ -3110,8 +4244,206 @@ fn apply_settings() {
     DBLHIDE.store(st.dblclick_hide, Ordering::Relaxed);
     SNAP.store(st.snap, Ordering::Relaxed);
     REVEAL_HOVER.store(st.reveal_hover, Ordering::Relaxed);
+    ROLL_MS.store(st.roll_ms, Ordering::Relaxed);
+    DIAG.store(st.diagnostics, Ordering::Relaxed);
+    HIDE_MODE.store(st.hide_mode, Ordering::Relaxed);
+    DBL_ROLL.store(st.dblclick_roll, Ordering::Relaxed);
+    TAB_HOVER.store(st.tab_hover, Ordering::Relaxed);
+    SNAP_CELLS.store(st.snap_cells, Ordering::Relaxed);
+    let ctl = CTL.with(|c| c.get());
+    if !ctl.is_invalid() {
+        unsafe {
+            if st.diagnostics {
+                SetTimer(Some(ctl), T_DIAG, 500, None);
+            } else {
+                let _ = KillTimer(Some(ctl), T_DIAG);
+            }
+        }
+    }
     if let Ok(mut r) = UPDATE_REPO.lock() {
         *r = st.update_repo;
+    }
+}
+
+/// A rolled-up bound opens while the pointer is over its title bar. This poll does not depend on
+/// the window receiving mouse messages, so it still works when the desktop swallows them.
+fn hover_poll() {
+    if QH_HIDDEN.load(Ordering::Relaxed) || MODAL.with(|m| m.get()) > 0 {
+        return;
+    }
+    let items = app(|a| {
+        a.wins
+            .iter()
+            .filter(|w| a.data.iter().any(|d| d.id == w.group && d.rolled))
+            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.edit.is_some() || w.drag.is_some()))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    if items.is_empty() {
+        return;
+    }
+    let c = cursor_pos();
+    let under = unsafe { WindowFromPoint(c) };
+    for (h, to, no_reveal, busy) in items {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(h, &mut r);
+        }
+        let inside = c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom;
+        if to == 0.0 {
+            if !inside && no_reveal {
+                app(|a| {
+                    if let Some(wi) = win_index(a, h) {
+                        a.wins[wi].no_reveal = false;
+                    }
+                });
+            }
+            let strip = header96(h) * dpi_of(h) / 96;
+            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() }) {
+                reveal_set(h, 1.0);
+            }
+        } else if !inside && !busy {
+            reveal_set(h, 0.0);
+        }
+    }
+}
+
+fn diag_dir() -> std::path::PathBuf {
+    data_dir().join("diagnostics")
+}
+
+fn class_of(h: HWND) -> String {
+    if h.is_invalid() {
+        return "-".into();
+    }
+    let mut cls = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut cls) } as usize;
+    String::from_utf16_lossy(&cls[..n])
+}
+
+fn pid_of(h: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut pid));
+    }
+    pid
+}
+
+/// Who is who in the log: this program, Explorer (owner of the desktop list) or another program.
+fn who(h: HWND, lv_pid: u32) -> String {
+    if h.is_invalid() {
+        return "none".into();
+    }
+    let pid = pid_of(h);
+    let tag = if pid == std::process::id() { "bounds" } else if pid == lv_pid { "explorer" } else { "other" };
+    format!("{}({tag} pid {pid})", class_of(h))
+}
+
+/// Record one line about the desktop's state, and now and then a screenshot (turn this on in
+/// General > Troubleshooting; the files stay on this computer in %APPDATA%\Bounds\diagnostics).
+fn diag_tick() {
+    use std::io::Write;
+    let dir = diag_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let t = now_ms();
+    let lv = native::listview();
+    let lv_pid = lv.map(pid_of).unwrap_or(0);
+    let mut gi = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetGUIThreadInfo(0, &mut gi);
+    }
+    let fg = unsafe { GetForegroundWindow() };
+    let (mut lat, mut lvinfo) = (-1i64, String::from("no list"));
+    if let Some(l) = lv {
+        let t0 = std::time::Instant::now();
+        let mut res = 0usize;
+        let ok = unsafe { SendMessageTimeoutW(l, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 400, Some(&mut res)) };
+        lat = if ok.0 != 0 { t0.elapsed().as_millis() as i64 } else { -2 };
+        let ex = unsafe { GetWindowLongW(l, GWL_EXSTYLE) };
+        lvinfo = format!("visible={} enabled={} layered={} sel={}", unsafe { IsWindowVisible(l).as_bool() }, unsafe { IsWindowEnabled(l).as_bool() }, ex & WS_EX_LAYERED.0 as i32 != 0, native::selected_count());
+    }
+    let c = cursor_pos();
+    let under = unsafe { WindowFromPoint(c) };
+    let (lb, rb) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0, GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0) };
+    let hook = HOOK.try_lock().map(|s| format!("down={} armed={} active={} rpend={}", s.down, s.armed, s.active, s.right_pending)).unwrap_or_else(|_| "busy".into());
+    let pop = POP_STATE.with(|s| s.get());
+    let mut lines: Vec<String> = DIAG_EVENTS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+    lines.push(format!(
+        "{t} STATE fg={} active={} focus={} capture={} | list[{lvinfo} reply_ms={lat}] | cursor=({},{}) L={} R={} under={} | hook[{hook}] popup={pop}",
+        who(fg, lv_pid), who(gi.hwndActive, lv_pid), who(gi.hwndFocus, lv_pid), who(gi.hwndCapture, lv_pid), c.x, c.y, lb as i32, rb as i32, who(under, lv_pid)
+    ));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("track.log")) {
+        for l in lines {
+            let _ = writeln!(f, "{l}");
+        }
+    }
+    // A picture every second, and straight after any click.
+    let due = DIAG_SHOT_NOW.swap(false, Ordering::Relaxed) || (t / 500) % 2 == 0;
+    if due {
+        diag_shot(&dir, t);
+    }
+}
+
+fn diag_shot(dir: &std::path::Path, t: u64) {
+    unsafe {
+        let (vx, vy, vw, vh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        if vw <= 0 || vh <= 0 {
+            return;
+        }
+        let sdc = GetDC(None);
+        let full_dc = CreateCompatibleDC(Some(sdc));
+        let full = CreateCompatibleBitmap(sdc, vw, vh);
+        let o1 = SelectObject(full_dc, full.into());
+        let _ = BitBlt(full_dc, 0, 0, vw, vh, Some(sdc), vx, vy, SRCCOPY | CAPTUREBLT);
+        // Half size is plenty to see what happened and keeps each file small.
+        let (sw, sh) = (vw / 2, vh / 2);
+        let small_dc = CreateCompatibleDC(Some(sdc));
+        let small = CreateCompatibleBitmap(sdc, sw, sh);
+        let o2 = SelectObject(small_dc, small.into());
+        SetStretchBltMode(small_dc, HALFTONE);
+        let _ = StretchBlt(small_dc, 0, 0, sw, sh, Some(full_dc), 0, 0, vw, vh, SRCCOPY);
+        // Mark where the pointer is, since screenshots do not include it.
+        let c = cursor_pos();
+        let (px, py) = ((c.x - vx) / 2, (c.y - vy) / 2);
+        let pen = CreatePen(PS_SOLID, 2, rgb(255, 0, 80));
+        let (op, ob) = (SelectObject(small_dc, pen.into()), SelectObject(small_dc, GetStockObject(NULL_BRUSH)));
+        let _ = Ellipse(small_dc, px - 9, py - 9, px + 9, py + 9);
+        SelectObject(small_dc, op);
+        SelectObject(small_dc, ob);
+        let _ = DeleteObject(pen.into());
+        SelectObject(small_dc, o2);
+        SelectObject(full_dc, o1);
+        let _ = DeleteDC(small_dc);
+        let _ = DeleteDC(full_dc);
+        let _ = DeleteObject(full.into());
+        ReleaseDC(None, sdc);
+        let shots = dir.join("shots");
+        let _ = std::fs::create_dir_all(&shots);
+        layouts::save_image(small, &shots.join(format!("{t}.jpg")), true);
+        let _ = DeleteObject(small.into());
+        // Keep the newest 200 pictures.
+        if (t / 500) % 40 == 0 {
+            if let Ok(rd) = std::fs::read_dir(&shots) {
+                let mut v: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+                v.sort();
+                if v.len() > 200 {
+                    for p in &v[..v.len() - 200] {
+                        let _ = std::fs::remove_file(p);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn diag_event(text: String) {
+    if DIAG.load(Ordering::Relaxed) {
+        if let Ok(mut v) = DIAG_EVENTS.try_lock() {
+            if v.len() < 500 {
+                v.push(text);
+            }
+        }
+        DIAG_SHOT_NOW.store(true, Ordering::Relaxed);
     }
 }
 
@@ -3135,6 +4467,7 @@ thread_local! {
     static POP_STATE: Cell<u8> = const { Cell::new(0) };
     static POP_RETURNABLE: Cell<bool> = const { Cell::new(false) };
     static POP_DORMANT: Cell<u64> = const { Cell::new(0) };
+    static POP_LEFT: Cell<u64> = const { Cell::new(0) };
 }
 const T_POP: usize = 2;
 const T_FADE: usize = 4;
@@ -3146,7 +4479,7 @@ fn now_ms() -> u64 {
 }
 
 fn pop_rows() -> [&'static str; 2] {
-    ["Create a Fence", "Create a Folder Portal"]
+    ["Create a Bound", "Create a Folder Portal"]
 }
 
 unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -3156,7 +4489,7 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
                 let cr = client(hwnd);
-                let st = &STYLES[0];
+                let st = style_from(&Theme::builtins()[0]);
                 fill(dc, &cr, st.rule);
                 fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, st.body);
                 let (title, _) = app(|a| (a.title_font, 0)).unwrap_or((HFONT::default(), 0));
@@ -3256,7 +4589,7 @@ fn pop_show(target: RECT) {
 
 const FAR_PX: i32 = 260;
 const NEAR_PX: i32 = 140;
-const DORMANT_MS: u64 = 6000;
+const DORMANT_MS: u64 = 1000;
 
 fn set_pop_alpha(f: f32) {
     unsafe {
@@ -3288,6 +4621,7 @@ fn start_fade(returnable: bool) {
         return;
     }
     POP_STATE.with(|s| s.set(2));
+    POP_LEFT.with(|l| l.set(now_ms()));
     POP_RETURNABLE.with(|r| r.set(returnable));
     POP_FADE.with(|f| f.set(now_ms()));
     let ctl = CTL.with(|c| c.get());
@@ -3352,7 +4686,7 @@ fn pop_tick() {
         }
         3 => {
             let near = (NEAR_PX * dpi / 96) as i64;
-            if now_ms().saturating_sub(POP_DORMANT.with(|d| d.get())) > DORMANT_MS || POP.with(|p| p.get()).is_invalid() {
+            if now_ms().saturating_sub(POP_LEFT.with(|d| d.get())) > DORMANT_MS || POP.with(|p| p.get()).is_invalid() {
                 pop_close();
             } else if dist2 < near * near {
                 // Back near the end point: the rectangle and dialog fade back in.
@@ -3375,7 +4709,7 @@ fn pop_tick() {
     }
 }
 
-/// The marquee ended: show the popup only if it looks like a fence drag (big enough, selected nothing).
+/// The marquee ended: show the popup only if it looks like a bound drag (big enough, selected nothing).
 fn band_evaluate() {
     let ctl = CTL.with(|c| c.get());
     unsafe {
@@ -3385,8 +4719,10 @@ fn band_evaluate() {
     let end = BAND_END_PT.with(|b| b.get());
     let r = band_rect(start, end);
     let big = r.right - r.left > 50 && r.bottom - r.top > 40;
-    let selected = BAND_MODE.load(Ordering::Relaxed) & 1 != 0 && native::selected_count() > 0;
+    // Whichever button drew it: a drag that selected icons, or swept over any, is a selection.
+    let selected = native::selected_count() > 0 || native::icon_in_rect(&r);
     if big && !selected {
+        band_window(r);
         pop_show(r);
     } else {
         start_fade(false);
@@ -3394,13 +4730,16 @@ fn band_evaluate() {
 }
 
 fn create_from_rect(r: RECT, portal: bool) {
+    if native::selected_count() > 0 || native::icon_in_rect(&r) {
+        return;
+    }
     let mut p = POINT { x: r.left, y: r.top };
     unsafe {
         let _ = ScreenToClient(PARENT.with(|x| x.get()), &mut p);
     }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if !portal {
-        add_fence(p.x, p.y, w, h, None);
+        add_bound(p.x, p.y, w, h, None);
         return;
     }
     unsafe {
@@ -3410,14 +4749,14 @@ fn create_from_rect(r: RECT, portal: bool) {
         if !pidl.is_null() {
             if SHGetPathFromIDListW(pidl, &mut name).as_bool() {
                 let n = name.iter().position(|&c| c == 0).unwrap_or(0);
-                add_fence(p.x, p.y, w, h, Some(String::from_utf16_lossy(&name[..n])));
+                add_bound(p.x, p.y, w, h, Some(String::from_utf16_lossy(&name[..n])));
             }
             CoTaskMemFree(Some(pidl as *const c_void));
         }
     }
 }
 
-/// Menu fallback (hamburger / tray): a default-size fence at the pointer.
+/// Menu fallback (hamburger / tray): a default-size bound at the pointer.
 fn create_default(portal: bool) {
     let c = cursor_pos();
     create_from_rect(RECT { left: c.x, top: c.y, right: c.x + 420, bottom: c.y + 300 }, portal);
@@ -3426,7 +4765,7 @@ fn create_default(portal: bool) {
 // ---------------------------------------------------------------- drag and drop
 
 #[implement(IDropTarget)]
-struct FenceDrop {
+struct BoundDrop {
     hwnd: HWND,
 }
 
@@ -3448,8 +4787,8 @@ fn drop_paths(data: &IDataObject) -> Vec<String> {
     out
 }
 
-fn target_fence(hwnd: HWND, pt: &POINTL) -> Option<u32> {
-    // Dropping on a tab targets that tab's fence; otherwise the active fence.
+fn target_bound(hwnd: HWND, pt: &POINTL) -> Option<u32> {
+    // Dropping on a tab targets that tab's bound; otherwise the active bound.
     let mut p = POINT { x: pt.x, y: pt.y };
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
@@ -3472,7 +4811,7 @@ fn target_fence(hwnd: HWND, pt: &POINTL) -> Option<u32> {
 }
 
 #[allow(non_snake_case)]
-impl IDropTarget_Impl for FenceDrop_Impl {
+impl IDropTarget_Impl for BoundDrop_Impl {
     fn DragEnter(&self, _data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
         unsafe { *effect = DROPEFFECT_MOVE };
         Ok(())
@@ -3486,7 +4825,7 @@ impl IDropTarget_Impl for FenceDrop_Impl {
     }
     fn Drop(&self, data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
         let paths = data.as_ref().map(drop_paths).unwrap_or_default();
-        let target = target_fence(self.hwnd, pt);
+        let target = target_bound(self.hwnd, pt);
         unsafe { *effect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
         if let (Some(id), false) = (target, paths.is_empty()) {
             // Handle after the drag loop returns, so the source's own cleanup runs first.
@@ -3511,7 +4850,7 @@ impl IDropSource_Impl for DragSource_Impl {
         if escape.as_bool() {
             DRAGDROP_S_CANCEL
         } else if keys.0 & 1 == 0 {
-            // An icon from a normal fence released on the bare desktop is already a desktop file.
+            // An icon from a normal bound released on the bare desktop is already a desktop file.
             // Let Explorer see a cancelled drag (otherwise it offers "same file name" copy/skip)
             // and place the icon ourselves.
             if DRAG_NORMAL.with(|d| d.get()) && over_desktop(cursor_pos()) {
@@ -3529,13 +4868,35 @@ impl IDropSource_Impl for DragSource_Impl {
     }
 }
 
-// ---------------------------------------------------------------- fence window procedure
+// ---------------------------------------------------------------- bound window procedure
 
-unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)
+        }
+        m if m == WM_PRESENT => {
+            present(hwnd);
+            LRESULT(0)
+        }
+        WM_MOVE => {
+            deco_follow(hwnd);
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_SHOWWINDOW => {
+            if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) {
+                unsafe {
+                    let _ = ShowWindow(d, if wp.0 != 0 { SW_SHOWNA } else { SW_HIDE });
+                }
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_DESTROY => {
+            deco_destroy(hwnd);
+            comp::drop_window(hwnd);
+            drop_surface(hwnd);
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
@@ -3688,6 +5049,29 @@ unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     }
                 }
             }
+            if let (Hit::Tab(i), true) = (hit, TAB_HOVER.load(Ordering::Relaxed)) {
+                let switched = app(|a| {
+                    let wi = win_index(a, hwnd)?;
+                    if a.wins[wi].drag.is_some() {
+                        return None;
+                    }
+                    let mem = members(a, a.wins[wi].group);
+                    let id = a.data[*mem.get(i)?].id;
+                    if a.wins[wi].active == id {
+                        return None;
+                    }
+                    a.wins[wi].active = id;
+                    a.wins[wi].sel.clear();
+                    a.wins[wi].scroll = 0;
+                    a.wins[wi].nav.clear();
+                    rebuild_win_items(a, wi);
+                    Some(())
+                })
+                .flatten();
+                if switched.is_some() {
+                    invalidate(hwnd);
+                }
+            }
             set_hover(hwnd, true, hit);
             LRESULT(0)
         }
@@ -3703,6 +5087,7 @@ unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             });
             if !busy && !cursor_in_window(hwnd) {
                 reveal_set(hwnd, 0.0);
+                return_focus_to_desktop();
             }
             LRESULT(0)
         }
@@ -3713,11 +5098,11 @@ unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             match s.hit {
-                Hit::Ham => fence_menu(hwnd),
+                Hit::Ham => bound_menu(hwnd),
                 Hit::Close => {
                     let id = app(|a| a.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.active)).flatten();
                     if let Some(id) = id {
-                        delete_fence(id);
+                        delete_bound(id);
                     }
                 }
                 Hit::Up => {
@@ -3914,7 +5299,7 @@ unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                     if ctrl && s.portal {
                         open_portal_folder(hwnd);
-                    } else {
+                    } else if DBL_ROLL.load(Ordering::Relaxed) && !s.locked {
                         app(|a| {
                             if let Some(wi) = win_index(a, hwnd) {
                                 a.wins[wi].drag = None;
@@ -3988,20 +5373,20 @@ unsafe extern "system" fn fence_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     invalidate(hwnd);
                     item_menu(hwnd);
                 }
-                Hit::Body | Hit::Title | Hit::None | Hit::Tab(_) => fence_menu(hwnd),
+                Hit::Tab(i) => tab_menu(hwnd, i),
+                Hit::Body | Hit::Title | Hit::None => bound_menu(hwnd),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
-            let (st_i, _) = app(|a| {
+            let st = app(|a| {
                 let wi = win_index(a, hwnd)?;
                 let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
-                Some((leader.style, 0))
+                Some(style_of(a, &leader.theme))
             })
             .flatten()
-            .unwrap_or((0, 0));
-            let st = style_of(st_i);
+            .unwrap_or_else(|| style_from(&Theme::builtins()[0]));
             unsafe {
                 let dc = HDC(wp.0 as *mut c_void);
                 SetTextColor(dc, st.text);
@@ -4125,6 +5510,9 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 app_menu();
             } else if ev == WM_LBUTTONUP {
                 open_settings();
+            } else if ev == WM_USER + 5 && NEWS_BALLOON.swap(false, Ordering::Relaxed) {
+                // NIN_BALLOONUSERCLICK: the "updated" note was clicked.
+                open_settings_with(&["--page", PAGE_WHATS_NEW]);
             }
             LRESULT(0)
         }
@@ -4208,6 +5596,13 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             preview_tick();
             LRESULT(0)
         }
+        WM_DESKTOP_DBLCLICK => {
+            let p = unpack(lp);
+            if DBLHIDE.load(Ordering::Relaxed) && (QH_HIDDEN.load(Ordering::Relaxed) || !native::hit_icon(p)) {
+                toggle_quick_hide();
+            }
+            LRESULT(0)
+        }
         WM_QUICKHIDE => {
             if DBLHIDE.load(Ordering::Relaxed) {
                 toggle_quick_hide();
@@ -4223,17 +5618,59 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             unsafe { SetTimer(Some(hwnd), T_RAISE, 40, None) };
             LRESULT(0)
         }
-        WM_TIMER if wp.0 == T_RAISE => {
-            unsafe { let _ = KillTimer(Some(hwnd), T_RAISE); }
-            raise_fences();
-            // A click on the bare desktop should select icons there, so give the icon list the keyboard focus back.
-            unsafe {
-                let f = GetFocus();
-                if !f.is_invalid() && app(|a| a.wins.iter().any(|w| w.hwnd == f)).unwrap_or(false) {
-                    if let Some(lv) = native::listview() {
-                        let _ = SetFocus(Some(lv));
+        m if m == WM_DEMO_CURSOR && std::env::var_os("BOUNDS_DEMO").is_some() => {
+            if let Ok(mut d) = DEMO_CURSOR.lock() {
+                *d = Some(unpack(lp));
+            }
+            LRESULT(0)
+        }
+        WM_OUTSIDE_CLICK => {
+            let c = unpack(lp);
+            let cleared = app(|a| {
+                let mut hs = vec![];
+                for w in a.wins.iter_mut().filter(|w| !w.sel.is_empty() && w.edit.is_none()) {
+                    let mut r = RECT::default();
+                    unsafe {
+                        let _ = GetWindowRect(w.hwnd, &mut r);
+                    }
+                    if !(c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom) {
+                        w.sel.clear();
+                        w.anchor = None;
+                        hs.push(w.hwnd);
                     }
                 }
+                hs
+            })
+            .unwrap_or_default();
+            for h in cleared {
+                invalidate(h);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_TWEEN => {
+            tween_tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_FIRSTRUN => {
+            unsafe { let _ = KillTimer(Some(hwnd), T_FIRSTRUN); }
+            first_run_checks();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_DIAG => {
+            diag_tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_HOVER => {
+            hover_poll();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_RAISE => {
+            unsafe { let _ = KillTimer(Some(hwnd), T_RAISE); }
+            raise_bounds();
+            // A click on the bare desktop should select icons there, so give the icon list focus back.
+            return_focus_to_desktop();
+            if !app(|a| a.wins.iter().any(|w| w.edit.is_some())).unwrap_or(false) && MODAL.with(|m| m.get()) == 0 {
+                native::focus_and_repaint();
             }
             LRESULT(0)
         }
@@ -4245,10 +5682,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             band_start(unpack(lp));
             LRESULT(0)
         }
-        WM_BAND_MOVE => {
-            band_move(unpack(lp));
-            LRESULT(0)
-        }
+
         WM_BAND_END => {
             band_end(unpack(lp));
             LRESULT(0)
@@ -4447,10 +5881,16 @@ fn main() {
             }
         }
         // BOUNDS_TEST lets a throwaway test copy run next to the real one.
-        if GetLastError() == ERROR_ALREADY_EXISTS && std::env::var_os("BOUNDS_TEST").is_none() {
+        if GetLastError() == ERROR_ALREADY_EXISTS && std::env::var_os("BOUNDS_TEST").is_none() && std::env::var_os("BOUNDS_MULTI").is_none() {
             return;
         }
         update::cleanup_old();
+        // If the desktop right-click entry is on, point it (and its logo) at this copy (never from a test copy).
+        if bounds_core::integration::desktop_entry() && std::env::var_os("BOUNDS_TEST").is_none() && std::env::var_os("BOUNDS_MULTI").is_none() {
+            if let Ok(exe) = std::env::current_exe() {
+                bounds_core::integration::set_desktop_entry(true, &exe);
+            }
+        }
         if let Some(tag) = update::staged_tag() {
             if update::is_newer(&tag, update::current_version()) && update::staged_path().exists() {
                 if update::install_and_restart(&update::staged_path()).is_ok() {
@@ -4462,7 +5902,7 @@ fn main() {
             }
         }
         let _ = OleInitialize(None);
-        // Above-normal priority keeps the fences and the mouse watcher responsive; the app is idle almost all the time.
+        // Above-normal priority keeps the bounds and the mouse watcher responsive; the app is idle almost all the time.
         let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
         // Anything a previous run left off-screen comes back first.
@@ -4479,11 +5919,21 @@ fn main() {
         PARENT.with(|p| p.set(progman));
 
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        // Test aid: BOUNDS_TEST_PARENT=1 hosts the bounds in a plain top-most window instead of the
+        // desktop, so a test can capture exactly how they draw.
+        if std::env::var_os("BOUNDS_TEST_PARENT").is_some() {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(deco_proc), hInstance: hinst, hbrBackground: CreateSolidBrush(rgb(0x2a, 0x7a, 0x4a)), lpszClassName: w!("BoundsTestDesk"), ..Default::default() });
+            let t = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if std::env::var_os("BOUNDS_TEST_NOREDIR").is_some() { WINDOW_EX_STYLE(0x0020_0000) } else { WINDOW_EX_STYLE(0) }, w!("BoundsTestDesk"), w!("Bounds test desk"), WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, 100, 100, 900, 520, None, None, Some(hinst), None).unwrap_or_default();
+            PARENT.with(|p| p.set(t));
+        }
+        decide_renderer(PARENT.with(|p| p.get()));
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(fence_proc), hInstance: hinst, hCursor: cursor, lpszClassName: w!("BoundsFence"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(bound_proc), hInstance: hinst, hCursor: cursor, lpszClassName: w!("BoundsPanel"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(ctl_proc), hInstance: hinst, lpszClassName: w!("BoundsCtl"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(pop_proc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: w!("BoundsPop"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(preview_proc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: w!("BoundsPreview"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(deco_proc), hInstance: hinst, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), lpszClassName: w!("BoundsDeco"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(edit_host_proc), hInstance: hinst, lpszClassName: w!("BoundsEditHost"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(band_proc), hInstance: hinst, lpszClassName: w!("BoundsBand"), ..Default::default() });
         TASKBAR_MSG.with(|t| t.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
 
@@ -4491,6 +5941,9 @@ fn main() {
         CTL.with(|c| c.set(ctl));
         CTL_RAW.store(ctl.0 as isize, Ordering::Relaxed);
         apply_settings();
+        TEST_INPUT.store(std::env::var_os("BOUNDS_TEST").is_some(), Ordering::Relaxed);
+        SetTimer(Some(ctl), T_HOVER, 70, None);
+        SetTimer(Some(ctl), T_FIRSTRUN, 2500, None);
         start_mouse_watcher();
 
         let (title_font, label_font) = system_fonts(dpi_of(ctl).max(96) as u32);
@@ -4516,7 +5969,7 @@ fn main() {
             }
         }
         APP.with(|a| {
-            *a.borrow_mut() = Some(App { data: data2, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
+            *a.borrow_mut() = Some(App { data: data2, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], themes: theme::load_all(), max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
         });
         app(|a| rebuild_fonts(a));
         let group_ids: Vec<u32> = app(|a| a.data.iter().filter(|d| d.tab == 0).map(|d| d.id).collect()).unwrap_or_default();
@@ -4565,16 +6018,17 @@ mod tests {
     }
 
     #[test]
-    fn style_names_match_the_settings_window() {
-        assert_eq!(STYLES.len(), model::STYLE_NAMES.len());
-        for (st, name) in STYLES.iter().zip(model::STYLE_NAMES.iter()) {
-            assert_eq!(&st.name, name);
+    fn built_in_themes_become_styles() {
+        for t in Theme::builtins() {
+            let st = style_from(&t);
+            assert_eq!(st.alpha, t.alpha);
+            assert_eq!(st.outline.is_some(), t.outline);
         }
     }
 
     #[test]
     fn gap_is_the_most_common_spacing() {
-        // Three fences in a row with 12 px between them, plus one stray 40 px gap.
+        // Three bounds in a row with 12 px between them, plus one stray 40 px gap.
         let f = [r(0, 0, 100, 100), r(112, 0, 212, 100), r(224, 0, 324, 100), r(364, 0, 464, 100)];
         assert_eq!(detect_gap(&f, 10), 12);
     }

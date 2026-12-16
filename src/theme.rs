@@ -1,0 +1,366 @@
+//! Themes: how a bound looks. Several come with Bounds; you can make your own, keep them in a library
+//! (one `.theme` file each in `%APPDATA%\\Bounds\\themes`), and share them by sending the file.
+use std::path::{Path, PathBuf};
+
+use crate::model::data_dir;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub builtin: bool,
+    /// Colours are 0xRRGGBB.
+    pub body: u32,
+    pub band: u32,
+    pub rule: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub sel: u32,
+    pub sel_edge: u32,
+    pub tab: u32,
+    /// Overall opacity, 0 to 255.
+    pub alpha: u8,
+    pub shadow: bool,
+    pub band_on_hover: bool,
+    /// Corner roundness.
+    pub radius: i32,
+    pub outline: bool,
+    pub outline_color: u32,
+    pub outline_width: i32,
+    pub gradient: bool,
+    pub body2: u32,
+    pub gradient_horizontal: bool,
+    /// Empty family = the Windows system font; size 0 = the system size.
+    pub title_font: String,
+    pub title_size: i32,
+    pub title_bold: bool,
+    pub label_font: String,
+    pub label_size: i32,
+    pub title_italic: bool,
+    pub title_underline: bool,
+    pub label_bold: bool,
+    pub label_italic: bool,
+    pub label_underline: bool,
+    /// Height of the title bar in pixels (at 100% scaling).
+    pub header_h: i32,
+    /// A separate picture for the title bar (same fields as the body picture). When both pictures
+    /// are the same file it is drawn once across the whole bound.
+    pub header_image: String,
+    pub header_fit: u8,
+    pub header_opacity: u8,
+    /// A decorative top: a picture (PNG with transparency) laid along the top of the bound, `top_height`
+    /// pixels tall, of which `top_over` stick out above it. `top_mode`: 0 stretch, 1 repeat, 2 fixed
+    /// ends with a stretched middle, 3 fixed ends with a repeating middle. The ends are `top_cap`
+    /// (left) and `top_cap_r` (right; 0 = same as left) source pixels wide.
+    pub top_image: String,
+    pub top_height: i32,
+    pub top_over: i32,
+    pub top_mode: u8,
+    pub top_cap: i32,
+    pub top_cap_r: i32,
+    /// How far the decorative top sticks out past each side of the bound.
+    pub top_side: i32,
+    /// Keep the look a bound has under the pointer (title bar, buttons, a backing behind the title),
+    /// so they stay readable over pictures and decorative tops.
+    pub keep_hover: bool,
+    /// Always show the menu and close buttons (with a backing), not only under the pointer.
+    pub keep_buttons: bool,
+    /// Show the menu and close buttons at all (the title bar menu is also on a right-click).
+    pub buttons: bool,
+    /// Background picture (a file path), how it fits (0 cover, 1 stretch, 2 centre) and its opacity.
+    pub image: String,
+    pub image_fit: u8,
+    pub image_opacity: u8,
+    /// How opaque each colour is, 0 to 255, in the order body, title bar, divider, text, dim,
+    /// selection, selection edge, tab, outline, gradient end. The body's own opacity sets how
+    /// see-through the whole bound is; every other colour is laid over what is beneath it.
+    pub opac: [u8; 10],
+}
+
+impl Theme {
+    fn base(id: &str, name: &str) -> Theme {
+        Theme {
+            id: id.into(), name: name.into(), author: String::new(), builtin: false,
+            body: 0x15171b, band: 0x1f2229, rule: 0x2f343d, text: 0xeceef1, dim: 0x8a909b, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x2f3540,
+            alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, outline_width: 1,
+            gradient: false, body2: 0x0b0c0e, gradient_horizontal: false,
+            title_font: String::new(), title_size: 0, title_bold: true, label_font: String::new(), label_size: 0,
+            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: 28, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
+            image: String::new(), image_fit: 0, image_opacity: 255, opac: [255; 10],
+        }
+    }
+
+    /// Colour `i` (0..10, see `opac`) as 0xRRGGBB with its opacity applied over the body colour.
+    pub fn solid(&self, i: usize) -> u32 {
+        let c = [self.body, self.band, self.rule, self.text, self.dim, self.sel, self.sel_edge, self.tab, self.outline_color, self.body2][i];
+        let a = self.opac[i] as u32;
+        if i == 0 || a >= 255 {
+            return c;
+        }
+        let mix = |sh: u32| (((c >> sh) & 0xFF) * a + ((self.body >> sh) & 0xFF) * (255 - a)) / 255;
+        mix(16) << 16 | mix(8) << 8 | mix(0)
+    }
+
+    /// A starting point for a new theme.
+    pub fn blank(name: &str) -> Theme {
+        let mut t = Theme::base(&new_id(name), name);
+        t.author = String::new();
+        t
+    }
+
+    /// The themes that come with Bounds. The first eleven keep a fixed order (older saves refer to them by number).
+    pub fn builtins() -> Vec<Theme> {
+        let mut v = Vec::new();
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x15171b, band: 0x1f2229, rule: 0x2f343d, text: 0xeceef1, dim: 0x8a909b, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x2f3540, alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("dark", "Dark") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0xeef1f6, band: 0xdce2ec, rule: 0xc4ccda, text: 0x181c24, dim: 0x6a7280, sel: 0xb4d0fa, sel_edge: 0x3b8cff, tab: 0xf8fafd, alpha: 228, shadow: false, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("light", "Light") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x15171b, band: 0x24385c, rule: 0x3b8cff, text: 0xeceef1, dim: 0x9aa7bd, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x3b5f99, alpha: 255, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("solid", "Solid") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x0e1014, band: 0x1a1d23, rule: 0x2a2e36, text: 0xffffff, dim: 0xb0b6c0, sel: 0x2a4a7a, sel_edge: 0x6aa8ff, tab: 0x2c313b, alpha: 175, shadow: true, band_on_hover: true, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("glass", "Glass") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x121e34, band: 0x1e3864, rule: 0x2c4e86, text: 0xeef3fc, dim: 0x8fa6c8, sel: 0x2a4a7a, sel_edge: 0x6aa8ff, tab: 0x2c4e86, alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("blue", "Blue") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x0a0c18, band: 0x141a34, rule: 0x24305c, text: 0xe6eaff, dim: 0x7c88b8, sel: 0x223066, sel_edge: 0x7a8cff, tab: 0x24305c, alpha: 232, shadow: true, band_on_hover: false, radius: 10, outline: true, outline_color: 0x2a3870, ..Theme::base("midnight", "Midnight") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x101e18, band: 0x183426, rule: 0x28503c, text: 0xe6f4ec, dim: 0x86a896, sel: 0x22563a, sel_edge: 0x3ddc84, tab: 0x28503c, alpha: 232, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("forest", "Forest") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x22141c, band: 0x4a222c, rule: 0x70343c, text: 0xffece2, dim: 0xc89c94, sel: 0x783438, sel_edge: 0xfbb03b, tab: 0x70343c, alpha: 232, shadow: true, band_on_hover: false, radius: 14, outline: false, outline_color: 0x2f343d, ..Theme::base("sunset", "Sunset") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0xfaf7f0, band: 0xece6d8, rule: 0xd6ccb4, text: 0x28241e, dim: 0x807664, sel: 0xe0d6bc, sel_edge: 0xb4965a, tab: 0xf4eee0, alpha: 240, shadow: false, band_on_hover: false, radius: 6, outline: true, outline_color: 0xd6ccb4, ..Theme::base("paper", "Paper") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x0c0e12, band: 0x16191f, rule: 0x78808c, text: 0xffffff, dim: 0xb0b6c0, sel: 0x2a3244, sel_edge: 0xccd4e0, tab: 0x242832, alpha: 150, shadow: true, band_on_hover: true, radius: 14, outline: true, outline_color: 0x78808c, ..Theme::base("outline", "Outline") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1c1c1c, band: 0x2c2c2c, rule: 0x404040, text: 0xeaeaea, dim: 0x909090, sel: 0x444444, sel_edge: 0xcccccc, tab: 0x3c3c3c, alpha: 238, shadow: true, band_on_hover: false, radius: 4, outline: false, outline_color: 0x2f343d, ..Theme::base("mono", "Mono") });
+        // Two themes with decorative tops, to show what textures can do.
+        let tex = sample_textures();
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: false, ..Theme::base("garden", "Garden") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: false, shadow: true, ..Theme::base("burnout", "Burnout") });
+        v
+    }
+}
+
+/// The ids of the built-in themes in their fixed order (a number in an old save maps to one of these).
+pub const BUILTIN_IDS: [&str; 11] = ["dark", "light", "solid", "glass", "blue", "midnight", "forest", "sunset", "paper", "outline", "mono"];
+
+/// The sample textures that ship with Bounds, written to `%APPDATA%\\Bounds\\textures` so themes can use them.
+pub fn sample_textures() -> PathBuf {
+    const FILES: [(&str, &[u8]); 2] = [("hedge.png", include_bytes!("../assets/textures/hedge.png")), ("burnout.png", include_bytes!("../assets/textures/burnout.png"))];
+    let dir = data_dir().join("textures");
+    for (name, bytes) in FILES {
+        let p = dir.join(name);
+        if std::fs::metadata(&p).map(|m| m.len() as usize).ok() != Some(bytes.len()) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(&p, bytes);
+        }
+    }
+    dir
+}
+
+pub fn themes_dir() -> PathBuf {
+    let d = data_dir().join("themes");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// A fresh id for a new theme: the name made safe, plus the time.
+pub fn new_id(name: &str) -> String {
+    let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    let slug = slug.trim_matches('-').chars().take(24).collect::<String>();
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    format!("{}-{:x}", if slug.is_empty() { "theme" } else { &slug }, t % 0xFFFF_FFFF)
+}
+
+fn hex(c: u32) -> String {
+    format!("#{c:06x}")
+}
+
+fn unhex(s: &str) -> Option<u32> {
+    u32::from_str_radix(s.trim().trim_start_matches('#'), 16).ok().filter(|v| *v <= 0xFF_FFFF)
+}
+
+impl Theme {
+    pub fn to_text(&self) -> String {
+        let b = |v: bool| if v { 1 } else { 0 };
+        format!(
+            "name={}\nauthor={}\nbody={}\nband={}\nrule={}\ntext={}\ndim={}\nsel={}\nsel_edge={}\ntab={}\nalpha={}\nshadow={}\nband_on_hover={}\nradius={}\noutline={}\noutline_color={}\noutline_width={}\ngradient={}\nbody2={}\ngradient_horizontal={}\ntitle_font={}\ntitle_size={}\ntitle_bold={}\nlabel_font={}\nlabel_size={}\nimage={}\nimage_fit={}\nimage_opacity={}\n",
+            one_line(&self.name), one_line(&self.author), hex(self.body), hex(self.band), hex(self.rule), hex(self.text), hex(self.dim), hex(self.sel), hex(self.sel_edge), hex(self.tab),
+            self.alpha, b(self.shadow), b(self.band_on_hover), self.radius, b(self.outline), hex(self.outline_color), self.outline_width, b(self.gradient), hex(self.body2), b(self.gradient_horizontal),
+            one_line(&self.title_font), self.title_size, b(self.title_bold), one_line(&self.label_font), self.label_size, one_line(&self.image), self.image_fit, self.image_opacity
+        ) + &format!("title_italic={}\ntitle_underline={}\nlabel_bold={}\nlabel_italic={}\nlabel_underline={}\nheader_h={}\nheader_image={}\nheader_fit={}\nheader_opacity={}\n", b(self.title_italic), b(self.title_underline), b(self.label_bold), b(self.label_italic), b(self.label_underline), self.header_h, one_line(&self.header_image), self.header_fit, self.header_opacity)
+            + &format!("top_image={}\ntop_height={}\ntop_over={}\ntop_mode={}\ntop_cap={}\ntop_cap_r={}\ntop_side={}\nkeep_hover={}\nkeep_buttons={}\nbuttons={}\n", one_line(&self.top_image), self.top_height, self.top_over, self.top_mode, self.top_cap, self.top_cap_r, self.top_side, b(self.keep_hover), b(self.keep_buttons), b(self.buttons))
+            + &format!("opac={}\n", self.opac.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))
+    }
+
+    pub fn parse(id: &str, text: &str) -> Theme {
+        let mut t = Theme::base(id, id);
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let v = v.trim();
+            let n = || v.parse::<i32>().unwrap_or(0);
+            let c = |cur: u32| unhex(v).unwrap_or(cur);
+            match k.trim() {
+                "name" => t.name = v.to_string(),
+                "author" => t.author = v.to_string(),
+                "body" => t.body = c(t.body),
+                "band" => t.band = c(t.band),
+                "rule" => t.rule = c(t.rule),
+                "text" => t.text = c(t.text),
+                "dim" => t.dim = c(t.dim),
+                "sel" => t.sel = c(t.sel),
+                "sel_edge" => t.sel_edge = c(t.sel_edge),
+                "tab" => t.tab = c(t.tab),
+                "alpha" => t.alpha = n().clamp(0, 255) as u8,
+                "shadow" => t.shadow = n() != 0,
+                "band_on_hover" => t.band_on_hover = n() != 0,
+                "radius" => t.radius = n().clamp(0, 60),
+                "outline" => t.outline = n() != 0,
+                "outline_color" => t.outline_color = c(t.outline_color),
+                "outline_width" => t.outline_width = n().clamp(1, 12),
+                "gradient" => t.gradient = n() != 0,
+                "body2" => t.body2 = c(t.body2),
+                "gradient_horizontal" => t.gradient_horizontal = n() != 0,
+                "title_font" => t.title_font = v.to_string(),
+                "title_size" => t.title_size = n().clamp(0, 48),
+                "title_bold" => t.title_bold = n() != 0,
+                "label_font" => t.label_font = v.to_string(),
+                "label_size" => t.label_size = n().clamp(0, 48),
+                "image" => t.image = v.to_string(),
+                "image_fit" => t.image_fit = n().clamp(0, 2) as u8,
+                "image_opacity" => t.image_opacity = n().clamp(0, 255) as u8,
+                "title_italic" => t.title_italic = n() != 0,
+                "title_underline" => t.title_underline = n() != 0,
+                "label_bold" => t.label_bold = n() != 0,
+                "label_italic" => t.label_italic = n() != 0,
+                "label_underline" => t.label_underline = n() != 0,
+                "header_h" => t.header_h = n().clamp(16, 90),
+                "header_image" => t.header_image = v.to_string(),
+                "header_fit" => t.header_fit = n().clamp(0, 2) as u8,
+                "header_opacity" => t.header_opacity = n().clamp(0, 255) as u8,
+                "top_image" => t.top_image = v.to_string(),
+                "top_height" => t.top_height = n().clamp(4, 400),
+                "top_over" => t.top_over = n().clamp(0, 300),
+                "top_mode" => t.top_mode = n().clamp(0, 3) as u8,
+                "top_cap_r" => t.top_cap_r = n().clamp(0, 4000),
+                "top_cap" => t.top_cap = n().clamp(0, 2000),
+                "top_side" => t.top_side = n().clamp(0, 300),
+                "keep_hover" => t.keep_hover = n() != 0,
+                "keep_buttons" => t.keep_buttons = n() != 0,
+                "buttons" => t.buttons = n() != 0,
+                "opac" => {
+                    for (i, p) in v.split(',').take(10).enumerate() {
+                        t.opac[i] = p.trim().parse::<i32>().unwrap_or(255).clamp(0, 255) as u8;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if t.name.is_empty() {
+            t.name = id.to_string();
+        }
+        t
+    }
+}
+
+fn one_line(s: &str) -> String {
+    s.replace(['\r', '\n'], " ")
+}
+
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() < 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Built-in themes first, then your own, by name.
+pub fn load_all() -> Vec<Theme> {
+    let mut all = Theme::builtins();
+    let mut mine: Vec<Theme> = vec![];
+    if let Ok(rd) = std::fs::read_dir(themes_dir()) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("theme") {
+                continue;
+            }
+            let id = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if let (true, Ok(t)) = (safe_id(&id), std::fs::read_to_string(&p)) {
+                mine.push(Theme::parse(&id, &t));
+            }
+        }
+    }
+    mine.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    all.extend(mine);
+    all
+}
+
+/// Save one of your own themes into the library.
+pub fn save_user(t: &Theme) -> Result<(), String> {
+    if t.builtin || !safe_id(&t.id) {
+        return Err("built-in themes cannot be changed; save a copy instead".into());
+    }
+    std::fs::write(themes_dir().join(format!("{}.theme", t.id)), t.to_text()).map_err(|e| e.to_string())
+}
+
+pub fn delete_user(id: &str) {
+    if safe_id(id) && !BUILTIN_IDS.contains(&id) {
+        let _ = std::fs::remove_file(themes_dir().join(format!("{id}.theme")));
+    }
+}
+
+/// Read a `.theme` file someone sent you and add it to the library (with a new id).
+pub fn import(path: &Path) -> Result<Theme, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if !text.contains("name=") {
+        return Err("that does not look like a Bounds theme".into());
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut t = Theme::parse(&new_id(&stem), &text);
+    t.builtin = false;
+    save_user(&t)?;
+    Ok(t)
+}
+
+/// Write a theme to a file to share it.
+pub fn export(t: &Theme, path: &Path) -> Result<(), String> {
+    std::fs::write(path, t.to_text()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_ids_match_the_themes() {
+        let b = Theme::builtins();
+        // The numbered ones come first, in order; newer built-ins follow them.
+        assert!(b.len() >= BUILTIN_IDS.len());
+        for (t, id) in b.iter().zip(BUILTIN_IDS.iter()) {
+            assert_eq!(&t.id, id);
+        }
+    }
+
+    #[test]
+    fn a_theme_survives_a_round_trip() {
+        let mut t = Theme::blank("My look");
+        t.body = 0x123456;
+        t.gradient = true;
+        t.radius = 20;
+        t.title_font = "Segoe UI".into();
+        t.image = "C:\\pics\\a.png".into();
+        let back = Theme::parse(&t.id, &t.to_text());
+        assert_eq!(back, Theme { builtin: false, ..t });
+    }
+
+    #[test]
+    fn ids_are_file_safe() {
+        assert!(safe_id("my-look-1a2b"));
+        assert!(!safe_id("..\\evil"));
+        assert!(!safe_id("a/b"));
+    }
+}
+
+#[cfg(test)]
+mod opac_tests {
+    use super::*;
+
+    #[test]
+    fn colour_opacity_blends_over_the_body() {
+        let mut t = Theme::builtins().remove(0);
+        t.body = 0x000000;
+        t.text = 0xffffff;
+        t.opac[3] = 128;
+        let c = t.solid(3);
+        assert!((0x7f..=0x81).contains(&(c & 0xFF)));
+        let back = Theme::parse("x", &t.to_text());
+        assert_eq!(back.opac[3], 128);
+    }
+}

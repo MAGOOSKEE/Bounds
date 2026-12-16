@@ -82,6 +82,20 @@ fn json_str(s: &str, key: &str, from: usize) -> Option<(String, usize)> {
     None
 }
 
+/// GET a GitHub API path (for example `repos/owner/name/contributors`) and return the JSON text.
+pub fn github_get(path: &str) -> Result<String, String> {
+    let tok = token();
+    let url = format!("https://api.github.com/{path}");
+    let body = curl(&["-H", "Accept: application/vnd.github+json", &url], &tok)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Download a public file (such as a profile picture) to `out`.
+pub fn download_file(url: &str, out: &std::path::Path) -> Result<(), String> {
+    let bytes = curl(&[url], &None)?;
+    std::fs::write(out, bytes).map_err(|e| e.to_string())
+}
+
 /// "v1.2.3" -> (1, 2, 3)
 pub fn parse_version(v: &str) -> (u32, u32, u32) {
     let mut it = v.trim().trim_start_matches(['v', 'V']).split(['.', '-', '+']).map(|p| p.parse::<u32>().unwrap_or(0));

@@ -1,0 +1,340 @@
+// Small animated pictures of what each Bounds feature does, shown at the top of its settings page.
+// Everything is drawn here (no image files) and driven by one clock that the window advances.
+
+export global Anim {
+    in-out property <float> t;
+    // 0 before `a`, 1 after `b`, a straight ramp between.
+    public pure function seg(p: float, a: float, b: float) -> float {
+        return max(0.0, min(1.0, (p - a) / (b - a)));
+    }
+    // Smooth start and stop.
+    public pure function ease(x: float) -> float {
+        return x * x * (3.0 - 2.0 * x);
+    }
+    public pure function phase(period: float) -> float {
+        return Math.mod(self.t, period) / period;
+    }
+}
+
+// The desktop behind every scene: a soft wallpaper with a glow.
+export component SceneFrame inherits Rectangle {
+    height: 210px;
+    border-radius: 12px;
+    clip: true;
+    background: @linear-gradient(160deg, #0d1b3d 0%, #173a7a 55%, #3d6fd1 100%);
+    Rectangle {
+        x: parent.width - parent.height * 1.6;
+        y: - parent.height * 0.3;
+        width: parent.height * 2.0;
+        height: parent.height * 2.0;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #7fb0ff40 0%, #7fb0ff00 60%);
+    }
+    @children
+}
+
+// A desktop icon: a coloured tile and a label.
+export component MiniIcon inherits Rectangle {
+    in property <color> tile: #4f8cff;
+    in property <bool> selected;
+    width: 44px;
+    height: 46px;
+    border-radius: 5px;
+    background: root.selected ? #3b8cff55 : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: #6aa8ff;
+    Rectangle { x: 10px; y: 4px; width: 24px; height: 24px; border-radius: 6px; background: root.tile; }
+    Rectangle { x: 8px; y: 33px; width: 28px; height: 4px; border-radius: 2px; background: #ffffffc0; }
+}
+
+// A bound as it looks on the desktop.
+export component MiniBound inherits Rectangle {
+    in property <string> title: "Bound";
+    in property <color> body: #15171bdc;
+    in property <color> band: #1f2229;
+    in property <color> text: #eceef1;
+    in property <int> icons: 4;
+    in property <bool> portal;
+    in property <[string]> tabs;
+    in property <int> active-tab;
+    border-radius: 8px;
+    clip: true;
+    background: root.body;
+    Rectangle { y: 0px; height: 20px; background: root.band; }
+    if root.tabs.length == 0: Text {
+        y: 0px;
+        height: 20px;
+        width: parent.width;
+        text: (root.portal ? "▸ " : "") + root.title;
+        color: root.text;
+        font-size: 10px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    for name[i] in root.tabs: Rectangle {
+        x: 22px + i * ((parent.width - 44px) / root.tabs.length);
+        y: 3px;
+        width: (parent.width - 44px) / root.tabs.length - 4px;
+        height: 15px;
+        border-radius: 5px;
+        background: i == root.active-tab ? #ffffff26 : transparent;
+        Text { text: name; color: i == root.active-tab ? root.text : #9aa3b2; font-size: 9px; font-weight: 600; }
+    }
+    for k in root.icons: MiniIcon {
+        x: 6px + Math.mod(k, max(1, floor((parent.width - 12px) / 46px))) * 46px;
+        y: 24px + floor(k / max(1, floor((parent.width - 12px) / 46px))) * 48px;
+        tile: k == 0 ? #ff9f43 : (k == 1 ? #3ddc84 : (k == 2 ? #b36bff : (k == 3 ? #ff5a7a : #4fc3ff)));
+    }
+}
+
+export component Pointer inherits Image {
+    width: 18px;
+    height: 18px;
+    source: @image-url("../assets/icons/cursor.svg");
+}
+
+// A small ring where the pointer clicks.
+export component ClickRing inherits Rectangle {
+    in property <float> p;
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 2px;
+    border-color: #ffffff;
+    background: transparent;
+    opacity: root.p > 0.0 && root.p < 1.0 ? 1.0 - root.p : 0.0;
+}
+
+// ---- the scenes ----
+
+// Drag on the desktop, pick "Create a Bound", and a bound appears.
+export component SceneCreate inherits SceneFrame {
+    private property <float> p: Anim.phase(7.0);
+    private property <float> drag: Anim.ease(Anim.seg(root.p, 0.08, 0.35));
+    private property <float> pop: Anim.seg(root.p, 0.38, 0.42);
+    private property <float> pick: Anim.ease(Anim.seg(root.p, 0.42, 0.52));
+    private property <float> appear: Anim.seg(root.p, 0.56, 0.64);
+    private property <float> out: Anim.seg(root.p, 0.92, 1.0);
+    private property <length> ax: 140px;
+    private property <length> ay: 50px;
+    private property <length> bw: 230px * root.drag;
+    private property <length> bh: 120px * root.drag;
+    MiniIcon { x: 20px; y: 20px; tile: #ff9f43; }
+    MiniIcon { x: 20px; y: 74px; tile: #3ddc84; }
+    MiniIcon { x: 20px; y: 128px; tile: #4fc3ff; }
+    // The selection rectangle Windows draws.
+    Rectangle {
+        x: root.ax;
+        y: root.ay;
+        width: root.bw;
+        height: root.bh;
+        background: #3b8cff40;
+        border-width: 1px;
+        border-color: #6aa8ff;
+        opacity: root.appear > 0.0 ? 1.0 - root.appear : (root.drag > 0.0 ? 1.0 : 0.0);
+    }
+    // The bound that takes its place.
+    MiniBound {
+        x: root.ax;
+        y: root.ay;
+        width: 230px;
+        height: 120px;
+        title: "Games";
+        icons: 4;
+        opacity: root.appear * (1.0 - root.out);
+    }
+    // The choice that appears where the drag ended.
+    Rectangle {
+        x: root.ax + 230px - 10px;
+        y: root.ay + 120px - 6px;
+        width: 150px;
+        height: 52px;
+        border-radius: 8px;
+        background: #202329;
+        border-width: 1px;
+        border-color: #343944;
+        opacity: root.pop * (1.0 - root.appear);
+        Rectangle { x: 4px; y: 4px; width: parent.width - 8px; height: 21px; border-radius: 5px; background: root.pick > 0.6 ? #3b8cff : transparent; }
+        Text { x: 12px; y: 4px; height: 21px; text: "Create a Bound"; color: #eceef1; font-size: 10px; vertical-alignment: center; }
+        Text { x: 12px; y: 27px; height: 21px; text: "Create a Folder Portal"; color: #eceef1; font-size: 10px; vertical-alignment: center; }
+    }
+    Pointer {
+        x: root.ax + root.bw + (root.pick * 30px) - 2px;
+        y: root.ay + root.bh + (root.pick * 6px) - 2px;
+        opacity: 1.0 - root.out;
+    }
+}
+
+// A theme being changed: the same bound in several looks.
+export component ScenePersonalize inherits SceneFrame {
+    private property <float> p: Anim.phase(8.0);
+    private property <int> k: floor(root.p * 4.0);
+    private property <float> f: Anim.ease(Anim.seg(Math.mod(root.p * 4.0, 1.0), 0.0, 0.25));
+    private property <[color]> bodies: [#15171bdc, #eef1f6e8, #16241be0, #22141ce0];
+    private property <[color]> bands: [#1f2229, #dce2ec, #24402d, #4a222c];
+    private property <[color]> texts: [#eceef1, #181c24, #f2fbf3, #ffece2];
+    private property <color> body: root.bodies[Math.mod(root.k + 3, 4)].mix(root.bodies[root.k], 1.0 - root.f);
+    private property <color> band: root.bands[Math.mod(root.k + 3, 4)].mix(root.bands[root.k], 1.0 - root.f);
+    MiniBound {
+        x: (parent.width - 260px) / 2;
+        y: 40px;
+        width: 260px;
+        height: 130px;
+        title: "Work";
+        icons: 5;
+        body: root.body;
+        band: root.band;
+        text: root.texts[root.k];
+    }
+    // The look being picked, like swatches in the editor.
+    for c[i] in root.bands: Rectangle {
+        x: (parent.width - 4 * 26px) / 2 + i * 26px;
+        y: 180px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: c;
+        border-width: i == root.k ? 2px : 1px;
+        border-color: i == root.k ? #ffffff : #ffffff55;
+    }
+}
+
+// A folder shown on the desktop; opening a folder inside it shows its contents in place.
+export component ScenePortal inherits SceneFrame {
+    private property <float> p: Anim.phase(6.0);
+    private property <float> click: Anim.seg(root.p, 0.3, 0.38);
+    private property <float> inside: Anim.seg(root.p, 0.4, 0.48);
+    private property <float> back: Anim.seg(root.p, 0.85, 0.93);
+    private property <bool> opened: root.inside > 0.5 && root.back < 0.5;
+    Rectangle {
+        x: (parent.width - 300px) / 2;
+        y: 30px;
+        width: 300px;
+        height: 150px;
+        border-radius: 8px;
+        clip: true;
+        background: #15171bdc;
+        Rectangle { height: 20px; y: 0px; background: #1f2229; }
+        Text { y: 0px; height: 20px; width: parent.width; text: root.opened ? "▸ Documents  ›  Photos" : "▸ Documents"; color: #eceef1; font-size: 10px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        for k in 6: MiniIcon {
+            x: 8px + Math.mod(k, 6) * 47px;
+            y: 30px;
+            tile: root.opened ? (k < 4 ? #ffcf5a : #ff9f43) : (k < 2 ? #f2c14e : #9fb3c8);
+            visible: !root.opened || k < 4;
+        }
+        for k in 4: Rectangle {
+            x: 14px + k * 70px;
+            y: 92px;
+            width: 56px;
+            height: 40px;
+            border-radius: 4px;
+            background: root.opened ? (k == 0 ? #7fb0ff : (k == 1 ? #ff8fa3 : (k == 2 ? #8fe39f : #ffd58f))) : transparent;
+            opacity: root.opened ? 0.85 : 0.0;
+        }
+    }
+    ClickRing { x: (parent.width - 300px) / 2 + 8px + 7px; y: 30px + 30px + 2px; p: root.click; }
+    Pointer { x: (parent.width - 300px) / 2 + 30px; y: 30px + 44px; }
+}
+
+// Double-click empty desktop: everything fades away; again and it all comes back.
+export component SceneHide inherits SceneFrame {
+    private property <float> p: Anim.phase(6.0);
+    private property <float> c1: Anim.seg(root.p, 0.15, 0.25);
+    private property <float> c2: Anim.seg(root.p, 0.62, 0.72);
+    private property <float> fade: Anim.seg(root.p, 0.2, 0.3) * (1.0 - Anim.seg(root.p, 0.67, 0.77));
+    Rectangle {
+        opacity: 1.0 - root.fade;
+        MiniIcon { x: 20px; y: 20px; tile: #ff9f43; }
+        MiniIcon { x: 20px; y: 74px; tile: #3ddc84; }
+        MiniIcon { x: 20px; y: 128px; tile: #4fc3ff; }
+        MiniBound { x: 90px; y: 24px; width: 190px; height: 120px; title: "Apps"; icons: 6; }
+        MiniBound { x: 300px; y: 40px; width: 150px; height: 100px; title: "Notes"; icons: 3; }
+    }
+    ClickRing { x: parent.width - 140px; y: 150px; p: root.c1; }
+    ClickRing { x: parent.width - 140px; y: 150px; p: root.c2; }
+    Pointer { x: parent.width - 128px; y: 162px; }
+    Text {
+        x: parent.width - 220px;
+        y: 186px;
+        width: 200px;
+        text: root.fade > 0.5 ? "Double-click to bring them back" : "Double-click empty desktop";
+        color: #ffffffcc;
+        font-size: 10px;
+        horizontal-alignment: center;
+    }
+}
+
+// A bound rolled up into its title bar opens while the pointer is over it.
+export component SceneRollup inherits SceneFrame {
+    private property <float> p: Anim.phase(6.0);
+    private property <float> come: Anim.ease(Anim.seg(root.p, 0.1, 0.3));
+    private property <float> open: Anim.ease(Anim.seg(root.p, 0.3, 0.42)) * (1.0 - Anim.ease(Anim.seg(root.p, 0.75, 0.87)));
+    private property <float> go: Anim.ease(Anim.seg(root.p, 0.68, 0.78));
+    MiniBound {
+        x: (parent.width - 240px) / 2;
+        y: 30px;
+        width: 240px;
+        height: 20px + 120px * root.open;
+        title: "Tools";
+        icons: 8;
+    }
+    Pointer {
+        x: (parent.width - 240px) / 2 + 120px + 140px * (1.0 - root.come) + 160px * root.go;
+        y: 36px + 120px * (1.0 - root.come) + 100px * root.go;
+    }
+}
+
+// Drop one bound on another and they become tabs of one bound.
+export component SceneTabs inherits SceneFrame {
+    private property <float> p: Anim.phase(7.0);
+    private property <float> move: Anim.ease(Anim.seg(root.p, 0.1, 0.4));
+    private property <bool> merged: root.p > 0.42 && root.p < 0.95;
+    private property <int> tab: root.p > 0.65 ? 1 : 0;
+    private property <length> left: (root.width - 220px) / 2 - 120px;
+    if !root.merged: MiniBound { x: root.left; y: 40px; width: 200px; height: 120px; title: "Music"; icons: 4; }
+    if !root.merged: MiniBound {
+        x: root.left + 260px * (1.0 - root.move);
+        y: 30px + 10px * root.move;
+        width: 180px;
+        height: 110px;
+        title: "Videos";
+        icons: 3;
+        body: #1a2236e0;
+    }
+    if root.merged: MiniBound {
+        x: root.left;
+        y: 40px;
+        width: 200px;
+        height: 120px;
+        tabs: ["Music", "Videos"];
+        active-tab: root.tab;
+        icons: root.tab == 0 ? 4 : 3;
+    }
+    Pointer {
+        x: root.merged ? root.left + 22px + (root.tab == 1 ? 100px : 40px) : root.left + 350px - 260px * root.move;
+        y: root.merged ? 46px : 36px + 10px * root.move;
+    }
+}
+
+// Move a bound near another: it lines up and keeps the same gap.
+export component SceneSnap inherits SceneFrame {
+    private property <float> p: Anim.phase(5.0);
+    private property <float> m: Anim.ease(Anim.seg(root.p, 0.1, 0.5));
+    private property <bool> snapped: root.p > 0.5 && root.p < 0.9;
+    private property <length> bx: 60px;
+    MiniBound { x: root.bx; y: 40px; width: 170px; height: 120px; title: "Work"; icons: 4; }
+    MiniBound {
+        x: root.snapped ? root.bx + 170px + 14px : root.bx + 170px + 70px - 40px * root.m;
+        y: root.snapped ? 40px : 70px - 24px * root.m;
+        width: 150px;
+        height: 100px;
+        title: "School";
+        icons: 3;
+        animate x, y { duration: 120ms; easing: ease-out; }
+    }
+    // Guides that show what it snapped to.
+    Rectangle { x: root.bx; y: 39px; width: 170px + 14px + 150px; height: 1px; background: #ffd24a; visible: root.snapped; }
+    Rectangle { x: root.bx + 170px; y: 100px; width: 14px; height: 1px; background: #ffd24a; visible: root.snapped; }
+    Text { x: root.bx + 170px - 10px; y: 104px; width: 34px; text: "gap"; color: #ffd24a; font-size: 9px; horizontal-alignment: center; visible: root.snapped; }
+}

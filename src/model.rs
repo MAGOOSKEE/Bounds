@@ -1,8 +1,8 @@
-//! Fence data and its on-disk form (`%APPDATA%\Bounds\fences.ini`).
+//! Bound data and its on-disk form (`%APPDATA%\Bounds\bounds.ini`).
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
-pub struct FenceData {
+pub struct BoundData {
     pub id: u32,
     pub title: String,
     pub x: i32,
@@ -11,17 +11,18 @@ pub struct FenceData {
     pub h: i32,
     pub rolled: bool,
     pub locked: bool,
-    pub style: usize,
+    /// Id of the theme (a built-in one or one from the library).
+    pub theme: String,
     pub items: Vec<String>, // desktop-absolute parsing names
-    pub portal: String,     // folder path; empty for a normal fence
+    pub portal: String,     // folder path; empty for a normal bound
     pub tab: u32,           // tab group id; 0 = not tabbed
-    pub explore: bool,      // portal: navigate into folders inside the fence
+    pub explore: bool,      // portal: navigate into folders inside the bound
     pub dpi: i32,           // display scaling the size was saved at (0 = unknown)
 }
 
-impl FenceData {
+impl BoundData {
     pub fn new(id: u32, title: &str, x: i32, y: i32) -> Self {
-        FenceData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, style: 0, items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0 }
+        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0 }
     }
 }
 
@@ -33,20 +34,21 @@ pub fn data_dir() -> PathBuf {
 }
 
 fn path() -> PathBuf {
-    data_dir().join("fences.ini")
+    data_dir().join("bounds.ini")
 }
 
-pub fn load() -> Vec<FenceData> {
-    let Ok(t) = std::fs::read_to_string(path()) else { return vec![] };
+pub fn load() -> Vec<BoundData> {
+    let t = std::fs::read_to_string(path());
+    let Ok(t) = t else { return vec![] };
     parse(&t)
 }
 
-pub fn parse(t: &str) -> Vec<FenceData> {
-    let mut out: Vec<FenceData> = vec![];
+pub fn parse(t: &str) -> Vec<BoundData> {
+    let mut out: Vec<BoundData> = vec![];
     for line in t.lines() {
         let line = line.trim_end();
-        if let Some(id) = line.strip_prefix("[fence ").and_then(|r| r.strip_suffix(']')).and_then(|r| r.parse().ok()) {
-            out.push(FenceData::new(id, "Fence", 60, 60));
+        if let Some(id) = line.strip_prefix("[bound ").and_then(|r| r.strip_suffix(']')).and_then(|r| r.parse().ok()) {
+            out.push(BoundData::new(id, "Bound", 60, 60));
             continue;
         }
         let (Some(f), Some((k, v))) = (out.last_mut(), line.split_once('=')) else { continue };
@@ -59,7 +61,13 @@ pub fn parse(t: &str) -> Vec<FenceData> {
             "h" => f.h = n(),
             "rolled" => f.rolled = n() != 0,
             "locked" => f.locked = n() != 0,
-            "style" => f.style = n().max(0) as usize,
+            // Older saves used a number for the style; it maps to the built-in themes in order.
+            "style" => {
+                if let Some(id) = crate::theme::BUILTIN_IDS.get(n().max(0) as usize) {
+                    f.theme = id.to_string();
+                }
+            }
+            "theme" => f.theme = v.to_string(),
             "portal" => f.portal = v.to_string(),
             "tab" => f.tab = n().max(0) as u32,
             "explore" => f.explore = n() != 0,
@@ -71,16 +79,16 @@ pub fn parse(t: &str) -> Vec<FenceData> {
     out
 }
 
-pub fn save(fences: &[FenceData]) {
-    let _ = std::fs::write(path(), to_text(fences));
+pub fn save(bounds: &[BoundData]) {
+    let _ = std::fs::write(path(), to_text(bounds));
 }
 
-pub fn to_text(fences: &[FenceData]) -> String {
+pub fn to_text(bounds: &[BoundData]) -> String {
     let mut s = String::new();
-    for f in fences {
+    for f in bounds {
         s.push_str(&format!(
-            "[fence {}]\ntitle={}\nx={}\ny={}\nw={}\nh={}\nrolled={}\nlocked={}\nstyle={}\nportal={}\ntab={}\nexplore={}\ndpi={}\n",
-            f.id, f.title.replace(['\r', '\n'], " "), f.x, f.y, f.w, f.h, f.rolled as i32, f.locked as i32, f.style, f.portal, f.tab, f.explore as i32, f.dpi
+            "[bound {}]\ntitle={}\nx={}\ny={}\nw={}\nh={}\nrolled={}\nlocked={}\ntheme={}\nportal={}\ntab={}\nexplore={}\ndpi={}\n",
+            f.id, f.title.replace(['\r', '\n'], " "), f.x, f.y, f.w, f.h, f.rolled as i32, f.locked as i32, f.theme, f.portal, f.tab, f.explore as i32, f.dpi
         ));
         for it in &f.items {
             s.push_str(&format!("item={it}\n"));
@@ -88,6 +96,3 @@ pub fn to_text(fences: &[FenceData]) -> String {
     }
     s
 }
-
-/// Names of the built-in fence styles, in the order the app draws them.
-pub const STYLE_NAMES: [&str; 11] = ["Dark", "Light", "Solid", "Glass", "Blue", "Midnight", "Forest", "Sunset", "Paper", "Outline", "Mono"];

@@ -3,7 +3,7 @@ use crate::model::data_dir;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// Buttons that draw a fence on the desktop: 1 left, 2 right, 3 both.
+    /// Buttons that draw a bound on the desktop: 1 left, 2 right, 3 both.
     pub create_buttons: u32,
     pub autosave: bool,
     pub max_autosaves: u32,
@@ -15,11 +15,27 @@ pub struct Settings {
     pub dblclick_hide: bool,
     /// The "Where did your Bounds go?" note has been shown.
     pub intro_shown: bool,
+    /// How long a rolled-up bound takes to open or close, in milliseconds.
+    pub roll_ms: u32,
+    /// Write a log and screenshots of what is happening on the desktop (for troubleshooting).
+    pub diagnostics: bool,
+    /// What quick-hide hides: 0 everything, 1 only icons not in bounds, 2 only bounds.
+    pub hide_mode: u32,
+    /// Double-click a bound's title bar to roll it up.
+    pub dblclick_roll: bool,
+    /// Pointing at a tab switches to it.
+    pub tab_hover: bool,
+    /// Resizing keeps bounds to whole icon columns and rows.
+    pub snap_cells: bool,
+    /// The first-run welcome window has been shown.
+    pub welcomed: bool,
+    /// The version whose news the user has been told about (to announce what an update brought).
+    pub seen_version: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false }
+        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new() }
     }
 }
 
@@ -50,6 +66,14 @@ pub fn load() -> Settings {
             "reveal_hover" => s.reveal_hover = b(),
             "dblclick_hide" => s.dblclick_hide = b(),
             "intro_shown" => s.intro_shown = b(),
+            "roll_ms" => s.roll_ms = v.parse::<u32>().unwrap_or(400).clamp(40, 2000),
+            "diagnostics" => s.diagnostics = b(),
+            "hide_mode" => s.hide_mode = v.parse::<u32>().unwrap_or(0).min(2),
+            "dblclick_roll" => s.dblclick_roll = b(),
+            "tab_hover" => s.tab_hover = b(),
+            "snap_cells" => s.snap_cells = b(),
+            "welcomed" => s.welcomed = b(),
+            "seen_version" => s.seen_version = v.to_string(),
             _ => {}
         }
     }
@@ -58,8 +82,8 @@ pub fn load() -> Settings {
 
 pub fn save(s: &Settings) {
     let t = format!(
-        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\n",
-        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32
+        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\n",
+        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version
     );
     let _ = std::fs::write(path(), t);
 }

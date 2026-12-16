@@ -1,4 +1,4 @@
-//! Material Symbols (Apache 2.0) used by the fence controls, pre-rendered by build.rs as
+//! Material Symbols (Apache 2.0) used by the bound controls, pre-rendered by build.rs as
 //! 64x64 alpha masks and tinted and scaled at draw time.
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::*;

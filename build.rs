@@ -16,6 +16,35 @@ fn render(svg: &Path, px: u32) -> tiny_skia::Pixmap {
     pix
 }
 
+/// An icon frame in the classic format: a 32-bit BGRA bitmap (bottom-up, height doubled) and a 1-bit mask.
+fn dib_bytes(pix: &tiny_skia::Pixmap) -> Vec<u8> {
+    let (w, h) = (pix.width(), pix.height());
+    let mut v = Vec::new();
+    v.extend(40u32.to_le_bytes());
+    v.extend((w as i32).to_le_bytes());
+    v.extend((h as i32 * 2).to_le_bytes());
+    v.extend(1u16.to_le_bytes());
+    v.extend(32u16.to_le_bytes());
+    v.extend([0u8; 24]);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let c = pix.pixel(x, y).unwrap().demultiply();
+            v.extend([c.blue(), c.green(), c.red(), c.alpha()]);
+        }
+    }
+    let row = (w.div_ceil(32) * 4) as usize;
+    for y in (0..h).rev() {
+        let mut bits = vec![0u8; row];
+        for x in 0..w {
+            if pix.pixel(x, y).unwrap().alpha() == 0 {
+                bits[(x / 8) as usize] |= 0x80 >> (x % 8);
+            }
+        }
+        v.extend(bits);
+    }
+    v
+}
+
 fn png_bytes(pix: &tiny_skia::Pixmap) -> Vec<u8> {
     // tiny-skia stores premultiplied RGBA; PNG wants straight alpha.
     let mut rgba = pix.data().to_vec();
@@ -58,7 +87,8 @@ fn main() {
     let logo = root.join("assets/icons/Logo.svg");
     println!("cargo:rerun-if-changed={}", logo.display());
     std::fs::write(out.join("logo-256.png"), png_bytes(&render(&logo, 256))).unwrap();
-    let frames: Vec<(u32, Vec<u8>)> = LOGO_SIZES.iter().map(|&s| (s, png_bytes(&render(&logo, s)))).collect();
+    // Small sizes as classic bitmaps (Explorer's menus cannot read small PNG frames), 256 as PNG.
+    let frames: Vec<(u32, Vec<u8>)> = LOGO_SIZES.iter().map(|&s| (s, if s >= 256 { png_bytes(&render(&logo, s)) } else { dib_bytes(&render(&logo, s)) })).collect();
     let mut ico: Vec<u8> = vec![0, 0, 1, 0];
     ico.extend((frames.len() as u16).to_le_bytes());
     let mut offset = 6 + 16 * frames.len() as u32;

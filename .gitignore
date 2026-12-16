@@ -1,7 +1,4 @@
-target/
-target2/
-target3/
+target*/
 *.bak
 *.log
-target4/
 dist/

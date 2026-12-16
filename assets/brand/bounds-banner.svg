@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="Bounds. Tidy your Windows desktop into bounds.">
+  <title>Bounds</title>
+  <defs>
+    <linearGradient id="tile" x1="1017.243" y1="1018.703" x2="44.514" y2="45.973" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbb03b"/>
+      <stop offset="1" stop-color="#d45e5a"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1280" height="320" rx="28" fill="#1d1614"/>
+  <g transform="translate(96 64) scale(0.1778)">
+    <path d="M124.054 0 L955.946 0 C1024.459 0 1080 55.541 1080 124.054 L1080 955.946 C1080 1024.459 1024.459 1080 955.946 1080 L124.054 1080 C55.541 1080 0 1024.459 0 955.946 L0 124.054 C0 55.541 55.541 0 124.054 0 Z" fill="url(#tile)"/>
+    <g fill="#ffffff" stroke="#ffffff" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="190" y="488.539" width="446.324" height="149.353"/>
+      <path d="M736.711 488.539 L850.149 488.539 C884.223 488.539 911.846 516.161 911.846 550.235 L911.846 878.518 C911.846 912.592 884.223 940.215 850.149 940.215 L736.711 940.215 Z"/>
+      <rect x="190" y="115.094" width="175.135" height="289.828"/>
+      <rect x="190" y="790.862" width="446.324" height="149.353"/>
+    </g>
+  </g
+  ><text x="336" y="166" font-family="Lexend, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#ffffff">Bounds</text>
+  <text x="340" y="222" font-family="Lexend, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="28" fill="#e9d7cf">Tidy your Windows desktop into bounds.</text>
+</svg>

@@ -10,7 +10,7 @@ Web Applications License, version 2.0. The attribution it asks for is in the win
 
 ## Icons: Material Symbols
 
-The small icons on fences and in the settings window are Google's
+The small icons on bounds and in the settings window are Google's
 [Material Symbols](https://github.com/google/material-design-icons), under the Apache License 2.0
 (`assets/icons/LICENSE-APACHE-2.0.txt`).
 
