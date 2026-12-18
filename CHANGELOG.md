@@ -9,27 +9,33 @@ them after an update. Keep each item to one plain sentence.
 - Icons you put in bounds are also placed at matching spots on the real desktop, so they sit roughly in the right place even when Bounds is not running.
 - Drag tabs to rearrange them, and drag icons to rearrange them inside a bound.
   <br><img src="assets/demos/tabs.gif" width="520" alt="Dropping one bound on another to make tabs, which can then be dragged into a new order.">
-- Select icons on the desktop, drag across empty space and choose Create a Bound to put them in a new bound.
-  <br><img src="assets/demos/create.gif" width="520" alt="Dragging across the desktop and choosing Create a Bound.">
+- Select icons on the desktop, drag across empty space and choose Create Bound with Selected Items to put them in a new bound.
+  <br><img src="assets/demos/create.gif" width="520" alt="Dragging across the desktop and choosing Create Bound Here.">
 - Folder portals are now called Folder links, and the folder is chosen with the standard Windows folder picker.
   <br><img src="assets/demos/portal.gif" width="520" alt="A folder link opening a folder in place.">
-- The Create menu is a light, native-looking menu with small icons beside the pointer; it and its purple rectangle stay fully shown within about a centimetre, fade as the pointer moves away, and are gone by about two inches, for good.
+- The Create menu (Create Bound Here, Create Folder Link Here, or Create Bound with Selected Items when icons are selected) is a light, native-looking menu with small icons beside the pointer; it and its purple rectangle stay fully shown within about a centimetre, fade as the pointer moves away, and are gone by about two inches, for good.
   <br><img src="docs/images/create-menu.png" width="560" alt="The purple rectangle left by a drag, and the Create menu beside the pointer.">
+- The Personalization page files themes in dropdowns: Built-In, Colour Slates, Custom and Imported. A theme you make with New theme or Duplicate is called Unsaved Theme and is only kept once you press Save.
+  <br><img src="docs/images/theme-groups.png" width="560" alt="The theme library in its Built-In, Colour Slates, Custom and Imported dropdowns.">
+- A bound resting against the top of the screen rolls itself up like one on the taskbar, opens downwards as the pointer comes and carries its title bar at the bottom; set to stay open it keeps that title bar too. A theme's decorative top hangs upside down from the bottom then, or stays as it is, or uses a picture of its own for that position (a choice in the theme editor).
+  <br><img src="assets/demos/dropdown.gif" width="520" alt="A bound put against the top of the screen rolling up, then dropping down with its label at the bottom.">
 - Tab style (Menu Only, Flat, Segmented or Rounded) and Titlebars (Always visible, On mouseover or Never) can be chosen on the Personalization page, with a picture of each.
   <br><img src="assets/demos/tab-styles.gif" width="520" alt="One tabbed bound switching between the four tab styles.">
   <br><img src="docs/images/tab-styles.png" width="560" alt="The four tab styles side by side.">
 - Title bars that are hidden pop up from behind the bound when the pointer comes; with Never, hold Alt and drag to move a bound.
   <br><img src="assets/demos/titlebar.gif" width="520" alt="A title bar hidden until the pointer comes, then popping up from behind the bound.">
   <br><img src="docs/images/title-bar.png" width="560" alt="A hidden title bar, and the same bound with it popped up.">
+- With the title bar hidden, the top edge of the inside of a bound is a place to grab it, and right-clicking it opens the bound's menu. A bound that rolls up, or a drop-down kept open, always shows its title bar.
 - The tab styles are drawn so they line up and read clearly.
-- One colour sets a bound's whole look: pick it on the Personalization page (all bounds) or from a bound's menu (just that bound).
+- One colour sets a bound's whole look: pick it with the visual colour picker (with an opacity slider to let the desktop show through) or a swatch on the Personalization page for all bounds, or from a bound's menu for just that one.
   <br><img src="assets/demos/colours.gif" width="520" alt="One bound changing its whole look as each colour is picked.">
   <br><img src="docs/images/quick-colours.png" width="560" alt="The same bound in six quick colours.">
+  <br><img src="docs/images/colour-picker.png" width="560" alt="The colour picker: a square for saturation and brightness, hue and opacity bars, and the colour code.">
 - Every built-in skin uses Segoe UI Variable Display Semibold at 12 pt (Segoe UI Semibold where that font is missing), with a slightly taller title bar to suit it.
   <br><img src="assets/demos/themes.gif" width="520" alt="A bound switching between built-in skins, all with the same title font.">
 - The theme editor can search your fonts and shows each one in its own typeface.
   <br><img src="docs/images/editor.png" width="560" alt="The theme editor with the font list open, each font shown in its own typeface.">
-- Bound sizes snap to whole and half icon cells, and a small readout beside the pointer shows the size while you resize ("2 x 5" from a corner, one number from a side).
+- Bounds can be any size in icon cells, to one decimal place, and snap to whole cells when they come close (hold Alt to skip the snap). The shortest is 0.75 of an icon, and a single row sits in the middle of the bound. A small readout beside the pointer shows the size while you resize ("2 x 5" from a corner, one number from a side).
   <br><img src="assets/demos/resize.gif" width="520" alt="Resizing a bound by a corner and a side, with its size in icon cells beside the pointer.">
   <br><img src="docs/images/resize-readout.png" width="560" alt="The size readout beside the pointer while resizing.">
 - The cursor changes with where you point: move arrows on the title bar, a hand on its buttons, move arrows with a text reticle over the title, and the normal pointer while a menu is open.
@@ -45,6 +51,13 @@ them after an update. Keep each item to one plain sentence.
 - Fixed: Bounds could fail to start again after an update or a restart; it now waits for the old copy to finish.
 - Fixed: restoring a layout from the preview window did not ask first; every way of restoring now does.
 - Fixed: the Create menu could fade away before you could click it, and its buttons did not light up; it now stays while you move onto it and each button lights up under the pointer.
+- Fixed: on some Windows 10 setups bounds were created but never appeared; Bounds now tests where the desktop icons live and draws the bounds there.
+- Fixed: the Remove button in settings did nothing for a bound that was not showing; it now always removes it.
+- Fixed: outlines were not drawn all the way round a bound whose title bar is hidden or shown on mouseover.
+- Fixed: the Garden and Burnout skins had no menu or close buttons, not even on hover; they now show when the pointer is over the bound.
+- Fixed: Apply to all in the theme editor made a copy of the theme every time; it now applies the theme as it is and saves only when you have changed something.
+- Fixed: on some Windows 10 setups the menu and close buttons (and a title bar shown on mouseover) stayed on screen after the pointer left a bound.
+- Troubleshooting: running `bounds.exe --diagnose` writes `diagnose.txt` (in the Bounds data folder) describing the desktop windows and where a bound can be drawn, and opens it in Notepad. Diagnostics mode now also writes a log.
 
 ## 0.1.0
 - Draw a bound by dragging across an empty part of the desktop, with the left button, the right button or both.

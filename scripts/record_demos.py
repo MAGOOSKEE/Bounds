@@ -8,7 +8,7 @@ Windows draws it (PrintWindow with full content), which includes the bounds but 
     python scripts/record_demos.py <bounds.exe> [scene ...]
 
 Scenes: welcome, fill, create, rollup, portal, tabs, snap, hide, themes, textures, tabstyles, titlebar,
-colours, resize, dock, cursors, restore (default: all). Some also leave a still in docs/images.
+colours, resize, dock, dropdown, cursors, restore (default: all). Some also leave a still in docs/images.
 """
 import ctypes
 import math
@@ -187,11 +187,11 @@ def cursor_masks(scale=1.0):
 class Demo:
     """One recording: a Bounds copy, a desktop region, a virtual pointer and the frames."""
 
-    def __init__(self, exe, name, bounds_ini, settings="", folders=None, test=False, bottom=False, taskbar=False, quick=False):
+    def __init__(self, exe, name, bounds_ini, settings="", folders=None, test=False, bottom=False, taskbar=False, quick=False, top=False):
         self.exe, self.name = exe, name
         # test: pointer hover stays until a "left" message (no leave tracking); bottom: record the bottom of
         # the screen; taskbar: draw a stand-in taskbar there; quick: write the quick-colour themes first.
-        self.test, self.bottom, self.taskbar, self.quick = test, bottom, taskbar, quick
+        self.test, self.bottom, self.taskbar, self.quick, self.top = test, bottom, taskbar, quick, top
         self.label, self.over = None, None
         self.desk = user32.FindWindowW("Progman", None)
         self.data = tempfile.mkdtemp(prefix="bounds-demo-")
@@ -255,6 +255,8 @@ class Demo:
         sh = user32.GetSystemMetrics(1)
         if self.bottom:  # the bottom of the screen, where the taskbar is
             return sw - REGION_W - 40, sh - REGION_H
+        if self.top:  # the top edge of the screen
+            return sw - REGION_W - 40, 0
         for rx in range(sw - REGION_W - 40, 300, -80):
             for ry in range(80, sh - REGION_H - 80, 60):
                 if not any(not (rx + REGION_W < l or r < rx or ry + REGION_H < t or b < ry) for l, t, r, b in taken):
@@ -1058,6 +1060,27 @@ def scene_dock(exe):
     return d
 
 
+def scene_dropdown(exe):
+    """A bound put against the top of the screen rolls itself up, and drops down with its label at the bottom."""
+    d = Demo(exe, "dropdown", bound(1, "Games", 420, 140, 420, 240, "Games"), top=True)
+    d.start()
+    h = d.panels()[0]
+    l, t, r, b = window_rect(h)
+    d.label = "Put it at the top and it rolls up"
+    d.hold(0.7)
+    grab_pt = (l + 120, t + int(d.s(14)))
+    d.drag_title(h, grab_pt, (grab_pt[0] + 40, int(d.s(14)) + 1), 1.5)
+    d.hold(1.3)
+    l, t, r, b = window_rect(h)
+    d.label = "It drops down, label at the bottom"
+    d.glide(l + 170, t + int(d.s(10)), 0.8)
+    d.hold(1.8)
+    d.glide(l + 40, t + 330, 0.8)
+    d.hold(1.2)
+    d.stop()
+    return d
+
+
 def scene_cursors(exe):
     """The cursors on a bound's title bar, drawn large (the title-text one is built by Bounds)."""
     N = 32
@@ -1189,7 +1212,7 @@ def listview():
 
 
 SCENES = {"welcome": scene_welcome, "fill": scene_fill, "create": scene_create, "rollup": scene_rollup, "portal": scene_portal, "tabs": scene_tabs, "snap": scene_snap, "hide": scene_hide, "themes": scene_themes, "textures": scene_textures,
-          "tabstyles": scene_tabstyles, "titlebar": scene_titlebar, "colours": scene_colours, "resize": scene_resize, "dock": scene_dock, "cursors": scene_cursors, "restore": scene_restore}
+          "tabstyles": scene_tabstyles, "titlebar": scene_titlebar, "colours": scene_colours, "resize": scene_resize, "dock": scene_dock, "dropdown": scene_dropdown, "cursors": scene_cursors, "restore": scene_restore}
 
 if __name__ == "__main__":
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))

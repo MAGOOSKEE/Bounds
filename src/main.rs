@@ -73,6 +73,8 @@ struct Style {
     header_fit: u8,
     header_opacity: u8,
     top_image: String,
+    top_flip: u8,
+    top_image_alt: String,
     top_height: i32,
     top_over: i32,
     top_mode: u8,
@@ -123,6 +125,8 @@ fn style_from(t: &Theme) -> Style {
         header_fit: t.header_fit,
         header_opacity: t.header_opacity,
         top_image: t.top_image.clone(),
+        top_flip: t.top_flip,
+        top_image_alt: t.top_image_alt.clone(),
         top_height: t.top_height,
         top_over: t.top_over.min(t.top_height),
         top_mode: t.top_mode,
@@ -170,7 +174,7 @@ impl Item {
 /// Debug log, only written when a file named `debug` exists in %APPDATA%\Bounds.
 fn log(msg: &str) {
     let d = data_dir();
-    if d.join("debug").exists() {
+    if d.join("debug").exists() || DIAG.load(Ordering::Relaxed) {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("log.txt")) {
             let _ = writeln!(f, "{msg}");
@@ -346,6 +350,8 @@ enum Hit {
     Scroll,
     Item(usize),
     Body,
+    /// The top edge of the body of a bound whose title bar is hidden: a place to grab it.
+    Grab,
 }
 
 #[derive(Clone, Copy)]
@@ -486,6 +492,167 @@ fn use_comp() -> bool {
     USE_COMP.load(Ordering::Relaxed)
 }
 
+/// What a tiny test window did when put in a candidate desktop window.
+#[derive(Debug, Default, Clone)]
+struct Probe {
+    created: bool,
+    error: u32,
+    drawn: bool,
+    above_icons: bool,
+}
+
+/// Put a nearly invisible layered child window in `parent` and see whether it can be created, drawn
+/// and sits above the desktop icons (otherwise a bound there would be hidden behind them).
+fn probe_host(parent: HWND) -> Probe {
+    let mut p = Probe::default();
+    if parent.is_invalid() {
+        return p;
+    }
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let t = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_CHILD | WS_VISIBLE, 40, 40, 24, 24, Some(parent), None, Some(hinst), None);
+        let Ok(t) = t else {
+            p.error = windows::Win32::Foundation::GetLastError().0;
+            return p;
+        };
+        p.created = true;
+        let _ = SetWindowPos(t, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // Draw it (almost transparent, so it cannot be seen).
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: 24, biHeight: -24, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        if let Ok(bmp) = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            if !bits.is_null() {
+                std::ptr::write_bytes(bits as *mut u8, 0xFF, 24 * 24 * 4);
+                let old = SelectObject(mem, bmp.into());
+                let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 1, AlphaFormat: 0 };
+                p.drawn = UpdateLayeredWindow(t, Some(screen), None, Some(&SIZE { cx: 24, cy: 24 }), Some(mem), Some(&POINT { x: 0, y: 0 }), COLORREF(0), Some(&blend), ULW_ALPHA).is_ok();
+                SelectObject(mem, old);
+            }
+            let _ = DeleteObject(bmp.into());
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        // Above the icons? Among the icons' own siblings the test window must come first; from another
+        // desktop window it must be a window that is itself above the one that holds the icons.
+        let dv = native::listview().and_then(|lv| GetParent(lv).ok());
+        p.above_icons = match dv {
+            None => true,
+            Some(dv) => {
+                let dv_host = GetParent(dv).unwrap_or_default();
+                let first = |a: HWND, b: HWND, start: HWND, next_of_start: bool| -> bool {
+                    // Walk from the top of `start`'s level; true if `a` is met before `b`.
+                    let mut h = if next_of_start { GetWindow(start, GW_CHILD).unwrap_or_default() } else { GetTopWindow(None).unwrap_or_default() };
+                    while !h.is_invalid() {
+                        if h == a {
+                            return true;
+                        }
+                        if h == b {
+                            return false;
+                        }
+                        h = GetWindow(h, GW_HWNDNEXT).unwrap_or_default();
+                    }
+                    false
+                };
+                if parent == dv_host {
+                    first(t, dv, parent, true)
+                } else if parent == dv {
+                    true
+                } else {
+                    first(parent, dv_host, HWND::default(), false)
+                }
+            }
+        };
+        let _ = DestroyWindow(t);
+    }
+    p
+}
+
+/// The window the bounds should live in: the first candidate where a test window can be made, drawn
+/// and is above the icons. (Program Manager on newer Windows; a WorkerW on older Windows 10.)
+fn pick_host(progman: HWND) -> HWND {
+    let mut candidates: Vec<HWND> = vec![];
+    for h in [native::desktop_host().unwrap_or_default(), progman, native::listview().and_then(|lv| unsafe { GetParent(lv).ok() }).unwrap_or_default()] {
+        if !h.is_invalid() && !candidates.contains(&h) {
+            candidates.push(h);
+        }
+    }
+    let mut first_ok = None;
+    for h in &candidates {
+        let p = probe_host(*h);
+        log(&format!("desktop: candidate {} {:?}: {:?}", class_of(*h), h.0, p));
+        if first_ok.is_none() && p.created && p.drawn && p.above_icons {
+            first_ok = Some(*h);
+        }
+    }
+    first_ok.unwrap_or_else(|| native::desktop_host().unwrap_or(progman))
+}
+
+fn window_line(h: HWND) -> String {
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetWindowRect(h, &mut r);
+        format!("{} {:?} style={:08X} ex={:08X} visible={} rect={},{} {}x{}", class_of(h), h.0, GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32, IsWindowVisible(h).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top)
+    }
+}
+
+/// `bounds.exe --diagnose`: write diagnose.txt (next to the settings) describing the desktop and what
+/// happens when a window is put in each place bounds could live. Briefly makes tiny invisible windows.
+fn diagnose() {
+    let mut out: Vec<String> = vec![];
+    let ver = std::process::Command::new("cmd").args(["/c", "ver"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    out.push(format!("Bounds {} on {}", update::current_version(), ver));
+    unsafe {
+        let _ = OleInitialize(None);
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
+        out.push(format!("Program Manager: {}", window_line(progman)));
+        out.push(format!("  its manifest/process dpi awareness: {:?}", GetThreadDpiAwarenessContext()));
+        // Everything under it, then the other desktop windows.
+        let mut h = GetWindow(progman, GW_CHILD).unwrap_or_default();
+        while !h.is_invalid() {
+            out.push(format!("  child: {}", window_line(h)));
+            let mut c = GetWindow(h, GW_CHILD).unwrap_or_default();
+            while !c.is_invalid() {
+                out.push(format!("    grandchild: {}", window_line(c)));
+                c = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
+            }
+            h = GetWindow(h, GW_HWNDNEXT).unwrap_or_default();
+        }
+        let mut w = HWND::default();
+        while let Ok(n) = FindWindowExW(None, Some(w), w!("WorkerW"), PCWSTR::null()) {
+            if n.is_invalid() {
+                break;
+            }
+            w = n;
+            out.push(format!("WorkerW: {}", window_line(n)));
+            let mut c = GetWindow(n, GW_CHILD).unwrap_or_default();
+            while !c.is_invalid() {
+                out.push(format!("  child: {}", window_line(c)));
+                c = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
+            }
+        }
+        out.push(format!("icon list: {:?}; held in: {:?}; layered icon layer: {}", native::listview().map(|h| h.0), native::desktop_host().map(|h| window_line(h)), native::defview_layered()));
+        let ex = GetWindowLongW(progman, GWL_EXSTYLE) & 0x0020_0000 != 0;
+        out.push(format!("Program Manager has no redirection bitmap: {ex}; composition available: {}", comp::available()));
+        // The test windows.
+        let sent = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
+        out.push(format!("wallpaper-layer message sent: {}", sent.0 != 0));
+        out.push(format!("icon layer now held in: {}", native::desktop_host().map(window_line).unwrap_or_default()));
+        for h in [native::desktop_host().unwrap_or_default(), progman] {
+            if !h.is_invalid() {
+                out.push(format!("test window in {} {:?}: {:?}", class_of(h), h.0, probe_host(h)));
+            }
+        }
+        out.push(format!("chosen: {:?}", pick_host(progman).0));
+    }
+    let path = data_dir().join("diagnose.txt");
+    let text = out.join("\r\n");
+    let _ = std::fs::write(&path, &text);
+    // Show it in Notepad (no dialog of our own).
+    let _ = std::process::Command::new("notepad.exe").arg(&path).spawn();
+}
+
 fn decide_renderer(parent: HWND) {
     let noredir = unsafe { GetWindowLongW(parent, GWL_EXSTYLE) } & 0x0020_0000 != 0;
     let on = (noredir || std::env::var_os("BOUNDS_FORCE_DCOMP").is_some()) && comp::available();
@@ -616,6 +783,13 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
                 *px = 0;
             }
         }
+        // A drop-down carries its label at the bottom: swap the title bar and the body.
+        if bt == 0 && is_flipped(hwnd) && h > title_h + 2 {
+            let (th, wu) = (title_h as usize, w as usize);
+            let head: Vec<u32> = p1[..th * wu].to_vec();
+            p1.copy_within(th * wu..n, 0);
+            p1[n - th * wu..n].copy_from_slice(&head);
+        }
         SelectObject(m0, o0);
         let _ = DeleteDC(m0);
         let _ = DeleteObject(d0.into());
@@ -655,6 +829,7 @@ fn present(hwnd: HWND) {
         if !IsWindow(Some(hwnd)).as_bool() {
             return;
         }
+        update_flip(hwnd);
         sync_shape(hwnd);
         let cr = client(hwnd);
         let (w, h) = (cr.right, cr.bottom);
@@ -681,6 +856,76 @@ fn rect_in_parent(hwnd: HWND) -> RECT {
         let mut p = POINT { x: r.left, y: r.top };
         let _ = ScreenToClient(PARENT.with(|c| c.get()), &mut p);
         RECT { left: p.x, top: p.y, right: p.x + (r.right - r.left), bottom: p.y + (r.bottom - r.top) }
+    }
+}
+
+// A bound resting against the top of the screen is a drop-down: it rolls up to its bar, opens
+// downwards and carries its label (title bar) at the bottom, as the leading edge. Everything is
+// still laid out with the title bar on top; the picture is cut in two and the halves swapped on
+// the way out, and pointer positions are swapped back on the way in (so text is never mirrored).
+thread_local! { static FLIP: RefCell<std::collections::HashMap<isize, bool>> = RefCell::new(std::collections::HashMap::new()); }
+
+/// Is the bound resting on the top of its screen?
+fn docked_at_top(hwnd: HWND) -> bool {
+    let r = rect_in_parent(hwnd);
+    unsafe {
+        let mut o = POINT { x: 0, y: 0 };
+        let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+        let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
+        let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(mon, &mut mi).as_bool() && sr.top <= mi.rcWork.top + 24 * dpi_of(hwnd) / 96
+    }
+}
+
+/// Work out (and remember) whether this bound shows its label at the bottom right now.
+fn update_flip(hwnd: HWND) {
+    let wanted = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
+        Some(leader.rolled || leader.keep_open)
+    })
+    .flatten()
+    .unwrap_or(false);
+    let on = wanted && docked_at_top(hwnd);
+    FLIP.with(|m| m.borrow_mut().insert(hwnd.0 as isize, on));
+}
+
+fn is_flipped(hwnd: HWND) -> bool {
+    FLIP.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied().unwrap_or(false))
+}
+
+fn head_px(hwnd: HWND) -> i32 {
+    header96(hwnd) * dpi_of(hwnd) / 96
+}
+
+/// A y shown in the window -> the y in the title-bar-on-top layout.
+fn int_y(hwnd: HWND, y: i32) -> i32 {
+    if !is_flipped(hwnd) {
+        return y;
+    }
+    let (h, th) = (client(hwnd).bottom, head_px(hwnd));
+    if h <= th + 2 {
+        y
+    } else if y < h - th {
+        y + th
+    } else {
+        y - (h - th)
+    }
+}
+
+/// The y in the title-bar-on-top layout -> where it is shown.
+fn disp_y(hwnd: HWND, y: i32) -> i32 {
+    if !is_flipped(hwnd) {
+        return y;
+    }
+    let (h, th) = (client(hwnd).bottom, head_px(hwnd));
+    if h <= th + 2 {
+        y
+    } else if y >= th {
+        y - th
+    } else {
+        y + (h - th)
     }
 }
 
@@ -732,11 +977,26 @@ fn cols_of(l: &Lay, cr: &RECT) -> i32 {
     ((cr.right - 2 * l.pad) / l.cw).max(1)
 }
 
+/// A bound one row tall shows its row in the middle of the body (it looks best that way).
+fn row_shift(l: &Lay, cr: &RECT) -> i32 {
+    let inner = cr.bottom - l.title_h - 2 * l.pad;
+    if inner > 0 && inner < l.ch * 3 / 2 {
+        ((inner - l.ch) / 2).max(-l.pad)
+    } else {
+        0
+    }
+}
+
+/// How tall the grabbable strip at the top of a headerless bound's body is.
+fn grab_h(l: &Lay) -> i32 {
+    (l.s * 10 / 96).max(l.pad)
+}
+
 fn item_rect(l: &Lay, cr: &RECT, scroll: i32, i: usize) -> RECT {
     let cols = cols_of(l, cr);
     let (col, row) = (i as i32 % cols, i as i32 / cols - scroll);
     let x = l.pad + col * l.cw;
-    let y = l.title_h + l.pad + row * l.ch;
+    let y = l.title_h + l.pad + row_shift(l, cr) + row * l.ch;
     RECT { left: x, top: y, right: x + l.cw, bottom: y + l.ch }
 }
 
@@ -968,7 +1228,7 @@ fn native_assign(a: &App) -> std::collections::HashMap<String, Option<(i32, i32)
             let row = (i / cols.max(1)) as i32 - w.scroll;
             if row >= 0 && (row as usize) < rows {
                 let ir = item_rect(&l, &cr, w.scroll, i);
-                out.insert(it.name.clone(), Some((o.x + ir.left + fx, o.y + ir.top + fy)));
+                out.insert(it.name.clone(), Some((o.x + ir.left + fx, o.y + disp_y(w.hwnd, ir.top) + fy)));
             }
         }
     }
@@ -1003,7 +1263,7 @@ fn native_rects() {
                 let bt = body_top_a(a, w.hwnd, &cr);
                 r.top += bt;
                 let sb = if scrollbar(&l, &cr, w.scroll, w.items.len()).is_some() { l.sb + l.pad } else { 0 };
-                (w.hwnd.0 as isize, r, if bt > 0 { 0 } else { l.title_h }, l.grip, sb)
+                (w.hwnd.0 as isize, r, if bt > 0 { grab_h(&l) } else if is_flipped(w.hwnd) { -l.title_h } else { l.title_h }, l.grip, sb)
             })
             .collect::<Vec<_>>()
     })
@@ -1019,6 +1279,7 @@ fn slot_at(a: &App, w: &Win, screen: POINT) -> usize {
     unsafe {
         let _ = ScreenToClient(w.hwnd, &mut p);
     }
+    p.y = int_y(w.hwnd, p.y);
     let cr = client(w.hwnd);
     let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
     let cols = cols_of(&l, &cr);
@@ -1359,19 +1620,31 @@ thread_local! {
     static TEX: RefCell<std::collections::HashMap<String, (HDC, HBITMAP)>> = RefCell::new(std::collections::HashMap::new());
     /// The window that shows the part of a bound's decorative top sticking out above it.
     /// (overhang window, how far it reaches left of and above the bound).
-    static DECO: RefCell<std::collections::HashMap<isize, (HWND, i32, i32)>> = RefCell::new(std::collections::HashMap::new());
+    static DECO: RefCell<std::collections::HashMap<isize, (HWND, i32, i32, bool)>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// The decorative top laid out `w` x `h` pixels (premultiplied alpha), kept for reuse.
-fn texture(st: &Style, w: i32, h: i32) -> Option<HDC> {
-    if st.top_image.is_empty() || w < 2 || h < 2 {
+/// Which picture a decorative top uses when its bound is a drop-down at the top of the screen
+/// (`dropdown`): (path, hangs from the bottom, drawn upside down).
+fn top_variant(st: &Style, dropdown: bool) -> (&str, bool, bool) {
+    let at_bottom = dropdown && st.top_flip != 1;
+    if at_bottom && st.top_flip == 2 && !st.top_image_alt.is_empty() {
+        (&st.top_image_alt, true, false)
+    } else {
+        (&st.top_image, at_bottom, at_bottom)
+    }
+}
+
+fn texture(st: &Style, w: i32, h: i32, dropdown: bool) -> Option<HDC> {
+    let (path, _, invert) = top_variant(st, dropdown);
+    if path.is_empty() || w < 2 || h < 2 {
         return None;
     }
-    let key = format!("{}|{w}x{h}|{}|{}|{}", st.top_image, st.top_mode, st.top_cap, st.top_cap_r);
+    let key = format!("{}|{w}x{h}|{}|{}|{}|{invert}", path, st.top_mode, st.top_cap, st.top_cap_r);
     if let Some(dc) = TEX.with(|t| t.borrow().get(&key).map(|v| v.0)) {
         return Some(dc);
     }
-    let (sb, iw, ih) = TEX_SRC.with(|c| *c.borrow_mut().entry(st.top_image.clone()).or_insert_with(|| layouts::load_bitmap_alpha(std::path::Path::new(&st.top_image))))?;
+    let (sb, iw, ih) = TEX_SRC.with(|c| *c.borrow_mut().entry(path.to_string()).or_insert_with(|| layouts::load_bitmap_alpha(std::path::Path::new(path))))?;
     unsafe {
         let screen = GetDC(None);
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
@@ -1425,6 +1698,17 @@ fn texture(st: &Style, w: i32, h: i32) -> Option<HDC> {
         }
         SelectObject(sdc, so);
         let _ = DeleteDC(sdc);
+        if invert && !bits.is_null() {
+            // Upside down: the rows in reverse order.
+            let _ = GdiFlush();
+            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
+            let wu = w as usize;
+            for y in 0..(h as usize / 2) {
+                for x in 0..wu {
+                    px.swap(y * wu + x, (h as usize - 1 - y) * wu + x);
+                }
+            }
+        }
         TEX.with(|t| {
             let mut t = t.borrow_mut();
             if t.len() > 32 {
@@ -1450,7 +1734,7 @@ fn deco_update(hwnd: HWND) {
     let key = hwnd.0 as isize;
     let existing = DECO.with(|d| d.borrow().get(&key).map(|v| v.0));
     let dpi = dpi_of(hwnd);
-    let want = info.filter(|st| !st.top_image.is_empty() && (st.top_over > 0 || st.top_side > 0));
+    let want = info.filter(|st| (!st.top_image.is_empty() || !st.top_image_alt.is_empty()) && (st.top_over > 0 || st.top_side > 0));
     let Some(st) = want else {
         if let Some(d) = existing {
             DECO.with(|m| m.borrow_mut().remove(&key));
@@ -1468,13 +1752,18 @@ fn deco_update(hwnd: HWND) {
     // The overhang window covers the whole decorative top; the part over the bound itself is
     // left empty there (the bound draws it, under its title and icons).
     let w = bw + 2 * side;
-    let Some(tdc) = texture(&st, w, h) else { return };
+    let dropdown = is_flipped(hwnd);
+    let (_, at_bottom, _) = top_variant(&st, dropdown);
+    let Some(tdc) = texture(&st, w, h, dropdown) else { return };
+    // Hanging from the bottom: the part on the bound is the first rows, the overhang the last.
+    let on_bound = (h - over).max(0);
+    let dy = if at_bottom { rb.bottom - on_bound } else { rb.top - over };
     unsafe {
         let d = match existing {
             Some(d) => d,
             None => {
                 let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-                let d = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("BoundsDeco"), w!(""), WS_CHILD | WS_VISIBLE, rb.left - side, rb.top - over, w, h, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+                let d = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("BoundsDeco"), w!(""), WS_CHILD | WS_VISIBLE, rb.left - side, dy, w, h, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
                 if d.is_invalid() {
                     return;
                 }
@@ -1486,7 +1775,7 @@ fn deco_update(hwnd: HWND) {
                 d
             }
         };
-        DECO.with(|m| m.borrow_mut().insert(key, (d, side, over)));
+        DECO.with(|m| m.borrow_mut().insert(key, (d, side, if at_bottom { on_bound } else { over }, at_bottom)));
         let screen = GetDC(None);
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
         let mut bits = std::ptr::null_mut::<c_void>();
@@ -1501,14 +1790,15 @@ fn deco_update(hwnd: HWND) {
         let _ = GdiFlush();
         if !bits.is_null() {
             let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-            for y in over.max(0)..(over + bh).min(h) {
+            let (y0, y1) = if at_bottom { ((on_bound - bh).max(0), on_bound.min(h)) } else { (over.max(0), (over + bh).min(h)) };
+            for y in y0..y1 {
                 for x in side..(side + bw).min(w) {
                     px[(y * w + x) as usize] = 0;
                 }
             }
         }
         // Just under the bound, so the bound always stays in front of it.
-        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, rb.top - over, w, h, SWP_NOACTIVATE);
+        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, dy, w, h, SWP_NOACTIVATE);
         if use_comp() && !bits.is_null() && comp::show(d, std::slice::from_raw_parts(bits as *const u32, (w * h) as usize), w, h) {
             let _ = DeleteDC(mdc);
             let _ = DeleteObject(bmp.into());
@@ -1524,10 +1814,11 @@ fn deco_update(hwnd: HWND) {
 
 /// The bound moved: take its overhang along.
 fn deco_follow(hwnd: HWND) {
-    let Some((d, side, over)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) else { return };
+    let Some((d, side, over, from_bottom)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) else { return };
     let rb = rect_in_parent(hwnd);
     unsafe {
-        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, rb.top - over, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
+        let y = if from_bottom { rb.bottom - over } else { rb.top - over };
+        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
     }
 }
 
@@ -1782,7 +2073,11 @@ fn release_items(items: &[(String, String)], screen: POINT) {
 
 fn delete_bound(id: u32) {
     let hwnd_to_kill = app(|a| {
-        let Some(wi) = a.wins.iter().position(|w| w.active == id || w.group == id) else { return None };
+        let Some(wi) = a.wins.iter().position(|w| w.active == id || w.group == id) else {
+            // No window for it (it could not be drawn): still take it out of the list.
+            a.data.retain(|d| d.id != id);
+            return None;
+        };
         let group = a.wins[wi].group;
         let mem = members(a, group);
         if mem.len() > 1 {
@@ -1984,7 +2279,7 @@ fn auto_roll_on_dock(hwnd: HWND) {
     })
     .flatten()
     .unwrap_or((true, false, true));
-    if !rolled && !keep && !locked && docked_at_bottom(hwnd) {
+    if !rolled && !keep && !locked && (docked_at_bottom(hwnd) || docked_at_top(hwnd)) {
         toggle_rollup_by(hwnd, false);
     }
 }
@@ -1995,7 +2290,7 @@ fn toggle_rollup(hwnd: HWND) {
 
 /// Roll a bound up or down; `double_click` says the double-click on its title did it.
 fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
-    let docked = docked_at_bottom(hwnd);
+    let docked = docked_at_bottom(hwnd) || docked_at_top(hwnd);
     let cr = client(hwnd);
     let target = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -2188,7 +2483,7 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         // A theme can keep the pointer-over look all the time (readable over pictures).
         let hov = w.hover_win || st.keep_hover;
         let show_band = !st.band_on_hover || hov;
-        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled);
+        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled || is_flipped(hwnd));
         if show_band && header_on {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
             if !rolled {
@@ -2210,13 +2505,27 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             return Some(());
         }
         // The part of the decorative top that lies on the bound, under the title and the icons.
-        if !st.top_image.is_empty() {
+        if !st.top_image.is_empty() || !st.top_image_alt.is_empty() {
             let (th, over, side) = (st.top_height * l.s / 96, st.top_over * l.s / 96, st.top_side * l.s / 96);
             if th > over {
-                if let Some(tdc) = texture(&st, cr.right + 2 * side, th) {
+                let dropdown = is_flipped(hwnd);
+                let (_, at_bottom, _) = top_variant(&st, dropdown);
+                if let Some(tdc) = texture(&st, cr.right + 2 * side, th, dropdown) {
                     let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-                    let ih = (th - over).min(cr.bottom);
-                    let _ = AlphaBlend(mem, 0, 0, cr.right, ih, tdc, side, over, cr.right, ih, bf);
+                    let n = (th - over).min(cr.bottom);
+                    // Where it shows (rows of the window as seen) and which rows of the picture; the
+                    // window is laid out with the title bar on top, so for a drop-down the rows
+                    // shown are looked up in that layout, a piece at a time.
+                    let (yd0, src0) = if at_bottom { (cr.bottom - n, 0) } else { (0, over) };
+                    let swapped = dropdown && cr.bottom > l.title_h + 2;
+                    let mut k = 0;
+                    while k < n {
+                        let yd = yd0 + k;
+                        let iy = int_y(hwnd, yd);
+                        let run = if swapped && yd < cr.bottom - l.title_h { (cr.bottom - l.title_h - yd).min(n - k) } else { n - k };
+                        let _ = AlphaBlend(mem, 0, iy, cr.right, run, tdc, side, src0 + k, cr.right, run, bf);
+                        k += run;
+                    }
                 }
             }
         }
@@ -2449,12 +2758,31 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             }
         }
         if let Some((c, wpx)) = st.outline {
+            // All the way round the bound as it shows: with the title bar hidden, from the top of the
+            // body (the strip above it is empty), and never under a clip left over from drawing the title.
+            SelectClipRgn(mem, None);
+            let bt = body_top_a(a, hwnd, &cr);
             let wpx = (wpx * l.s / 96).max(1);
             let pen = CreatePen(PS_SOLID, wpx, c);
             let (op, ob) = (SelectObject(mem, pen.into()), SelectObject(mem, GetStockObject(NULL_BRUSH)));
             let rr = st.radius * l.s / 96;
             let half = wpx / 2;
-            let _ = RoundRect(mem, half, half, cr.right - half, cr.bottom - half, rr, rr);
+            if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
+                // A drop-down is shown with its title bar and body swapped, so the outline is drawn in
+                // two clipped pieces that join up once they are.
+                let (th, h) = (l.title_h, cr.bottom);
+                let body = CreateRectRgn(0, th, cr.right, h);
+                SelectClipRgn(mem, Some(body));
+                let _ = RoundRect(mem, half, th + half, cr.right - half, th + h - half, rr, rr);
+                let head = CreateRectRgn(0, 0, cr.right, th);
+                SelectClipRgn(mem, Some(head));
+                let _ = RoundRect(mem, half, -(h - th) + half, cr.right - half, th - half, rr, rr);
+                SelectClipRgn(mem, None);
+                let _ = DeleteObject(body.into());
+                let _ = DeleteObject(head.into());
+            } else {
+                let _ = RoundRect(mem, half, bt + half, cr.right - half, cr.bottom - half, rr, rr);
+            }
             SelectObject(mem, op);
             SelectObject(mem, ob);
             let _ = DeleteObject(pen.into());
@@ -2521,8 +2849,12 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         let l = lay(hwnd, &cr, explore, cell, a.icon_px);
         let ntabs = members(a, w.group).len();
         let sbar = scrollbar(&l, &cr, w.scroll, w.items.len());
-        let zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled, x, y) };
-        let header_on = header_shown(w.hover_win, w.edit.is_some(), leader.rolled || cr.bottom <= l.title_h + 2);
+        let mut zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled, x, y) };
+        if is_flipped(hwnd) && zone & 12 != 0 {
+            // The top of the layout is the bottom edge shown (and the other way round).
+            zone = (zone & 3) | if zone & 4 != 0 { 8 } else { 0 } | if zone & 8 != 0 { 4 } else { 0 };
+        }
+        let header_on = header_shown(w.hover_win, w.edit.is_some(), leader.rolled || cr.bottom <= l.title_h + 2 || is_flipped(hwnd));
         let buttons = style_of(a, &leader.theme).buttons && header_on;
         let hit = if zone != 0 {
             Hit::None
@@ -2534,6 +2866,8 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
             Hit::Up
         } else if y < l.title_h && !header_on {
             Hit::None // a hidden title bar is still a place to grab the bound
+        } else if !header_on && y >= l.title_h && y < l.title_h + grab_h(&l) {
+            Hit::Grab
         } else if y < l.title_h {
             if ntabs > 1 && tab_strip() {
                 (0..ntabs).find(|&i| pt_in(&tab_rect(&l, ntabs, i), x, y)).map(Hit::Tab).unwrap_or(Hit::None)
@@ -2694,18 +3028,23 @@ fn apply_drag(hwnd: HWND, d: Drag) {
         r.top += dy;
         r.bottom += dy;
     } else {
-        let (min_w, min_h) = (l.cw + l.pad * 2, l.title_h + l.ch);
+        let (min_w, min_h) = (l.cw + l.pad * 2, l.title_h + 2 * l.pad + l.ch * 3 / 4); // at least 0.75 of an item high
         if d.mode & 1 != 0 { r.left = (r.left + dx).min(r.right - min_w); }
         if d.mode & 2 != 0 { r.right = (r.right + dx).max(r.left + min_w); }
         if d.mode & 4 != 0 { r.top = (r.top + dy).min(r.bottom - min_h); }
         if d.mode & 8 != 0 { r.bottom = (r.bottom + dy).max(r.top + min_h); }
     }
-    // Sizes come in whole and half icon cells (1, 1.5, 2, ...): columns across and rows down.
-    // Holding Alt resizes freely.
+    // A bound can be any size (in icon cells, with decimals, and no shorter than 0.75 of an icon),
+    // but it snaps to whole cells when it comes close to one. Holding Alt resizes without snapping.
     if d.mode != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
+        // One decimal place at most, and a whole number when it comes close to one.
+        let near_whole = |v: f32| {
+            let w = v.round();
+            if w >= 1.0 && (v - w).abs() < 0.12 { w } else { (v * 10.0).round() / 10.0 }
+        };
         if d.mode & 3 != 0 {
-            let halves = (((r.right - r.left - 2 * l.pad) as f32 / l.cw as f32) * 2.0).round().max(2.0) as i32;
-            let target = 2 * l.pad + halves * l.cw / 2;
+            let cols = near_whole((r.right - r.left - 2 * l.pad) as f32 / l.cw as f32).max(1.0);
+            let target = 2 * l.pad + (cols * l.cw as f32).round() as i32;
             if d.mode & 2 != 0 {
                 r.right = r.left + target;
             } else {
@@ -2713,8 +3052,8 @@ fn apply_drag(hwnd: HWND, d: Drag) {
             }
         }
         if d.mode & 12 != 0 {
-            let halves = (((r.bottom - r.top - l.title_h - 2 * l.pad) as f32 / l.ch as f32) * 2.0).round().max(2.0) as i32;
-            let target = l.title_h + 2 * l.pad + halves * l.ch / 2;
+            let rows = near_whole((r.bottom - r.top - l.title_h - 2 * l.pad) as f32 / l.ch as f32).max(0.75);
+            let target = l.title_h + 2 * l.pad + (rows * l.ch as f32).round() as i32;
             if d.mode & 8 != 0 {
                 r.bottom = r.top + target;
             } else {
@@ -2774,8 +3113,9 @@ fn apply_drag(hwnd: HWND, d: Drag) {
     if d.mode != 0 && !rolled {
         // The size in icon cells, next to the pointer: "w x h" from a corner, one number from a side.
         let cells = |v: f32| -> String {
-            let h = (v * 2.0).round() / 2.0;
-            if h.fract().abs() < 0.01 { format!("{}", h as i32) } else { format!("{h:.1}") }
+            // One decimal ("2", "2.5"), except the shortest height, 0.75.
+            let t = if (v - 0.75).abs() < 0.03 { format!("{v:.2}") } else { format!("{v:.1}") };
+            t.trim_end_matches('0').trim_end_matches('.').to_string()
         };
         let cols = (r.right - r.left - 2 * l.pad) as f32 / l.cw.max(1) as f32;
         let rows = (r.bottom - r.top - l.title_h - 2 * l.pad) as f32 / l.ch.max(1) as f32;
@@ -2964,6 +3304,7 @@ fn cursor_for(hwnd: HWND, x: i32, y: i32) -> Option<HCURSOR> {
         Hit::Ham | Hit::Close | Hit::Up | Hit::Seg(_) => load(IDC_HAND),
         Hit::Title if !s.locked => Some(combo_cursor()),
         Hit::None if y < s.l.title_h && !s.locked => load(IDC_SIZEALL),
+        Hit::Grab if !s.locked => load(IDC_SIZEALL),
         _ => None,
     }
 }
@@ -3020,7 +3361,26 @@ static OWN_CHANGE_UNTIL: AtomicU64 = AtomicU64::new(0);
 
 /// Twice a second: keep the icon size in step with the desktop, and keep hidden icons hidden.
 /// When Explorer brings every hidden icon back at once (a desktop refresh), Bounds restarts.
+/// If the window that holds the icons is not the one the bounds live in (Windows moved the icon
+/// layer), rebuild the bounds in the right one: otherwise they would be hidden.
+fn rehost_if_needed() {
+    if std::env::var_os("BOUNDS_TEST_PARENT").is_some() {
+        return;
+    }
+    let Some(host) = native::desktop_host() else { return };
+    let cur = PARENT.with(|p| p.get());
+    if host == cur || cur.is_invalid() {
+        return;
+    }
+    log(&format!("desktop: the icons moved to {} ({:?}); moving the bounds there", class_of(host), host.0));
+    PARENT.with(|p| p.set(host));
+    decide_renderer(host);
+    let data = app(|a| a.data.clone()).unwrap_or_default();
+    replace_bounds(data);
+}
+
 fn guard_tick() {
+    rehost_if_needed();
     if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {
         return;
     }
@@ -3351,7 +3711,7 @@ fn begin_edit(hwnd: HWND, kind: EditKind) {
         // text box lives in a small host window beside it on the desktop surface.
         let rb = rect_in_parent(hwnd);
         let (ew, eh) = (r.right - r.left, r.bottom - r.top);
-        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + r.top, ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + disp_y(hwnd, r.top), ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
         if host.is_invalid() {
             return;
         }
@@ -4916,7 +5276,7 @@ fn fwd(h: isize, msg: u32, pt: POINT, data: u32) {
 fn native_zone(pt: POINT) -> Option<(isize, bool)> {
     let rects = NATIVE_RECTS.lock().ok()?;
     rects.iter().rev().find(|(_, r, ..)| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom).map(|(h, r, th, grip, sb)| {
-        let bar = pt.y < r.top + (*th).max(*grip) || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
+        let bar = (if *th < 0 { pt.y >= r.bottom + *th } else { pt.y < r.top + (*th).max(*grip) }) || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
         (*h, bar)
     })
 }
@@ -5220,7 +5580,8 @@ fn body_top_a(a: &App, hwnd: HWND, cr: &RECT) -> i32 {
     let Some(wi) = win_index_ro(a, hwnd) else { return 0 };
     let w = &a.wins[wi];
     let l = lay(hwnd, cr, false, native::spacing(), a.icon_px);
-    let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled) || cr.bottom <= l.title_h + 2;
+    // (A drop-down at the top of the screen always has its label.)
+    let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled) || cr.bottom <= l.title_h + 2 || is_flipped(hwnd);
     if header_shown(w.hover_win, w.edit.is_some(), rolled) { 0 } else { l.title_h }
 }
 
@@ -5308,7 +5669,35 @@ fn apply_settings() {
 
 /// A rolled-up bound opens while the pointer is over its title bar. This poll does not depend on
 /// the window receiving mouse messages, so it still works when the desktop swallows them.
+/// A bound that still thinks the pointer is over it when it is not (on some systems the leave
+/// notification never arrives for these windows) lets go of its hover buttons and title bar.
+fn hover_clear_poll() {
+    if MODAL.with(|m| m.get()) > 0 {
+        return;
+    }
+    let hov = app(|a| a.wins.iter().filter(|w| w.hover_win && w.edit.is_none() && w.drag.is_none() && w.marquee.is_none() && w.sb_drag.is_none()).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    if hov.is_empty() {
+        return;
+    }
+    let c = cursor_pos();
+    // (A demo or test pointer is virtual, so what Windows says is under it means nothing.)
+    let virtual_pointer = DEMO_CURSOR.lock().map(|d| d.is_some()).unwrap_or(false);
+    let under = unsafe { WindowFromPoint(c) };
+    for h in hov {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(h, &mut r);
+        }
+        let inside = c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom;
+        let over = virtual_pointer || under == h || unsafe { IsChild(h, under).as_bool() } || (native_on() && matches!(class_of(under).as_str(), "SysListView32" | "SHELLDLL_DefView"));
+        if !inside || !over {
+            set_hover(h, false, Hit::None);
+        }
+    }
+}
+
 fn hover_poll() {
+    hover_clear_poll();
     if QH_HIDDEN.load(Ordering::Relaxed) || MODAL.with(|m| m.get()) > 0 {
         return;
     }
@@ -5528,9 +5917,9 @@ thread_local! {
 
 fn pop_rows() -> Vec<&'static str> {
     if POP_SEL.with(|p| !p.borrow().is_empty()) {
-        vec!["Create a Bound"]
+        vec!["Create Bound with Selected Items"]
     } else {
-        vec!["Create a Bound", "Create a Folder Link"]
+        vec!["Create Bound Here", "Create Folder Link Here"]
     }
 }
 
@@ -5669,7 +6058,7 @@ fn pop_show(target: RECT) {
     let dpi = unsafe { GetDpiForSystem() } as i32;
     let rows = pop_rows().len() as i32;
     let (pad, rh) = pop_metrics(dpi);
-    let (w_, h_) = (210 * dpi / 96, 2 * pad + rows * rh);
+    let (w_, h_) = (250 * dpi / 96, 2 * pad + rows * rh);
     let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
     // Beside the pointer, its lower corner at the pointer (on the other side if it would run off).
     let x = if c.x + 2 + w_ <= vx + vw { c.x + 2 } else { c.x - w_ - 2 }.max(vx);
@@ -5962,6 +6351,7 @@ fn target_bound(hwnd: HWND, pt: &POINTL) -> Option<u32> {
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
     }
+    p.y = int_y(hwnd, p.y);
     let cr = client(hwnd);
     let cell = native::spacing();
     app(|a| {
@@ -6038,6 +6428,7 @@ fn insert_index(hwnd: HWND, pt: &POINTL) -> Option<usize> {
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
     }
+    p.y = int_y(hwnd, p.y);
     let cr = client(hwnd);
     let cell = native::spacing();
     app(|a| {
@@ -6165,12 +6556,12 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut p);
             }
-            let cur = cursor_for(hwnd, p.x, p.y).or_else(|| unsafe { LoadCursorW(None, IDC_ARROW).ok() });
+            let cur = cursor_for(hwnd, p.x, int_y(hwnd, p.y)).or_else(|| unsafe { LoadCursorW(None, IDC_ARROW).ok() });
             unsafe { SetCursor(cur) };
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = (lo(lp), hi(lp));
+            let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             // Track leave so hover controls hide again.
             let tracking = app(|a| {
@@ -6390,7 +6781,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
 
         WM_LBUTTONDOWN => {
-            let (x, y) = (lo(lp), hi(lp));
+            let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
             unsafe { let _ = SetFocus(Some(hwnd)); }
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
@@ -6522,6 +6913,17 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     unsafe { SetCapture(hwnd); }
                     invalidate(hwnd);
                 }
+                Hit::Grab => {
+                    if !s.locked {
+                        let c = cursor_pos();
+                        app(|a| {
+                            if let Some(wi) = win_index(a, hwnd) {
+                                a.wins[wi].drag = Some(Drag { mode: 0, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: None });
+                            }
+                        });
+                        unsafe { SetCapture(hwnd); }
+                    }
+                }
                 Hit::Title | Hit::None => {
                     if s.locked && s.zone == 0 && y >= s.l.title_h {
                         return LRESULT(0);
@@ -6603,7 +7005,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
-            let (x, y) = (lo(lp), hi(lp));
+            let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             match s.hit {
                 Hit::Item(i) => open_item(hwnd, i),
@@ -6671,7 +7073,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let (x, y) = (lo(lp), hi(lp));
+            let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             match s.hit {
                 Hit::Item(i) => {
@@ -6687,7 +7089,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     item_menu(hwnd);
                 }
                 Hit::Tab(i) => tab_menu(hwnd, i),
-                Hit::Body | Hit::Title | Hit::None => bound_menu(hwnd),
+                Hit::Body | Hit::Title | Hit::None | Hit::Grab => bound_menu(hwnd),
                 _ => {}
             }
             LRESULT(0)
@@ -7140,6 +7542,11 @@ fn main() {
         }
         return;
     }
+    // Writes what Windows says about the desktop and the places bounds could live, for troubleshooting.
+    if std::env::args().any(|a| a == "--diagnose") {
+        diagnose();
+        return;
+    }
     // Used by the demo recorder: write the quick-colour themes into the themes folder.
     if std::env::args().any(|a| a == "--make-quick-themes") {
         for (_, c) in theme::QUICK_COLOURS {
@@ -7253,7 +7660,11 @@ fn main() {
 
         let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
         let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
-        PARENT.with(|p| p.set(progman));
+        // The bounds live in the window that holds the icons (Program Manager, or on older Windows
+        // a WorkerW): anywhere else they would be hidden behind it.
+        let host = pick_host(progman);
+        log(&format!("desktop: bounds go in {} ({:?}); Program Manager is {:?}", class_of(host), host.0, progman.0));
+        PARENT.with(|p| p.set(host));
 
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         // Test aid: BOUNDS_TEST_PARENT=1 hosts the bounds in a plain top-most window instead of the

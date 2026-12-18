@@ -217,9 +217,58 @@ fn tile_top(t: &Theme) -> Option<slint::Image> {
     texture_strip(&t.top_image, t.top_mode, t.top_cap, t.top_cap_r, 211, h)
 }
 
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> u32 {
+    let h6 = h.rem_euclid(1.0) * 6.0;
+    let i = h6.floor();
+    let f = h6 - i;
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    let (r, g, b) = match i as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    let c = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+    c(r) << 16 | c(g) << 8 | c(b)
+}
+
+fn rgb_to_hsv(c: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let d = mx - mn;
+    let h = if d <= 0.0 {
+        0.0
+    } else if mx == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if mx == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    (h, if mx <= 0.0 { 0.0 } else { d / mx }, mx)
+}
+
+/// Bring the picker's colours and code in line with its hue, saturation and brightness.
+fn sync_picker(u: &SettingsWindow) {
+    let (h, s, v) = (u.get_pk_h(), u.get_pk_s(), u.get_pk_v());
+    let rgb = hsv_to_rgb(h, s, v);
+    u.set_pk_colour(to_color(rgb));
+    u.set_pk_hue_colour(to_color(hsv_to_rgb(h, 1.0, 1.0)));
+    u.set_pk_hex(format!("{rgb:06X}").into());
+}
+
 fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
+    let mut seen = [0i32; 4];
     all.iter()
-        .map(|t| ThemeCard { id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), top: tile_top(t).unwrap_or_default(), has_top: !t.top_image.is_empty(), top_h: t.top_height, top_over: t.top_over.min(t.top_height), top_side: t.top_side, title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline })
+        .map(|t| {
+            let cat = theme::category(t);
+            let slot = seen[cat];
+            seen[cat] += 1;
+            (t, cat as i32, slot)
+        })
+        .map(|(t, cat, slot)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), top: tile_top(t).unwrap_or_default(), has_top: !t.top_image.is_empty(), top_h: t.top_height, top_over: t.top_over.min(t.top_height), top_side: t.top_side, title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline })
         .collect()
 }
 
@@ -281,6 +330,8 @@ fn theme_to_ui(ui: &SettingsWindow, t: &Theme, _fonts: &[String]) {
     ui.set_edit_top_height(t.top_height as f32);
     ui.set_edit_top_over(t.top_over as f32);
     ui.set_edit_top_mode(t.top_mode as i32);
+    ui.set_edit_top_flip(t.top_flip as i32);
+    ui.set_edit_top_alt(t.top_image_alt.clone().into());
     ui.set_edit_top_cap(t.top_cap as f32);
     ui.set_edit_top_side(t.top_side as f32);
     ui.set_edit_top_cap_r(t.top_cap_r as f32);
@@ -374,6 +425,8 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
     t.top_height = ui.get_edit_top_height().round().clamp(4.0, 400.0) as i32;
     t.top_over = ui.get_edit_top_over().round().clamp(0.0, 300.0) as i32;
     t.top_mode = ui.get_edit_top_mode().clamp(0, 3) as u8;
+    t.top_flip = ui.get_edit_top_flip().clamp(0, 2) as u8;
+    t.top_image_alt = ui.get_edit_top_alt().to_string();
     t.top_cap = ui.get_edit_top_cap().round().max(0.0) as i32;
     t.top_side = ui.get_edit_top_side().round().clamp(0.0, 300.0) as i32;
     t.top_cap_r = ui.get_edit_top_cap_r().round().max(0.0) as i32;
@@ -412,11 +465,11 @@ const PAGE_TUTORIAL: i32 = 13;
 
 /// The first-run tutorial: (title, what to do, a tip) and the recording that shows it.
 const TUTORIAL: [(&str, &str, &str, &[u8]); 8] = [
-    ("Draw a bound", "Drag across an empty part of your desktop, then choose Create a Bound in the little menu that appears. Click its title to give it a name.", "Draw with the right button, or both buttons, instead: Settings, Draw a bound with.", GIF_CREATE),
+    ("Draw a bound", "Drag across an empty part of your desktop, then choose Create Bound Here in the little menu that appears. Click its title to give it a name.", "Draw with the right button, or both buttons, instead: Settings, Draw a bound with.", GIF_CREATE),
     ("Fill it", "Drag icons from your desktop into the bound. Drag them back out to put them on the desktop again.", "Hold Ctrl or Shift to select multiple items like normal, you can even drag select inside a bound.", GIF_FILL),
     ("Roll it up", "Double-click a bound's title bar to fold it away. Point at the title to peek inside; double-click again to unfold it.", "You can also put rolled-up bounds on the taskbar: they pop upwards when you point at them.", GIF_ROLLUP),
     ("Stack bounds as tabs", "Drag one bound by its title and drop it on another. Click the tabs to switch between them.", "Right-click a tab and choose Separate bound to take it out again.", GIF_TABS),
-    ("Show a folder", "Drag across the desktop and choose Create a Folder Link to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", GIF_PORTAL),
+    ("Show a folder", "Drag across the desktop and choose Create Folder Link Here to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", GIF_PORTAL),
     ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", GIF_SNAP),
     ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", GIF_HIDE),
     ("Make it yours", "Pick a theme for your bounds in Personalization, or make your own in the Theme editor.", "That's it. You can come back to this tutorial from Settings at any time.", GIF_THEMES),
@@ -867,11 +920,17 @@ fn main() {
                 if let Some(u) = weak.upgrade() {
                     let all = theme::load_all();
                     u.set_themes(ModelRc::from(Rc::new(VecModel::from(theme_cards(&all)))));
+                    let mut counts = [0i32; 4];
+                    for t in &all {
+                        counts[theme::category(t)] += 1;
+                    }
+                    u.set_cat_counts(ModelRc::from(Rc::new(VecModel::from(counts.to_vec()))));
                     u.set_theme_names(ModelRc::from(Rc::new(VecModel::from(all.iter().map(|t| SharedString::from(t.name.as_str())).collect::<Vec<_>>()))));
                 }
             }
         };
         refresh_library();
+        sync_picker(&ui);
         theme_to_ui(&ui, &current.borrow(), &fonts);
 
         let select = {
@@ -885,32 +944,29 @@ fn main() {
         };
         { let select = select.clone(); ui.on_theme_select(move |id| select(&id)); }
         {
-            let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
+            let (weak, current, fonts, toast) = (ui.as_weak(), current.clone(), fonts.clone(), toast.clone());
             ui.on_theme_new(move || {
                 let Some(u) = weak.upgrade() else { return };
-                let mut t = Theme::blank("New theme");
-                let base = Theme::builtins().remove(0);
-                t = Theme { name: "New theme".into(), id: t.id, builtin: false, author: String::new(), ..base };
-                let _ = theme::save_user(&t);
-                refresh();
+                // Nothing is written yet: a theme stays only once it is saved.
+                let id = Theme::blank("Unsaved Theme").id;
+                let t = Theme { name: "Unsaved Theme".into(), id, builtin: false, author: String::new(), ..Theme::builtins().remove(0) };
                 theme_to_ui(&u, &t, &fonts);
                 *current.borrow_mut() = t;
                 u.set_page(7);
-                toast("New theme created. Change it, then press Save.");
+                toast("An unsaved theme. Change it and give it a name, then press Save to keep it.");
             });
         }
         {
-            let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
+            let (weak, current, fonts, toast) = (ui.as_weak(), current.clone(), fonts.clone(), toast.clone());
             ui.on_theme_duplicate(move || {
                 let Some(u) = weak.upgrade() else { return };
                 let base = theme_from_ui(&u, &current.borrow());
-                let t = Theme { id: theme::new_id(&base.name), name: format!("{} copy", base.name), builtin: false, author: String::new(), ..base };
-                let _ = theme::save_user(&t);
-                refresh();
+                // A copy is not kept until it is saved.
+                let t = Theme { id: theme::new_id(&base.name), name: "Unsaved Theme".into(), builtin: false, author: String::new(), ..base };
                 theme_to_ui(&u, &t, &fonts);
                 *current.borrow_mut() = t;
                 u.set_page(7);
-                toast("Copied. You can edit this one.");
+                toast("An unsaved copy. Change it and give it a name, then press Save to keep it.");
             });
         }
         let save = {
@@ -945,12 +1001,20 @@ fn main() {
         { let save = save.clone(); ui.on_theme_save(move || { save(false); }); }
         { let save = save.clone(); ui.on_theme_save_as(move || { save(true); }); }
         {
-            let (save, need) = (save.clone(), need_app.clone());
+            let (save, need, weak, current, toast) = (save.clone(), need_app.clone(), ui.as_weak(), current.clone(), toast.clone());
             ui.on_theme_use_all(move || {
                 if !need() {
                     return;
                 }
-                if let Some(t) = save(false) {
+                let Some(u) = weak.upgrade() else { return };
+                let cur = current.borrow().clone();
+                // Applying a theme leaves it as it is; only changes made in the editor are saved
+                // (a built-in theme that was changed is kept as a copy of its own).
+                let saved = cur.builtin || theme::load_all().iter().any(|t| t.id == cur.id);
+                if saved && theme_from_ui(&u, &cur).to_text() == cur.to_text() {
+                    ipc::send(&format!("theme-all\t{}", cur.id));
+                    toast("Applied to all bounds.");
+                } else if let Some(t) = save(false) {
                     ipc::send(&format!("theme-all\t{}", t.id));
                 }
             });
@@ -1009,6 +1073,8 @@ fn main() {
                     if which.as_str() == "header" {
                         u.set_edit_header_image(path.display().to_string().into());
                         load_header_preview(&u);
+                    } else if which.as_str() == "topalt" {
+                        u.set_edit_top_alt(path.display().to_string().into());
                     } else if which.as_str() == "top" {
                         u.set_edit_top_image(path.display().to_string().into());
                         load_top_preview(&u);
@@ -1026,6 +1092,8 @@ fn main() {
                     if which.as_str() == "header" {
                         u.set_edit_header_image(SharedString::new());
                         u.set_edit_header_has(false);
+                    } else if which.as_str() == "topalt" {
+                        u.set_edit_top_alt(SharedString::new());
                     } else if which.as_str() == "top" {
                         u.set_edit_top_image(SharedString::new());
                         u.set_edit_top_has(false);
@@ -1079,18 +1147,45 @@ fn main() {
         {
             // One colour for the whole look: made into a theme and applied to every bound.
             let (refresh, toast) = (refresh_library.clone(), toast.clone());
-            ui.on_quick_colour(move |hex| {
-                let h = hex.trim().trim_start_matches('#');
-                let Ok(base) = u32::from_str_radix(h, 16) else { return };
-                if h.len() != 6 {
-                    return;
-                }
-                let t = Theme::quick(base);
+            let apply = Rc::new(move |base: u32, pct: u32| {
+                let t = Theme::quick_alpha(base, pct);
                 if theme::save_user(&t).is_ok() {
                     refresh();
                     ipc::send("reload-themes");
                     ipc::send(&format!("theme-all\t{}", t.id));
                     toast(&format!("{} applied to all bounds.", t.name));
+                }
+            });
+            let weak = ui.as_weak();
+            let ap = apply.clone();
+            // A swatch or a typed code: the picker moves to that colour too.
+            ui.on_quick_colour(move |hex, pct| {
+                let h = hex.trim().trim_start_matches('#');
+                let Ok(base) = u32::from_str_radix(h, 16) else { return };
+                if h.len() != 6 {
+                    return;
+                }
+                if let Some(u) = weak.upgrade() {
+                    let (hh, ss, vv) = rgb_to_hsv(base);
+                    u.set_pk_h(hh);
+                    u.set_pk_s(ss);
+                    u.set_pk_v(vv);
+                    sync_picker(&u);
+                }
+                ap(base, pct.max(0) as u32);
+            });
+            let weak = ui.as_weak();
+            ui.on_pick_changed(move || {
+                if let Some(u) = weak.upgrade() {
+                    sync_picker(&u);
+                }
+            });
+            let weak = ui.as_weak();
+            ui.on_pick_done(move || {
+                if let Some(u) = weak.upgrade() {
+                    sync_picker(&u);
+                    let base = hsv_to_rgb(u.get_pk_h(), u.get_pk_s(), u.get_pk_v());
+                    apply(base, (u.get_pk_o() * 100.0).round() as u32);
                 }
             });
         }

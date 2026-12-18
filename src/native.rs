@@ -339,6 +339,16 @@ pub fn box_offset() -> Option<(i32, i32, i32)> {
     None
 }
 
+/// The window that holds the icon list: Program Manager, or on older Windows (after the desktop is
+/// asked for a wallpaper layer) a WorkerW. Bounds must live in this one to be seen above the icons.
+pub fn desktop_host() -> Option<HWND> {
+    unsafe {
+        let lv = listview()?;
+        let dv = GetParent(lv).ok()?;
+        GetParent(dv).ok().filter(|h| !h.is_invalid())
+    }
+}
+
 /// Can bounds sit under Explorer's icon layer and still show? Only where that layer is a layered
 /// window (Windows 11's newer desktops); on Windows 10 and older Windows 11 it covers them completely.
 pub fn defview_layered() -> bool {

@@ -29,6 +29,9 @@ export struct ColorSlot {
 }
 
 export struct ThemeCard {
+    // Where it is filed (0 Built-In, 1 Colour Slates, 2 Custom, 3 Imported) and its place in that group.
+    cat: int,
+    slot: int,
     id: string,
     name: string,
     author: string,
@@ -919,7 +922,7 @@ component ThemeTile inherits Rectangle {
         }
     }
     Text { x: 14px; y: parent.height - 44px; width: parent.width - 28px; text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.author == "" ? "Yours" : root.t.author); color: Theme.dim; font-size: 11px; overflow: elide; }
+    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 1 ? "Colour slate" : (root.t.cat == 3 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author))); color: Theme.dim; font-size: 11px; overflow: elide; }
     area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } double-clicked => { root.edit(); } }
 }
 
@@ -993,10 +996,36 @@ export component SettingsWindow inherits Window {
     callback open-diagnostics();
     callback font-picked(string, string);
     callback font-query(string);
-    callback quick-colour(string);
+    callback quick-colour(string, int);
+    // The colour picker: where it is (hue, saturation, brightness, opacity, each 0 to 1).
+    in-out property <float> pk-h: 0.6;
+    in-out property <float> pk-s: 0.6;
+    in-out property <float> pk-v: 0.8;
+    in-out property <float> pk-o: 1.0;
+    in-out property <color> pk-colour: #3d68cc;
+    in-out property <color> pk-hue-colour: #0044ff;
+    in-out property <string> pk-hex: "3D68CC";
+    callback pick-changed();
+    callback pick-done();
     in property <string> toast;
     // Themes
     in property <[ThemeCard]> themes;
+    in property <[int]> cat-counts: [0, 0, 0, 0];
+    // Which theme groups are open (the dropdowns on the Personalization page).
+    in-out property <bool> open0: true;
+    in-out property <bool> open1: true;
+    in-out property <bool> open2: true;
+    in-out property <bool> open3: true;
+    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : (c == 2 ? root.open2 : root.open3)); }
+    pure function cat-h(c: int) -> length {
+        return 44px + (root.cat-open(c) ? (root.cat-counts[c] == 0 ? 36px : ceil(root.cat-counts[c] / 3) * 222px) : 0px);
+    }
+    pure function cat-y(c: int) -> length {
+        return 652px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px) + (c > 2 ? root.cat-h(2) : 0px);
+    }
+    function toggle-cat(c: int) {
+        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else if (c == 2) { root.open2 = !root.open2; } else { root.open3 = !root.open3; }
+    }
     in property <[string]> theme-names;
     in property <[string]> font-results;
     // Which font list is open in the theme editor: "", "title" or "label".
@@ -1034,6 +1063,9 @@ export component SettingsWindow inherits Window {
     in-out property <int> edit-header-fit;
     in-out property <float> edit-header-opacity: 255;
     in-out property <string> edit-top-image;
+    // At the top of the screen (a drop-down, label at the bottom): 0 upside down, 1 as it is, 2 its own picture.
+    in-out property <int> edit-top-flip;
+    in-out property <string> edit-top-alt;
     in property <image> edit-top-preview;
     in property <bool> edit-top-has;
     in-out property <float> edit-top-height: 64;
@@ -1134,7 +1166,7 @@ export component SettingsWindow inherits Window {
                 Tips {
                     heading: "THE BASICS";
                     lines: [
-                        "Create a bound: drag across an empty part of the desktop, then choose Create a Bound.",
+                        "Create a bound: drag across an empty part of the desktop, then choose Create Bound Here.",
                         "Rename a bound: click its title and type.",
                         "Adjust a bound: drag its title bar to move it, drag an edge to resize it.",
                         "Fill it: drag icons in. Drag them out again to put them back on the desktop.",
@@ -1186,7 +1218,7 @@ export component SettingsWindow inherits Window {
                         Chip { text: "Right button"; active: root.create-buttons == 2; clicked => { root.create-buttons = 2; root.setting-int("create_buttons", 2); } }
                         Chip { text: "Left and right together"; active: root.create-buttons == 3; clicked => { root.create-buttons = 3; root.setting-int("create_buttons", 3); } }
                     }
-                    Text { x: 16px; y: 88px; width: parent.width - 32px; text: "Drag an empty part of the desktop, then pick Create a Bound or Create a Folder Link."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                    Text { x: 16px; y: 88px; width: parent.width - 32px; text: "Drag an empty part of the desktop, then pick Create Bound Here or Create Folder Link Here."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
                 }
                 Card {
                     height: 2 * 60px + 1px;
@@ -1303,7 +1335,7 @@ export component SettingsWindow inherits Window {
                 Tips {
                     heading: "USING FOLDER LINKS";
                     lines: [
-                        "Create one: drag across an empty part of the desktop and choose Create a Folder Link, then pick the folder.",
+                        "Create one: drag across an empty part of the desktop and choose Create Folder Link Here, then pick the folder.",
                         "Open a file or folder: double-click it. Turn on Explore folders in this bound (title bar menu) to open folders in place, with a path you can click back through.",
                         "Open the folder in File Explorer: double-click the link's empty space, or Ctrl+double-click its title.",
                         "Move files out: drag them onto the desktop. Bounds asks before it moves them.",
@@ -1642,7 +1674,7 @@ export component SettingsWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 114px;
                 content-width: self.width;
-                content-height: 474px + ceil(root.themes.length / 3) * 222px + 8px;
+                content-height: root.cat-y(3) + root.cat-h(3) + 8px;
                 Caption { x: 0px; y: 0px; text: "QUICK COLOUR"; }
                 for c[i] in root.palette: Rectangle {
                     x: i * 44px;
@@ -1653,35 +1685,184 @@ export component SettingsWindow inherits Window {
                     background: c;
                     border-width: 2px;
                     border-color: sw.has-hover ? Theme.text : Theme.rule;
-                    sw := TouchArea { clicked => { root.quick-colour(root.palette-hex[i]); } }
+                    sw := TouchArea { clicked => { root.quick-colour(root.palette-hex[i], Math.round(root.pk-o * 100)); } }
                 }
-                LineEdit { x: 0px; y: 72px; width: 150px; placeholder-text: "#RRGGBB"; accepted(t) => { root.quick-colour(t); } }
-                Text { x: 164px; y: 72px; height: 34px; width: parent.width - 196px; text: "One colour sets the whole look and applies to all your bounds."; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
-                Caption { x: 0px; y: 124px; text: "TAB STYLE"; }
+                // A visual picker: the square sets saturation (across) and brightness (down), then hue and opacity.
+                Rectangle {
+                    x: 0px;
+                    y: 76px;
+                    width: 260px;
+                    height: 150px;
+                    border-radius: 8px;
+                    clip: true;
+                    background: root.pk-hue-colour;
+                    Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+                    Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+                    Rectangle {
+                        x: root.pk-s * parent.width - 8px;
+                        y: (1 - root.pk-v) * parent.height - 8px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        border-width: 2px;
+                        border-color: #ffffff;
+                        background: root.pk-colour;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.crosshair;
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.pk-s = max(0, min(1, self.mouse-x / self.width));
+                                root.pk-v = 1 - max(0, min(1, self.mouse-y / self.height));
+                                root.pick-changed();
+                            } else if (e.kind == PointerEventKind.up) {
+                                root.pick-done();
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.pk-s = max(0, min(1, self.mouse-x / self.width));
+                                root.pk-v = 1 - max(0, min(1, self.mouse-y / self.height));
+                                root.pick-changed();
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 0px;
+                    y: 236px;
+                    width: 260px;
+                    height: 16px;
+                    border-radius: 8px;
+                    clip: true;
+                    background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+                    Rectangle { x: root.pk-h * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: root.pk-hue-colour; }
+                    TouchArea {
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.pk-h = max(0, min(1, self.mouse-x / self.width));
+                                root.pick-changed();
+                            } else if (e.kind == PointerEventKind.up) {
+                                root.pick-done();
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.pk-h = max(0, min(1, self.mouse-x / self.width));
+                                root.pick-changed();
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 0px;
+                    y: 262px;
+                    width: 260px;
+                    height: 16px;
+                    border-radius: 8px;
+                    clip: true;
+                    background: #ffffff;
+                    for k in 52: Rectangle { x: mod(k, 26) * 10px; y: floor(k / 26) * 8px; width: 10px; height: 8px; background: mod(mod(k, 26) + floor(k / 26), 2) == 0 ? #c8c8c8 : #ffffff; }
+                    Rectangle { background: @linear-gradient(90deg, root.pk-colour.with-alpha(0), root.pk-colour); }
+                    Rectangle { x: root.pk-o * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: root.pk-colour; }
+                    TouchArea {
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                root.pk-o = max(0.05, min(1, self.mouse-x / self.width));
+                            } else if (e.kind == PointerEventKind.up) {
+                                root.pick-done();
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.pk-o = max(0.05, min(1, self.mouse-x / self.width));
+                            }
+                        }
+                    }
+                }
+                Text { x: 272px; y: 236px; height: 16px; text: "Hue"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                Text { x: 272px; y: 262px; height: 16px; text: "Opacity " + Math.round(root.pk-o * 100) + "%"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
+                // What it will look like (over a chequerboard, so see-through shows), and its code.
+                Rectangle {
+                    x: 296px;
+                    y: 76px;
+                    width: 96px;
+                    height: 96px;
+                    border-radius: 8px;
+                    clip: true;
+                    background: #ffffff;
+                    for k in 36: Rectangle { x: mod(k, 6) * 16px; y: floor(k / 6) * 16px; width: 16px; height: 16px; background: mod(mod(k, 6) + floor(k / 6), 2) == 0 ? #c8c8c8 : #ffffff; }
+                    Rectangle { background: root.pk-colour.with-alpha(root.pk-o); }
+                }
+                Caption { x: 296px; y: 184px; text: "COLOUR CODE"; }
+                LineEdit { x: 296px; y: 206px; width: 120px; text: root.pk-hex; placeholder-text: "#RRGGBB"; accepted(t) => { root.quick-colour(t, Math.round(root.pk-o * 100)); } }
+                Text { x: 428px; y: 76px; width: parent.width - 460px; text: "Pick a colour and its whole look (title bar, lines, tabs, selection) is made from it and applied to all your bounds when you let go. Lower the opacity to let the desktop show through; icons and names stay solid."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                Caption { x: 0px; y: 302px; text: "TAB STYLE"; }
                 for st[i] in ["Menu Only", "Flat", "Segmented", "Rounded"]: StyleChoice {
                     x: i * ((parent.width - 32px) / 4);
-                    y: 148px;
+                    y: 326px;
                     width: (parent.width - 32px) / 4 - 12px;
                     text: st;
                     active: root.tab-style == i;
                     clicked => { root.tab-style = i; root.setting-int("tab_style", i); }
                     MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: i; bar: 0; }
                 }
-                Caption { x: 0px; y: 264px; text: "TITLEBARS"; }
+                Caption { x: 0px; y: 442px; text: "TITLEBARS"; }
                 for st[i] in ["Always visible", "On mouseover", "Never"]: StyleChoice {
                     x: i * ((parent.width - 32px) / 3);
-                    y: 288px;
+                    y: 466px;
                     width: (parent.width - 32px) / 3 - 12px;
                     text: st;
                     active: root.titlebar == i;
                     clicked => { root.titlebar = i; root.setting-int("titlebar", i); }
                     MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: 0; bar: i; }
                 }
-                Text { x: 0px; y: 400px; width: parent.width - 32px; text: "A bound that is rolled up or being renamed always shows its title bar. With Never, hold Alt and drag to move a bound; right-click it for its menu."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
-                Caption { x: 0px; y: 446px; text: "THEMES"; }
+                Text { x: 0px; y: 578px; width: parent.width - 32px; text: "A bound that is rolled up or being renamed always shows its title bar. With Never, hold Alt and drag to move a bound; right-click it for its menu."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                Caption { x: 0px; y: 624px; text: "THEMES"; }
+                for name[c] in ["Built-In", "Colour Slates", "Custom", "Imported"]: Rectangle {
+                    x: 0px;
+                    y: root.cat-y(c);
+                    width: parent.width - 32px;
+                    height: 36px;
+                    border-radius: Theme.r-md;
+                    background: cat-head.has-hover ? Theme.field : transparent;
+                    Path {
+                        x: 10px;
+                        y: 11px;
+                        width: 14px;
+                        height: 14px;
+                        viewbox-width: 14;
+                        viewbox-height: 14;
+                        commands: root.cat-open(c) ? "M 2 4 L 7 9 L 12 4" : "M 4 2 L 9 7 L 4 12";
+                        stroke: Theme.dim;
+                        stroke-width: 2px;
+                        stroke-line-cap: round;
+                        fill: transparent;
+                    }
+                    HorizontalLayout {
+                        x: 32px;
+                        spacing: 8px;
+                        alignment: start;
+                        Text { text: name; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                        Text { text: root.cat-counts[c]; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                    }
+                    cat-head := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-cat(c); } }
+                }
+                for msg[c] in ["", "Pick a quick colour above and its look is added here.", "Themes you make (New theme, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
+                    x: 32px;
+                    y: root.cat-y(c) + 40px;
+                    width: parent.width - 64px;
+                    height: 28px;
+                    visible: root.cat-open(c) && root.cat-counts[c] == 0;
+                    text: msg;
+                    color: Theme.dim;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
                 for t[i] in root.themes: ThemeTile {
-                    x: mod(i, 3) * ((parent.width - 32px) / 3);
-                    y: 474px + floor(i / 3) * 222px;
+                    visible: root.cat-open(t.cat);
+                    x: mod(t.slot, 3) * ((parent.width - 32px) / 3);
+                    y: root.cat-y(t.cat) + 44px + floor(t.slot / 3) * 222px;
                     width: (parent.width - 32px) / 3 - 12px;
                     height: 210px;
                     t: t;
@@ -1942,6 +2123,24 @@ export component SettingsWindow inherits Window {
                             }
                             if root.edit-top-mode >= 2: SliderRow { label: "Left end (picture pixels)"; minimum: 0; maximum: 600; value <=> root.edit-top-cap; edited => { root.theme-edited(); } }
                             if root.edit-top-mode >= 2: SliderRow { label: "Right end (picture pixels)"; minimum: 0; maximum: 600; value <=> root.edit-top-cap-r; edited => { root.theme-edited(); } }
+                            Text { text: "A bound resting against the top of the screen drops down and carries its title bar at the bottom. Choose what the picture does then."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                height: 38px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { text: "At the top of the screen"; color: Theme.text; font-size: 13px; vertical-alignment: center; width: 170px; }
+                                Chip { text: "Upside down"; active: root.edit-top-flip == 0; clicked => { root.edit-top-flip = 0; root.theme-edited(); } }
+                                Chip { text: "Leave as it is"; active: root.edit-top-flip == 1; clicked => { root.edit-top-flip = 1; root.theme-edited(); } }
+                                Chip { text: "Its own picture"; active: root.edit-top-flip == 2; clicked => { root.edit-top-flip = 2; root.theme-edited(); } }
+                            }
+                            if root.edit-top-flip == 2: Text { text: root.edit-top-alt == "" ? "No picture for that position yet (until you choose one, it hangs upside down)." : root.edit-top-alt; color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            if root.edit-top-flip == 2: HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                alignment: start;
+                                Chip { text: "Choose picture"; clicked => { root.theme-browse-image("topalt"); } }
+                                Chip { text: "Remove"; enabled: root.edit-top-alt != ""; clicked => { root.theme-clear-image("topalt"); } }
+                            }
                         }
                     }
                 }

@@ -54,6 +54,11 @@ pub struct Theme {
     /// ends with a stretched middle, 3 fixed ends with a repeating middle. The ends are `top_cap`
     /// (left) and `top_cap_r` (right; 0 = same as left) source pixels wide.
     pub top_image: String,
+    /// When the bound is a drop-down at the top of the screen (its label at the bottom): 0 hang the
+    /// picture upside down from the bottom, 1 leave it at the top as it is, 2 hang `top_image_alt`
+    /// (a picture of its own for that position) from the bottom.
+    pub top_flip: u8,
+    pub top_image_alt: String,
     pub top_height: i32,
     pub top_over: i32,
     pub top_mode: u8,
@@ -86,7 +91,7 @@ impl Theme {
             alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, outline_width: 1,
             gradient: false, body2: 0x0b0c0e, gradient_horizontal: false,
             title_font: String::new(), title_size: 0, title_bold: true, label_font: String::new(), label_size: 0,
-            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: 28, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
+            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: 28, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
             image: String::new(), image_fit: 0, image_opacity: 255, opac: [255; 10],
         }
     }
@@ -125,8 +130,8 @@ impl Theme {
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1c1c1c, band: 0x2c2c2c, rule: 0x404040, text: 0xeaeaea, dim: 0x909090, sel: 0x444444, sel_edge: 0xcccccc, tab: 0x3c3c3c, alpha: 238, shadow: true, band_on_hover: false, radius: 4, outline: false, outline_color: 0x2f343d, ..Theme::base("mono", "Mono") });
         // Two themes with decorative tops, to show what textures can do.
         let tex = sample_textures();
-        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: false, ..Theme::base("garden", "Garden") });
-        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: false, shadow: true, ..Theme::base("burnout", "Burnout") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: true, ..Theme::base("garden", "Garden") });
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: true, shadow: true, ..Theme::base("burnout", "Burnout") });
         // Every built-in skin writes its titles in the same face: Segoe UI Variable Display Semibold at
         // 12 pt (the semibold weight is part of the face, so the title is not also "bold"). Where that
         // face is missing (Windows 10) the title falls back to Segoe UI Semibold.
@@ -238,10 +243,37 @@ impl Theme {
     }
 
     /// The saved theme for a quick colour (made on first use, then reused).
+    /// A one-colour look that lets the desktop show through: `pct` is how solid it is (100 = the
+    /// usual look). Icons and names stay solid; only the background fades.
+    pub fn quick_alpha(base: u32, pct: u32) -> Theme {
+        let pct = pct.clamp(5, 100);
+        if pct == 100 {
+            return Theme::quick(base);
+        }
+        let rgb = base & 0xFF_FFFF;
+        let mut t = Theme::from_colour(&format!("colour-{rgb:06x}-{pct}"), &format!("Colour #{rgb:06X} {pct}%"), rgb);
+        t.alpha = (t.alpha as u32 * pct / 100).max(10) as u8;
+        t
+    }
+
     pub fn quick(base: u32) -> Theme {
         let id = format!("colour-{:06x}", base & 0xFF_FFFF);
         let name = QUICK_COLOURS.iter().find(|(_, c)| *c == base).map(|(n, _)| format!("Colour {n}")).unwrap_or_else(|| format!("Colour #{:06X}", base & 0xFF_FFFF));
         Theme::from_colour(&id, &name, base & 0xFF_FFFF)
+    }
+}
+
+/// Where a theme is filed in the library: 0 Built-In, 1 Colour Slates (one-colour looks), 2 Custom
+/// (your own), 3 Imported (brought in from a file).
+pub fn category(t: &Theme) -> usize {
+    if t.builtin {
+        0
+    } else if t.id.starts_with("colour-") {
+        1
+    } else if t.id.starts_with("import-") {
+        3
+    } else {
+        2
     }
 }
 
@@ -293,7 +325,7 @@ impl Theme {
             self.alpha, b(self.shadow), b(self.band_on_hover), self.radius, b(self.outline), hex(self.outline_color), self.outline_width, b(self.gradient), hex(self.body2), b(self.gradient_horizontal),
             one_line(&self.title_font), self.title_size, b(self.title_bold), one_line(&self.label_font), self.label_size, one_line(&self.image), self.image_fit, self.image_opacity
         ) + &format!("title_italic={}\ntitle_underline={}\nlabel_bold={}\nlabel_italic={}\nlabel_underline={}\nheader_h={}\nheader_image={}\nheader_fit={}\nheader_opacity={}\n", b(self.title_italic), b(self.title_underline), b(self.label_bold), b(self.label_italic), b(self.label_underline), self.header_h, one_line(&self.header_image), self.header_fit, self.header_opacity)
-            + &format!("top_image={}\ntop_height={}\ntop_over={}\ntop_mode={}\ntop_cap={}\ntop_cap_r={}\ntop_side={}\nkeep_hover={}\nkeep_buttons={}\nbuttons={}\n", one_line(&self.top_image), self.top_height, self.top_over, self.top_mode, self.top_cap, self.top_cap_r, self.top_side, b(self.keep_hover), b(self.keep_buttons), b(self.buttons))
+            + &format!("top_image={}\ntop_flip={}\ntop_image_alt={}\ntop_height={}\ntop_over={}\ntop_mode={}\ntop_cap={}\ntop_cap_r={}\ntop_side={}\nkeep_hover={}\nkeep_buttons={}\nbuttons={}\n", one_line(&self.top_image), self.top_flip, one_line(&self.top_image_alt), self.top_height, self.top_over, self.top_mode, self.top_cap, self.top_cap_r, self.top_side, b(self.keep_hover), b(self.keep_buttons), b(self.buttons))
             + &format!("opac={}\n", self.opac.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))
     }
 
@@ -343,6 +375,8 @@ impl Theme {
                 "header_fit" => t.header_fit = n().clamp(0, 2) as u8,
                 "header_opacity" => t.header_opacity = n().clamp(0, 255) as u8,
                 "top_image" => t.top_image = v.to_string(),
+                "top_flip" => t.top_flip = n().clamp(0, 2) as u8,
+                "top_image_alt" => t.top_image_alt = v.to_string(),
                 "top_height" => t.top_height = n().clamp(4, 400),
                 "top_over" => t.top_over = n().clamp(0, 300),
                 "top_mode" => t.top_mode = n().clamp(0, 3) as u8,
@@ -417,7 +451,8 @@ pub fn import(path: &Path) -> Result<Theme, String> {
         return Err("that does not look like a Bounds theme".into());
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut t = Theme::parse(&new_id(&stem), &text);
+    // The "import-" start of the id is what files it under Imported in the library.
+    let mut t = Theme::parse(&format!("import-{}", new_id(&stem)), &text);
     t.builtin = false;
     save_user(&t)?;
     Ok(t)

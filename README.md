@@ -29,11 +29,11 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/demos/create.gif" alt="Dragging across the desktop, choosing Create a Bound and naming it."></td>
+    <td width="50%"><img src="assets/demos/create.gif" alt="Dragging across the desktop, choosing Create Bound Here and naming it."></td>
     <td width="50%"><img src="assets/demos/fill.gif" alt="Dragging icons from the desktop into a bound."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Draw a bound</b>: drag, pick Create a Bound, name it</sub></td>
+    <td align="center"><sub><b>Draw a bound</b>: drag, pick Create Bound Here, name it</sub></td>
     <td align="center"><sub><b>Fill it</b>: drag icons in, drag them back out</sub></td>
   </tr>
   <tr>
@@ -74,7 +74,7 @@
   </tr>
   <tr>
     <td align="center"><sub><b>One colour</b>: pick it, the whole look follows</sub></td>
-    <td align="center"><sub><b>Resize in cells</b>: whole and half icon cells, shown as you drag</sub></td>
+    <td align="center"><sub><b>Resize in cells</b>: any size, snapping to whole cells, shown as you drag</sub></td>
   </tr>
   <tr>
     <td><img src="assets/demos/dock.gif" alt="A bound put down on the taskbar rolls itself up and opens upwards when the pointer comes."></td>
@@ -83,6 +83,14 @@
   <tr>
     <td align="center"><sub><b>Taskbar</b>: a bound put on it rolls up by itself</sub></td>
     <td align="center"><sub><b>Snapshots</b>: restoring asks first, and can save what you have</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/dropdown.gif" alt="A bound put against the top of the screen rolling up, then dropping down with its label at the bottom."></td>
+    <td><img src="docs/images/colour-picker.png" alt="The colour picker: a square for saturation and brightness, hue and opacity bars, and the colour code."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Top of the screen</b>: rolls up, drops down, label at the bottom</sub></td>
+    <td align="center"><sub><b>Colour picker</b>: any colour, with opacity</sub></td>
   </tr>
 </table>
 
@@ -125,10 +133,12 @@
     <td colspan="2" align="center"><sub><b>Tab styles</b></sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/images/quick-colours.png" alt="The same bound in six quick colours."></td>
+    <td width="50%"><img src="docs/images/theme-groups.png" alt="The theme library in its Built-In, Colour Slates, Custom and Imported dropdowns."></td>
+    <td width="50%"><img src="docs/images/quick-colours.png" alt="The same bound in six quick colours."></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><sub><b>Quick colours</b>: one colour sets the whole look</sub></td>
+    <td align="center"><sub><b>Theme groups</b>: Built-In, Colour Slates, Custom, Imported</sub></td>
+    <td align="center"><sub><b>Quick colours</b>: one colour sets the whole look</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/resize-readout.png" alt="Resizing a bound, with its size in icon cells beside the pointer."></td>
@@ -159,9 +169,9 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 
 - Draw one by dragging across an empty part of the desktop, with the left button, the right button or both.
 - Drag icons in and out and around; select several with Ctrl, Shift or a drag box; rename in place; press Delete to recycle.
-- Resize in whole and half icon cells, with the size shown beside the pointer as you drag.
+- Resize to any size in icon cells (one decimal), snapping to whole cells, with the size shown beside the pointer as you drag; a single row sits in the middle.
 - Explorer's own right-click menu on every item.
-- Roll a bound up into its title bar; it opens while you point at it. Put one on the taskbar and it rolls up by itself, and pops upwards.
+- Roll a bound up into its title bar; it opens while you point at it. Put one on the taskbar and it rolls up by itself and pops upwards; against the top of the screen it rolls up and drops down, with its label at the bottom.
 - Drop one bound on another to make tabs, drag them to reorder, right-click a tab to separate it again.
 - On newer Windows 11 desktops, Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop (elsewhere Bounds draws them itself); icons are also kept at matching spots on the real desktop.
 - Select icons on the desktop and make a bound from them.
@@ -181,13 +191,14 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Look and feel</b></summary>
 
 - A library of themes, built in and your own, shown as live previews.
-- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, or popping up from behind the bound on mouseover, or never: hold Alt and drag to move).
+- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, or popping up from behind the bound on mouseover, or never: grab the top of the inside, or hold Alt and drag, to move; right-click the top edge for the menu).
 - The cursor tells you what you are on: move arrows, a hand on the buttons, and move arrows with a text reticle over the title.
-- Pick one colour and the whole look follows it, for every bound or just one.
+- Pick one colour with the visual picker (and an opacity slider) and the whole look follows it, for every bound or just one.
+- Themes are filed in dropdowns (Built-In, Colour Slates, Custom, Imported); one you make is called Unsaved Theme until you save it.
 - A visual editor: every colour with its own opacity, fonts (searchable, each shown in its own typeface) with bold, italic
   and underline, header height, corner roundness, outlines, gradients, and pictures for the header and the body.
 - See-through backgrounds while icons and names stay solid.
-- **Decorative tops**: a picture along the top that can hang over the edges, stretched, repeated or with fixed ends.
+- **Decorative tops**: a picture along the top that can hang over the edges, stretched, repeated or with fixed ends; on a bound at the top of the screen it hangs upside down from the bottom, stays as it is, or uses a picture of its own.
 - Icon names wrap and shorten the way Explorer does.
 
 </details>
@@ -231,6 +242,7 @@ exits, if it crashes (a tiny watchdog puts them back), or with `bounds.exe --res
 | `bounds.exe --quit` | ask the running copy to exit cleanly |
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
+| `bounds.exe --diagnose` | write a report of the desktop windows and where bounds can be drawn (for troubleshooting) |
 | `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
@@ -246,7 +258,7 @@ cargo test --release
 python scripts\record_demos.py target\release\bounds.exe   # re-record the demonstration GIFs
 ```
 
-To release, add the version's notes to [CHANGELOG.md](CHANGELOG.md) and push a tag such as `v0.1.1`: the `release`
+To release, add the version's notes to [CHANGELOG.md](CHANGELOG.md) and push a tag such as `v0.2.0`: the `release`
 workflow tests, builds the programs and the setup program, and publishes them with those notes.
 
 </details>
