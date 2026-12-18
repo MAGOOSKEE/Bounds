@@ -127,9 +127,21 @@ impl Theme {
         let tex = sample_textures();
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: false, ..Theme::base("garden", "Garden") });
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: false, shadow: true, ..Theme::base("burnout", "Burnout") });
+        // Every built-in skin writes its titles in the same face: Segoe UI Variable Display Semibold at
+        // 12 pt (the semibold weight is part of the face, so the title is not also "bold"). Where that
+        // face is missing (Windows 10) the title falls back to Segoe UI Semibold.
+        for t in v.iter_mut() {
+            t.title_font = DEFAULT_TITLE_FONT.into();
+            t.title_size = DEFAULT_TITLE_SIZE;
+            t.title_bold = false;
+        }
         v
     }
 }
+
+/// The title face and size every built-in skin uses.
+pub const DEFAULT_TITLE_FONT: &str = "Segoe UI Variable Display Semibold";
+pub const DEFAULT_TITLE_SIZE: i32 = 12;
 
 /// The ids of the built-in themes in their fixed order (a number in an old save maps to one of these).
 pub const BUILTIN_IDS: [&str; 11] = ["dark", "light", "solid", "glass", "blue", "midnight", "forest", "sunset", "paper", "outline", "mono"];
@@ -325,6 +337,15 @@ mod tests {
         assert!(b.len() >= BUILTIN_IDS.len());
         for (t, id) in b.iter().zip(BUILTIN_IDS.iter()) {
             assert_eq!(&t.id, id);
+        }
+    }
+
+    #[test]
+    fn every_built_in_skin_uses_the_default_title_font() {
+        for t in Theme::builtins() {
+            assert_eq!(t.title_font, DEFAULT_TITLE_FONT, "{}", t.id);
+            assert_eq!(t.title_size, 12, "{}", t.id);
+            assert!(!t.title_bold, "{}", t.id);
         }
     }
 

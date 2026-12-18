@@ -1,7 +1,7 @@
 # Bounds: what it does and what is planned
 
 Bounds is a small Windows program that groups desktop icons into labelled areas called bounds, shows any
-folder on the desktop with a folder portal, and saves whole layouts. It is built to use very little memory and
+folder on the desktop with a folder link, and saves whole layouts. It is built to use very little memory and
 almost no processor time: the program that stays running is one native executable of about 0.6 MB, and the
 settings window is a separate program that only loads while it is open.
 
@@ -13,10 +13,10 @@ settings window is a separate program that only loads while it is open.
 - The settings window talks to the running app through a command file and a window message (`src/ipc.rs`).
 
 ## Done
-- Draw a bound or a folder portal by dragging on the desktop; drag icons in and out; multi-select with Ctrl, Shift
+- Draw a bound or a folder link by dragging on the desktop; drag icons in and out; multi-select with Ctrl, Shift
   and a rubber band; Delete (to the Recycle Bin, after asking); rename icons and bound titles in place.
-- Folder portals: live contents, open in Explorer, optional exploring inside the bound with a
-  `Portal > Subfolder` title, scrollbar that appears on hover.
+- Folder links: live contents, open in Explorer, optional exploring inside the bound with a
+  `Link > Subfolder` title, scrollbar that appears on hover.
 - Roll-up that opens on hover; tabs (drop one bound on another, Shift-drag to pull a tab out); lock; 11 styles.
 - Snapping to screen edges and to other bounds, keeping the spacing already in use.
 - Double-click the desktop to hide or show everything with a fade; Ctrl+Alt+H does the same.

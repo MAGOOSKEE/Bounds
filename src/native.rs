@@ -157,6 +157,53 @@ pub fn spacing() -> (i32, i32) {
     fresh
 }
 
+/// The icon spacing as Explorer has it right now (not cached): it changes with the icon size.
+pub fn spacing_fresh() -> (i32, i32) {
+    SPACING_AT.store(0, Ordering::Relaxed);
+    spacing()
+}
+
+/// Where each icon in a bound should land when Bounds lets go of it (on exit, after a crash, at
+/// sign-out): its spot inside its bound, so the desktop looks about right even without Bounds.
+pub fn set_return_positions(targets: &HashMap<String, (i32, i32)>) {
+    if test_copy() {
+        return;
+    }
+    let (mut saved, flags) = load_saved();
+    let mut changed = false;
+    for (name, pos) in targets {
+        if saved.get(name) != Some(pos) {
+            saved.insert(name.clone(), *pos);
+            changed = true;
+        }
+    }
+    if changed {
+        write_saved(&saved, flags);
+    }
+}
+
+/// How many of the icons that should be hidden are back on the desktop (Explorer re-laid them
+/// out, e.g. after a refresh or a rename), out of how many there are.
+pub fn hidden_back(boundd: &HashSet<String>) -> (usize, usize) {
+    let mut back = 0;
+    let mut total = 0;
+    for (name, pos) in list() {
+        if boundd.contains(&name) {
+            total += 1;
+            if !is_off(&pos) {
+                back += 1;
+            }
+        }
+    }
+    (back, total)
+}
+
+/// A second, throwaway copy (BOUNDS_MULTI: tests, demo recordings) must never move, hide or show
+/// the desktop's real icons: those belong to the Bounds the user is running.
+fn test_copy() -> bool {
+    std::env::var_os("BOUNDS_MULTI").is_some()
+}
+
 fn pos_file() -> std::path::PathBuf {
     data_dir().join("positions.txt")
 }
@@ -213,56 +260,108 @@ fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
     let _ = std::fs::write(pos_file(), s);
 }
 
-/// Make the desktop match the bounds: icons named in `boundd` go off-screen, all others are on-screen.
-pub fn sync(boundd: &HashSet<String>) {
+/// Make the desktop match the bounds, icon by icon: `Some(spot)` puts an icon at that spot (Explorer
+/// then draws it inside its bound), `None` takes it off-screen; icons not named are loose and are
+/// brought back if they were off-screen.
+pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
+    if test_copy() {
+        return;
+    }
     let Some(lv) = listview() else { return };
     let (mut saved, mut flags) = load_saved();
-    unsafe {
-        let style = GetWindowLongW(lv, GWL_STYLE);
-        if style & LVS_AUTOARRANGE != 0 && !boundd.is_empty() {
-            // Explorer will not keep an icon off-screen while auto-arrange is on.
-            SetWindowLongW(lv, GWL_STYLE, style & !LVS_AUTOARRANGE);
-            flags.auto = true;
+    if !assign.is_empty() {
+        unsafe {
+            let style = GetWindowLongW(lv, GWL_STYLE);
+            if style & LVS_AUTOARRANGE != 0 {
+                SetWindowLongW(lv, GWL_STYLE, style & !LVS_AUTOARRANGE);
+                flags.auto = true;
+            }
         }
-    }
-    if !boundd.is_empty() && send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
-        // "Align icons to grid" clamps every icon back onto the visible desktop.
-        send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, 0);
-        flags.snap = true;
+        if send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
+            send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, 0);
+            flags.snap = true;
+        }
     }
     for (i, (name, pos)) in list().into_iter().enumerate() {
         let off = is_off(&pos);
-        if boundd.contains(&name) {
-            if !off {
-                saved.entry(name).or_insert((pos.x, pos.y));
-                set_pos(lv, i, OFFSCREEN, OFFSCREEN);
+        match assign.get(&name) {
+            Some(Some((x, y))) => {
+                if !off {
+                    saved.entry(name).or_insert((pos.x, pos.y));
+                }
+                if (pos.x - x).abs() > 1 || (pos.y - y).abs() > 1 {
+                    set_pos(lv, i, *x, *y);
+                }
             }
-        } else if off {
-            let (x, y) = saved.remove(&name).unwrap_or((24, 24));
-            set_pos(lv, i, x, y);
+            Some(None) => {
+                if !off {
+                    saved.entry(name).or_insert((pos.x, pos.y));
+                    set_pos(lv, i, OFFSCREEN, OFFSCREEN);
+                }
+            }
+            None => {
+                if off {
+                    let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+                    set_pos(lv, i, x, y);
+                } else {
+                    // A loose icon on the desktop: nothing of Bounds' to put back later.
+                    saved.remove(&name);
+                }
+            }
         }
     }
     write_saved(&saved, flags);
 }
 
-/// Put one icon (by display name) at a desktop position and forget it.
-pub fn place(name: &str, x: i32, y: i32) {
-    let Some(lv) = listview() else { return };
-    for (i, (n, _)) in list().into_iter().enumerate() {
-        if n == name {
-            set_pos(lv, i, x, y);
+/// How Explorer draws an icon relative to the position it is given: (left, top) of the item's
+/// box minus its position, and the box's width. Measured on any icon that is on the desktop.
+pub fn box_offset() -> Option<(i32, i32, i32)> {
+    let lv = listview()?;
+    let r = Remote::open(lv)?;
+    for (i, (_, p)) in list().into_iter().enumerate() {
+        if is_off(&p) {
+            continue;
+        }
+        unsafe {
+            // LVM_GETITEMRECT with LVIR_BOUNDS (0) in .left on the way in.
+            let rc = RECT::default();
+            let _ = WriteProcessMemory(r.proc, r.at(OFF_POINT), &rc as *const _ as *const c_void, std::mem::size_of::<RECT>(), None);
+            if send(lv, 0x100E, i, r.at(OFF_POINT) as isize) == 0 {
+                continue;
+            }
+            let mut b = RECT::default();
+            let _ = ReadProcessMemory(r.proc, r.at(OFF_POINT), &mut b as *mut _ as *mut c_void, std::mem::size_of::<RECT>(), None);
+            if b.right > b.left {
+                return Some((b.left - p.x, b.top - p.y, b.right - b.left));
+            }
         }
     }
+    None
+}
+
+/// Every desktop icon's name and position (for noticing icons the user dragged).
+pub fn positions() -> Vec<(String, i32, i32)> {
+    list().into_iter().map(|(n, p)| (n, p.x, p.y)).collect()
+}
+
+pub fn offscreen(x: i32) -> bool {
+    x >= 20000 || x <= -5000
 }
 
 /// Undo everything: every off-screen icon returns, auto-arrange and visibility are restored.
 pub fn restore_all() {
+    if test_copy() {
+        return;
+    }
     let Some(lv) = listview() else { return };
     let (mut saved, flags) = load_saved();
     for (i, (name, pos)) in list().into_iter().enumerate() {
-        if is_off(&pos) {
-            let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+        // Every icon Bounds looked after goes to its spot, even if Explorer has already pulled it
+        // back into view (a refresh or rename piles them up in a corner of the desktop).
+        if let Some((x, y)) = saved.remove(&name) {
             set_pos(lv, i, x, y);
+        } else if is_off(&pos) {
+            set_pos(lv, i, 24, 24);
         }
     }
     clear_alpha();
@@ -280,6 +379,9 @@ pub fn restore_all() {
 }
 
 pub fn set_visible(visible: bool) {
+    if test_copy() {
+        return;
+    }
     if let Some(lv) = listview() {
         unsafe {
             let _ = ShowWindow(lv, if visible { SW_SHOWNA } else { SW_HIDE });
@@ -311,6 +413,17 @@ pub fn hit_icon(screen: POINT) -> bool {
     }
 }
 
+/// The names of the desktop icons that are selected right now.
+pub fn selected_names() -> Vec<String> {
+    let Some(lv) = listview() else { return vec![] };
+    list()
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| send(lv, 0x102C, *i, 2) & 2 != 0) // LVM_GETITEMSTATE, LVIS_SELECTED
+        .map(|(_, (n, _))| n)
+        .collect()
+}
+
 /// How many desktop icons are currently selected.
 pub fn selected_count() -> i32 {
     match listview() {
@@ -326,6 +439,9 @@ pub fn visible_positions() -> Vec<(String, i32, i32)> {
 
 /// Put several icons (by display name) at desktop positions in one pass.
 pub fn place_many(items: &[(String, i32, i32)]) {
+    if test_copy() {
+        return;
+    }
     let Some(lv) = listview() else { return };
     for (i, (n, _)) in list().into_iter().enumerate() {
         if let Some((_, x, y)) = items.iter().find(|(m, _, _)| *m == n) {
@@ -336,6 +452,9 @@ pub fn place_many(items: &[(String, i32, i32)]) {
 
 /// Fade the whole icon list (0 = invisible, 255 = normal) by making it a layered window.
 pub fn set_alpha(a: u8) {
+    if test_copy() {
+        return;
+    }
     let Some(lv) = listview() else { return };
     unsafe {
         let ex = GetWindowLongW(lv, GWL_EXSTYLE);
@@ -348,6 +467,9 @@ pub fn set_alpha(a: u8) {
 
 /// Back to an ordinary window.
 pub fn clear_alpha() {
+    if test_copy() {
+        return;
+    }
     let Some(lv) = listview() else { return };
     unsafe {
         let ex = GetWindowLongW(lv, GWL_EXSTYLE);

@@ -14,10 +14,10 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use windows::core::{implement, w, Interface, BOOL, PCSTR, PCWSTR, PWSTR};
+use windows::core::{implement, w, Interface, BOOL, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -388,6 +388,8 @@ struct Win {
     tick: u64,
     rest: RECT,
     no_reveal: bool,
+    /// While icons are dragged over their own bound: where they would go.
+    drop_at: Option<usize>,
     seg_rects: RefCell<Vec<RECT>>,
     sb_drag: Option<(i32, i32)>,
     dpi: i32,
@@ -646,6 +648,9 @@ fn present(hwnd: HWND) {
         let cr = client(hwnd);
         let (w, h) = (cr.right, cr.bottom);
         let Some((m1, d1, bits)) = compose(hwnd, &cr) else { return };
+        if native_on() {
+            native_layout(false);
+        }
         if use_comp() && comp::show(hwnd, std::slice::from_raw_parts(bits, (w * h) as usize), w, h) {
             let _ = DeleteDC(m1);
             let _ = DeleteObject(d1.into());
@@ -848,8 +853,7 @@ fn reload_all() {
         a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()
     });
     if let Some(hwnds) = hwnds {
-        let names = app(|a| boundd_display_names(a)).unwrap_or_default();
-        native::sync(&names);
+        native_layout(true);
         // Items just moved onto the desktop get placed once Explorer has shown them.
         let todo: Vec<(String, i32, i32, u8)> = PENDING_PLACE.with(|p| p.borrow_mut().drain(..).collect());
         if !todo.is_empty() {
@@ -864,6 +868,245 @@ fn reload_all() {
         }
         register_notify();
     }
+}
+
+// ---------------------------------------------------------------- Explorer draws the icons
+
+/// "Let Explorer draw the icons": normal bounds sit under Explorer's icon layer and the real
+/// desktop icons are placed in their grid, so Explorer draws them (its own names, sizes,
+/// selection, renaming and dragging). Folder links still draw their own.
+static NATIVE: AtomicBool = AtomicBool::new(false);
+
+/// Bounds drawn under the icons, for the mouse watcher: (window, screen rect, title bar height,
+/// edge grip, scrollbar width or 0).
+static NATIVE_RECTS: Mutex<Vec<(isize, RECT, i32, i32, i32)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// How Explorer's icon box sits relative to an icon's position (see native::box_offset),
+    /// measured once per icon spacing.
+    static BOX_OFFSET: Cell<Option<((i32, i32), (i32, i32, i32))>> = const { Cell::new(None) };
+    /// The spots last given to Explorer (display name -> spot, or None = kept off-screen).
+    static LAST_ASSIGN: RefCell<std::collections::HashMap<String, Option<(i32, i32)>>> = RefCell::new(std::collections::HashMap::new());
+}
+
+fn native_on() -> bool {
+    NATIVE.load(Ordering::Relaxed)
+}
+
+/// Is this window a bound whose icons Explorer draws (native mode, showing a normal bound)?
+fn native_win(a: &App, w: &Win) -> bool {
+    native_on() && a.data.iter().find(|d| d.id == w.active).is_some_and(|d| d.portal.is_empty())
+}
+
+/// For every icon that belongs to a bound: where Explorer should draw it, or None to keep it
+/// out of sight (scrolled away, rolled up, another tab, or Explorer not drawing icons).
+fn native_assign(a: &App) -> std::collections::HashMap<String, Option<(i32, i32)>> {
+    let mut out = std::collections::HashMap::new();
+    for d in a.data.iter().filter(|d| d.portal.is_empty()) {
+        for p in &d.items {
+            if let Some(it) = a.desk.iter().find(|x| x.parse.eq_ignore_ascii_case(p)) {
+                out.insert(it.name.clone(), None);
+            }
+        }
+    }
+    if !native_on() {
+        return out;
+    }
+    let Some(lv) = native::listview() else { return out };
+    let cell = native::spacing();
+    for w in a.wins.iter().filter(|w| native_win(a, w)) {
+        let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled);
+        if rolled && w.reveal < 1.0 {
+            continue;
+        }
+        let r = rect_in_parent(w.hwnd);
+        let cr = RECT { left: 0, top: 0, right: r.right - r.left, bottom: r.bottom - r.top };
+        let l = lay(w.hwnd, &cr, false, cell, a.icon_px);
+        let mut o = POINT { x: r.left, y: r.top };
+        unsafe {
+            let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+            let _ = ScreenToClient(lv, &mut o);
+        }
+        // Centre Explorer's icon box in each slot, the way its own grid does.
+        let (bx, by, bw) = match BOX_OFFSET.with(|b| b.get()) {
+            Some((sp, m)) if sp == cell => m,
+            _ => match native::box_offset() {
+                Some(m) => {
+                    BOX_OFFSET.with(|b| b.set(Some((cell, m))));
+                    m
+                }
+                None => (0, 0, l.cw),
+            },
+        };
+        let (fx, fy) = ((l.cw - bw) / 2 - bx, l.s * 2 / 96 - by);
+        // The rows that show are the ones the scrollbar counts as visible; the rest wait off-screen.
+        let cols = cols_of(&l, &cr) as usize;
+        let rows = ((cr.bottom - l.title_h - l.pad) / l.ch.max(1)).max(1) as usize;
+        for (i, it) in w.items.iter().enumerate() {
+            let row = (i / cols.max(1)) as i32 - w.scroll;
+            if row >= 0 && (row as usize) < rows {
+                let ir = item_rect(&l, &cr, w.scroll, i);
+                out.insert(it.name.clone(), Some((o.x + ir.left + fx, o.y + ir.top + fy)));
+            }
+        }
+    }
+    out
+}
+
+/// Bring Explorer's icons in line with the bounds (only what changed is sent).
+fn native_layout(force: bool) {
+    let assign = app(|a| native_assign(a)).unwrap_or_default();
+    let same = LAST_ASSIGN.with(|l| *l.borrow() == assign);
+    if same && !force {
+        return;
+    }
+    native::arrange(&assign);
+    LAST_ASSIGN.with(|l| *l.borrow_mut() = assign);
+    // Where the mouse watcher must step in.
+    let rects = app(|a| {
+        a.wins
+            .iter()
+            .filter(|w| native_win(a, w) && unsafe { IsWindowVisible(w.hwnd).as_bool() })
+            .map(|w| {
+                let mut r = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(w.hwnd, &mut r);
+                }
+                let cr = client(w.hwnd);
+                let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
+                let sb = if scrollbar(&l, &cr, w.scroll, w.items.len()).is_some() { l.sb + l.pad } else { 0 };
+                (w.hwnd.0 as isize, r, l.title_h, l.grip, sb)
+            })
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    if let Ok(mut n) = NATIVE_RECTS.lock() {
+        *n = rects;
+    }
+}
+
+/// The icon slot under a screen point in a bound (for icons Explorer dropped there).
+fn slot_at(a: &App, w: &Win, screen: POINT) -> usize {
+    let mut p = screen;
+    unsafe {
+        let _ = ScreenToClient(w.hwnd, &mut p);
+    }
+    let cr = client(w.hwnd);
+    let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
+    let cols = cols_of(&l, &cr);
+    let col = ((p.x - l.pad) / l.cw.max(1)).clamp(0, cols - 1);
+    let row = ((p.y - l.title_h - l.pad) / l.ch.max(1)).max(0) + w.scroll;
+    ((row * cols + col) as usize).min(w.items.len())
+}
+
+/// Notice icons the user dragged with Explorer: into a bound (added at that spot), within one
+/// (moved there), or out of one (it leaves the bound and stays where it was dropped).
+fn native_watch() {
+    let Some(lv) = native::listview() else { return };
+    let assign = LAST_ASSIGN.with(|l| l.borrow().clone());
+    let cell = native::spacing();
+    let mut moves: Vec<(String, Option<(HWND, POINT)>)> = vec![];
+    let windows = app(|a| a.wins.iter().filter(|w| native_win(a, w)).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    for (name, x, y) in native::positions() {
+        if native::offscreen(x) {
+            continue;
+        }
+        if let Some(Some((ex, ey))) = assign.get(&name) {
+            if (x - ex).abs() <= 2 && (y - ey).abs() <= 2 {
+                continue; // where we put it
+            }
+        } else if let Some(None) = assign.get(&name) {
+            continue; // should be hidden: the guard deals with that
+        }
+        // Where the icon's picture is now, on screen (its visible box, not Explorer's stored point).
+        let (bx, by, bw) = BOX_OFFSET.with(|b| b.get()).map(|(_, m)| m).unwrap_or((0, 0, cell.0));
+        let mut c = POINT { x: x + bx + bw / 2, y: y + by + cell.1 / 4 };
+        unsafe {
+            let _ = ClientToScreen(lv, &mut c);
+        }
+        let target = windows.iter().copied().find(|h| {
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(*h, &mut r);
+            }
+            c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom
+        });
+        match (target, assign.contains_key(&name)) {
+            (Some(h), _) => moves.push((name, Some((h, c)))),
+            (None, true) => moves.push((name, None)),
+            (None, false) => {}
+        }
+    }
+    if moves.is_empty() {
+        return;
+    }
+    app(|a| {
+        for (name, to) in &moves {
+            let Some(parse) = a.desk.iter().find(|i| &i.name == name).map(|i| i.parse.clone()) else { continue };
+            // Out of whichever bound had it.
+            for d in a.data.iter_mut().filter(|d| d.portal.is_empty()) {
+                d.items.retain(|p| !p.eq_ignore_ascii_case(&parse));
+            }
+            if let Some((h, c)) = to {
+                let Some(wi) = win_index(a, *h) else { continue };
+                let at = slot_at(a, &a.wins[wi], *c);
+                // The slot counts shown items; find the bound's item at that place.
+                let before = a.wins[wi].items.iter().filter(|i| !i.parse.eq_ignore_ascii_case(&parse)).nth(at).map(|i| i.parse.clone());
+                let active = a.wins[wi].active;
+                if let Some(d) = a.data.iter_mut().find(|d| d.id == active) {
+                    let pos = before.and_then(|b| d.items.iter().position(|p| p.eq_ignore_ascii_case(&b))).unwrap_or(d.items.len());
+                    d.items.insert(pos, parse.clone());
+                }
+            }
+        }
+        for wi in 0..a.wins.len() {
+            rebuild_win_items(a, wi);
+        }
+    });
+    let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    for h in hs {
+        invalidate(h);
+    }
+    native_layout(true);
+    save_all();
+}
+
+/// Where every icon in a normal bound sits on screen (in the desktop list's coordinates), so
+/// Explorer can be told to keep it there when Bounds is not running.
+fn update_return_positions() {
+    let Some(lv) = native::listview() else { return };
+    let cell = native::spacing();
+    let targets = app(|a| {
+        let mut out = std::collections::HashMap::new();
+        for w in &a.wins {
+            let r = rect_in_parent(w.hwnd);
+            let full_h = if a.data.iter().any(|d| d.id == w.group && d.rolled) { w.full_h } else { r.bottom - r.top };
+            let cr = RECT { left: 0, top: 0, right: r.right - r.left, bottom: full_h.max(1) };
+            let l = lay(w.hwnd, &cr, false, cell, a.icon_px);
+            let mut o = POINT { x: r.left, y: r.top };
+            unsafe {
+                let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+                let _ = ScreenToClient(lv, &mut o);
+            }
+            for m in members(a, w.group) {
+                let d = &a.data[m];
+                if !d.portal.is_empty() {
+                    continue;
+                }
+                let mut i = 0;
+                for p in &d.items {
+                    if let Some(it) = a.desk.iter().find(|x| x.parse.eq_ignore_ascii_case(p)) {
+                        let ir = item_rect(&l, &cr, 0, i);
+                        out.insert(it.name.clone(), (o.x + ir.left, o.y + ir.top));
+                        i += 1;
+                    }
+                }
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    native::set_return_positions(&targets);
 }
 
 fn save_all() {
@@ -887,6 +1130,7 @@ fn save_all() {
             layouts::write_config(&sig, &a.data);
         }
     });
+    update_return_positions();
 }
 
 fn create_window(d: &BoundData, header: i32) -> HWND {
@@ -943,11 +1187,51 @@ fn style_fonts(a: &App, st: &Style, dpi: i32) -> (HFONT, HFONT) {
     (t, l)
 }
 
+unsafe extern "system" fn font_probe(_lf: *const LOGFONTW, _tm: *const windows::Win32::Graphics::Gdi::TEXTMETRICW, _ty: u32, lp: LPARAM) -> i32 {
+    unsafe { *(lp.0 as *mut bool) = true };
+    0
+}
+
+thread_local! { static FONT_SEEN: RefCell<std::collections::HashMap<String, bool>> = RefCell::new(std::collections::HashMap::new()); }
+
+/// Is a font family installed? GDI names are at most 31 characters, so a longer name is cut the same way.
+fn font_installed(family: &str) -> bool {
+    let name: String = family.chars().take(31).collect();
+    if let Some(b) = FONT_SEEN.with(|c| c.borrow().get(&name).copied()) {
+        return b;
+    }
+    let mut found = false;
+    unsafe {
+        let dc = GetDC(None);
+        let mut lf = LOGFONTW { lfCharSet: DEFAULT_CHARSET, ..Default::default() };
+        for (i, ch) in name.encode_utf16().enumerate() {
+            lf.lfFaceName[i] = ch;
+        }
+        windows::Win32::Graphics::Gdi::EnumFontFamiliesExW(dc, &lf, Some(font_probe), LPARAM(&mut found as *mut bool as isize), 0);
+        ReleaseDC(None, dc);
+    }
+    FONT_SEEN.with(|c| c.borrow_mut().insert(name, found));
+    found
+}
+
+/// The family to ask Windows for: the theme's own, or (when it is not installed) the nearest one that is.
+fn usable_family(family: &str) -> String {
+    if family.is_empty() || font_installed(family) {
+        return family.to_string();
+    }
+    if family.starts_with("Segoe UI Variable") && font_installed("Segoe UI Semibold") {
+        return "Segoe UI Semibold".to_string();
+    }
+    String::new() // the Windows font
+}
+
 fn custom_font(base: HFONT, family: &str, size_pt: i32, bold: bool, italic: bool, underline: bool, dpi: i32, kind: &str) -> HFONT {
     let key = format!("{kind}|{family}|{size_pt}|{bold}|{italic}|{underline}|{dpi}|{}", base.0 as usize);
     if let Some(f) = FONT_CACHE.with(|c| c.borrow().get(&key).copied()) {
         return f;
     }
+    let family = usable_family(family);
+    let family = family.as_str();
     unsafe {
         let mut lf = LOGFONTW::default();
         GetObjectW(base.into(), std::mem::size_of::<LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut c_void));
@@ -1300,7 +1584,21 @@ fn return_focus_to_desktop() {
 /// Explorer keeps its icon layer above sibling windows, so bounds are brought back to the top.
 fn raise_bounds() {
     let hwnds = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    let native: Vec<isize> = app(|a| a.wins.iter().filter(|w| native_win(a, w)).map(|w| w.hwnd.0 as isize).collect()).unwrap_or_default();
+    let dv = unsafe { FindWindowExW(Some(PARENT.with(|p| p.get())), None, w!("SHELLDLL_DefView"), PCWSTR::null()).unwrap_or_default() };
     for h in hwnds {
+        if native.contains(&(h.0 as isize)) && !dv.is_invalid() {
+            // Under Explorer's icon layer: Explorer draws the icons on top of the bound.
+            unsafe {
+                if GetWindow(dv, GW_HWNDNEXT).unwrap_or_default() != h {
+                    let _ = SetWindowPos(h, Some(dv), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(h.0 as isize)).copied()) {
+                    let _ = SetWindowPos(d, Some(h), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+            continue;
+        }
         unsafe {
             // Only reorder when something other than another bound is above this one.
             let above = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
@@ -1348,7 +1646,7 @@ fn ensure_window(a: &mut App, leader: u32) {
             log(&format!("bound window {:?} parent={:?} vis={} rect={},{} {}x{} dpi={}", hwnd.0, GetParent(hwnd).map(|p| p.0).unwrap_or(std::ptr::null_mut()), IsWindowVisible(hwnd).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top, dpi_of(hwnd)));
         }
     }
-    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
+    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, drop_at: None, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
 }
 
 fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
@@ -1357,11 +1655,11 @@ fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
     app(|a| {
         let id = a.next_id;
         a.next_id += 1;
-        let mut d = BoundData::new(id, if portal.is_some() { "Folder portal" } else { "New bound" }, x, y);
+        let mut d = BoundData::new(id, if portal.is_some() { "Folder link" } else { "New bound" }, x, y);
         d.w = w.max(200);
         d.h = h.max(120);
         if let Some(p) = &portal {
-            d.title = PathBuf::from(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Folder portal".into());
+            d.title = PathBuf::from(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Folder link".into());
             d.portal = p.clone();
         }
         a.data.push(d);
@@ -1595,7 +1893,7 @@ fn reveal_step(hwnd: HWND) {
         let mut o = POINT { x: 0, y: 0 };
         unsafe {
             let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
-            let mut sr = RECT { left: w.rest.left + o.x, top: w.rest.top + o.y, right: w.rest.right + o.x, bottom: w.rest.top + o.y + full };
+            let sr = RECT { left: w.rest.left + o.x, top: w.rest.top + o.y, right: w.rest.right + o.x, bottom: w.rest.top + o.y + full };
             let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             if GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom > mi.rcWork.bottom {
@@ -1825,7 +2123,8 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         // A theme can keep the pointer-over look all the time (readable over pictures).
         let hov = w.hover_win || st.keep_hover;
         let show_band = !st.band_on_hover || hov;
-        if show_band {
+        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled);
+        if show_band && header_on {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
             if !rolled {
                 fill(mem, &RECT { left: 0, top: l.title_h - 1, right: cr.right, bottom: l.title_h }, st.rule);
@@ -1838,7 +2137,7 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             if !st.image.is_empty() && cr.bottom > l.title_h {
                 theme_image(mem, &RECT { left: 0, top: l.title_h, right: cr.right, bottom: cr.bottom }, &st.image, st.image_fit, st.image_opacity);
             }
-            if !st.header_image.is_empty() {
+            if !st.header_image.is_empty() && header_on {
                 theme_image(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, &st.header_image, st.header_fit, st.header_opacity);
             }
         }
@@ -1857,6 +2156,12 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             }
         }
         SelectObject(mem, title_font.into());
+        // With the title bar hidden everything below still works out where it would go (so the
+        // pointer can find it), but an empty clip keeps it from showing.
+        let hide_rgn = if header_on { None } else { Some(CreateRectRgn(0, 0, 0, 0)) };
+        if let Some(r) = hide_rgn {
+            SelectClipRgn(mem, Some(r));
+        }
         // The menu and close buttons have their own "keep" option.
         let btn = (w.hover_win || st.keep_buttons) && st.buttons;
         let ctl_c = if btn { st.text } else { st.dim };
@@ -1890,18 +2195,53 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 glyph_x(mem, &l.close, ctl_c, l.s);
             }
         }
-        if mem_ids.len() > 1 {
+        if mem_ids.len() > 1 && tab_strip() {
+            let n = mem_ids.len();
+            let style = TAB_STYLE.load(Ordering::Relaxed);
+            if style == 2 {
+                // Segmented: one joined control, the active segment raised.
+                let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
+                let trough = RECT { left: first.left, top: first.top, right: last.right + 2, bottom: l.title_h - l.s * 3 / 96 };
+                round_fill(mem, &trough, st.body, Some(st.rule), 8);
+                for (i, mi) in mem_ids.iter().enumerate() {
+                    let tr = tab_rect(&l, n, i);
+                    let seg = RECT { left: tr.left + 1, top: trough.top + 2, right: tr.right + 1, bottom: trough.bottom - 2 };
+                    let active = a.data[*mi].id == w.active;
+                    if active {
+                        round_fill(mem, &seg, st.tab, None, 6);
+                    } else if w.hover == Hit::Tab(i) {
+                        round_fill(mem, &seg, st.rule, None, 6);
+                    }
+                    if !active && i > 0 && a.data[mem_ids[i - 1]].id != w.active {
+                        fill(mem, &RECT { left: tr.left, top: seg.top + 4, right: tr.left + 1, bottom: seg.bottom - 4 }, st.rule);
+                    }
+                }
+            }
             for (i, mi) in mem_ids.iter().enumerate() {
                 let td = &a.data[*mi];
-                let tr = tab_rect(&l, mem_ids.len(), i);
+                let tr = tab_rect(&l, n, i);
                 let active = td.id == w.active;
-                if active {
-                    round_fill(mem, &tr, st.tab, None, 8);
-                } else if w.hover == Hit::Tab(i) {
-                    round_fill(mem, &tr, st.rule, None, 8);
+                match style {
+                    1 => {
+                        // Flat: plain text, the active tab underlined.
+                        if active {
+                            let u = (l.s * 2 / 96).max(2);
+                            fill(mem, &RECT { left: tr.left + l.s * 8 / 96, top: l.title_h - 1 - u, right: tr.right - l.s * 8 / 96, bottom: l.title_h - 1 }, st.sel_edge);
+                        }
+                    }
+                    2 => {}
+                    _ => {
+                        // Rounded: separate pills.
+                        if active {
+                            round_fill(mem, &tr, st.tab, None, 8);
+                        } else if w.hover == Hit::Tab(i) {
+                            round_fill(mem, &tr, st.rule, None, 8);
+                        }
+                    }
                 }
                 let mut t = RECT { left: tr.left + 8, right: tr.right - 8, ..tr };
-                text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if active { st.text } else { st.dim }, false);
+                let lit = active || (style == 1 && w.hover == Hit::Tab(i));
+                text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if lit { st.text } else { st.dim }, false);
             }
         } else {
             // Title: [folder icon for portals] name [> subfolder > subfolder]. It uses all the room
@@ -1965,6 +2305,10 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             w.title_rect.set(rects[0]);
             *w.seg_rects.borrow_mut() = rects;
         }
+        if let Some(r) = hide_rgn {
+            SelectClipRgn(mem, None);
+            let _ = DeleteObject(r.into());
+        }
 
         if !rolled {
             let clip = CreateRectRgn(0, l.title_h, cr.right, cr.bottom);
@@ -1975,7 +2319,11 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let _ = GetTextMetricsW(mem, &mut tm);
                 tm.tmHeight
             };
+            let explorer_draws = native_win(a, w);
             for (i, it) in w.items.iter().enumerate() {
+                if explorer_draws {
+                    break; // Explorer draws these icons, on top of the bound
+                }
                 let r = item_rect(&l, &cr, w.scroll, i);
                 if r.bottom < l.title_h || r.top > cr.bottom {
                     continue;
@@ -1996,6 +2344,12 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                         y += line_h;
                     }
                 }
+            }
+            if let Some(at) = w.drop_at {
+                // Where dragged icons will land: a bar at the front of that spot.
+                let r = item_rect(&l, &cr, w.scroll, at);
+                let bar = RECT { left: r.left - l.s * 2 / 96, top: r.top + l.s * 4 / 96, right: r.left + l.s * 2 / 96, bottom: r.bottom - l.s * 4 / 96 };
+                round_fill(mem, &bar, st.sel_edge, None, 3);
             }
             if let Some((a0, b0)) = w.marquee {
                 let mr = RECT { left: a0.x.min(b0.x), top: a0.y.min(b0.y), right: a0.x.max(b0.x), bottom: a0.y.max(b0.y) };
@@ -2096,7 +2450,8 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         let ntabs = members(a, w.group).len();
         let sbar = scrollbar(&l, &cr, w.scroll, w.items.len());
         let zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled, x, y) };
-        let buttons = style_of(a, &leader.theme).buttons;
+        let header_on = header_shown(w.hover_win, w.edit.is_some(), leader.rolled || cr.bottom <= l.title_h + 2);
+        let buttons = style_of(a, &leader.theme).buttons && header_on;
         let hit = if zone != 0 {
             Hit::None
         } else if buttons && pt_in(&l.ham, x, y) {
@@ -2105,8 +2460,10 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
             Hit::Close
         } else if explore && pt_in(&l.up, x, y) {
             Hit::Up
+        } else if y < l.title_h && !header_on {
+            Hit::None // a hidden title bar is still a place to grab the bound
         } else if y < l.title_h {
-            if ntabs > 1 {
+            if ntabs > 1 && tab_strip() {
                 (0..ntabs).find(|&i| pt_in(&tab_rect(&l, ntabs, i), x, y)).map(Hit::Tab).unwrap_or(Hit::None)
             } else if explore && !w.nav.is_empty() {
                 w.seg_rects.borrow().iter().position(|r| pt_in(r, x, y)).map(Hit::Seg).unwrap_or(Hit::None)
@@ -2350,6 +2707,9 @@ fn apply_drag(hwnd: HWND, d: Drag) {
         round_corners(hwnd);
         present(hwnd);
     }
+    if native_on() {
+        native_layout(false);
+    }
 }
 
 fn set_hover(hwnd: HWND, in_win: bool, hit: Hit) {
@@ -2380,6 +2740,125 @@ fn bound_under(p: POINT, except: HWND) -> Option<HWND> {
 }
 
 const T_TWEEN: usize = 16;
+const T_GUARD: usize = 17;
+static LAST_SPACING: AtomicU64 = AtomicU64::new(0);
+/// Until when changes are Bounds' own doing (a rename from a bound), so they are mended, not restarted.
+static OWN_CHANGE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// Twice a second: keep the icon size in step with the desktop, and keep hidden icons hidden.
+/// When Explorer brings every hidden icon back at once (a desktop refresh), Bounds restarts.
+fn guard_tick() {
+    if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {
+        return;
+    }
+    if app(|a| a.wins.iter().any(|w| w.drag.is_some() || w.edit.is_some() || w.marquee.is_some())).unwrap_or(true) {
+        return;
+    }
+    // Icon size: the desktop's icon spacing changes with it.
+    let (cx, cy) = native::spacing_fresh();
+    let key = ((cx as u64) << 32) | cy as u64;
+    let prev = LAST_SPACING.swap(key, Ordering::Relaxed);
+    if prev != 0 && prev != key {
+        let px = desktop_icon_px();
+        let old_cy = (prev & 0xFFFF_FFFF) as i32;
+        app(|a| {
+            // The saved setting may lag behind; follow the spacing's change if it did not move.
+            a.icon_px = if px != a.icon_px { px } else { (a.icon_px * cy / old_cy.max(1)).clamp(16, 256) };
+        });
+        refresh_display_metrics();
+        return;
+    }
+    if native_on() {
+        native_watch();
+    }
+    // Icons that should be out of sight.
+    let names: HashSet<String> = LAST_ASSIGN.with(|l| l.borrow().iter().filter(|(_, v)| v.is_none()).map(|(k, _)| k.clone()).collect());
+    if names.is_empty() {
+        return;
+    }
+    let (back, total) = native::hidden_back(&names);
+    if back == 0 {
+        return;
+    }
+    if back == total && total >= 2 && now_ms() > OWN_CHANGE_UNTIL.load(Ordering::Relaxed) && std::env::var_os("BOUNDS_MULTI").is_none() {
+        log("desktop refreshed: restarting");
+        restart_self();
+    } else {
+        native_layout(true);
+    }
+}
+
+thread_local! {
+    /// The last press passed to a bound under the icons: (window, time, point), for double-clicks.
+    static FWD_LAST_DOWN: Cell<(isize, u64, POINT)> = const { Cell::new((0, 0, POINT { x: 0, y: 0 })) };
+    static FWD_PRESSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Replay the mouse events the watcher took for bounds under the icons, as if they were the
+/// bound's own (a press, its moves and release, the wheel, hovering and leaving).
+fn forward_events() {
+    let evs: Vec<(isize, u32, POINT, u32)> = FWD.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+    let n = evs.len();
+    for (k, (h, m, pt, data)) in evs.into_iter().enumerate() {
+        // Only the newest of a run of moves matters.
+        if m == WM_MOUSEMOVE && k + 1 < n {
+            continue;
+        }
+        let hwnd = HWND(h as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                continue;
+            }
+            let mut p = pt;
+            let _ = ScreenToClient(hwnd, &mut p);
+            let lp = Some(pack(p));
+            match m {
+                WM_LBUTTONDOWN => {
+                    let (lh, lt, lpnt) = FWD_LAST_DOWN.with(|c| c.get());
+                    let (dc, dx) = (GetDoubleClickTime() as u64, GetSystemMetrics(SM_CXDOUBLECLK));
+                    let now = now_ms();
+                    FWD_PRESSED.with(|c| c.set(true));
+                    if lh == h && now.saturating_sub(lt) <= dc && (pt.x - lpnt.x).abs() <= dx && (pt.y - lpnt.y).abs() <= dx {
+                        FWD_LAST_DOWN.with(|c| c.set((0, 0, pt)));
+                        SendMessageW(hwnd, WM_LBUTTONDBLCLK, Some(WPARAM(1)), lp);
+                    } else {
+                        FWD_LAST_DOWN.with(|c| c.set((h, now, pt)));
+                        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), lp);
+                    }
+                }
+                WM_LBUTTONUP => {
+                    FWD_PRESSED.with(|c| c.set(false));
+                    SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), lp);
+                }
+                WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                    SendMessageW(hwnd, m, Some(WPARAM(0)), lp);
+                }
+                WM_MOUSEMOVE => {
+                    let wp = if FWD_PRESSED.with(|c| c.get()) { 1 } else { 0 };
+                    SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(wp)), lp);
+                }
+                0x020A => {
+                    SendMessageW(hwnd, 0x020A, Some(WPARAM((data & 0xFFFF_0000) as usize)), Some(pack(pt)));
+                }
+                0x02A3 => {
+                    SendMessageW(hwnd, 0x02A3, Some(WPARAM(0)), Some(LPARAM(0)));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Start a fresh copy (it waits for this one to finish) and close this one cleanly.
+fn restart_self() {
+    if let Ok(exe) = std::env::current_exe() {
+        if std::process::Command::new(exe).arg("--restart").spawn().is_ok() {
+            unsafe {
+                let _ = PostMessageW(Some(CTL.with(|c| c.get())), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
 const TWEEN_MS: f32 = 220.0;
 thread_local! {
     /// A bound gliding into the one it was dropped on: (it, target, from, to, start).
@@ -2626,7 +3105,7 @@ fn finish_edit(hwnd: HWND, commit: bool) {
     })
     .flatten();
     let Some((edit, kind)) = taken else { return };
-    let mut text = String::new();
+    let text;
     unsafe {
         let mut buf = [0u16; 512];
         let n = GetWindowTextW(edit, &mut buf);
@@ -2657,6 +3136,8 @@ fn finish_edit(hwnd: HWND, commit: bool) {
 }
 
 fn rename_item(hwnd: HWND, index: usize, new_name: &str) {
+    // Explorer re-lays out the desktop after a rename; that is ours to mend, not a refresh.
+    OWN_CHANGE_UNTIL.store(now_ms() + 4000, Ordering::Relaxed);
     let pidl = app(|a| {
         let wi = win_index(a, hwnd)?;
         a.wins[wi].items.get(index).map(|it| unsafe { ILClone(it.pidl) })
@@ -2673,7 +3154,7 @@ fn rename_item(hwnd: HWND, index: usize, new_name: &str) {
             let ctl = CTL.with(|c| c.get());
             if parent.SetNameOf(Some(ctl), child, PCWSTR(nw.as_ptr()), SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0), Some(&mut out)).is_ok() && !out.is_null() {
                 let parent_abs = ILClone(abs);
-                ILRemoveLastID(Some(parent_abs));
+                let _ = ILRemoveLastID(Some(parent_abs));
                 let new_abs = ILCombine(Some(parent_abs), Some(out));
                 let new_parse = parsing_name(new_abs);
                 ILFree(Some(new_abs));
@@ -2707,6 +3188,10 @@ const T_DISPLAY: usize = 8;
 const DAY_SECS: u64 = 86_400;
 
 thread_local! { static CUR_SIG: RefCell<String> = const { RefCell::new(String::new()) }; }
+thread_local! {
+    /// The monitors as they were before the last change, to carry bounds over to a new resolution.
+    static PREV_MONS: RefCell<Vec<layouts::Mon>> = const { RefCell::new(Vec::new()) };
+}
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -2947,13 +3432,17 @@ fn on_display_change() {
         return;
     }
     log(&format!("display change -> {sig}"));
+    let old = PREV_MONS.with(|p| std::mem::replace(&mut *p.borrow_mut(), mons.clone()));
     if let Some(bounds) = layouts::read_config(&sig) {
         replace_bounds(bounds);
     } else {
-        // Never seen this set-up: keep the bounds but make sure they are on a monitor.
+        // Never seen this set-up: each bound keeps its place and proportion on its monitor
+        // (a new resolution resizes the bound, not what is in it), and stays on a monitor.
         let (ox, oy) = layouts::virtual_origin(&mons);
+        let old_origin = layouts::virtual_origin(&old);
         let primary = mons.iter().find(|m| m.primary).cloned();
         app(|a| {
+            layouts::fit(&mut a.data, &old, old_origin, &mons);
             for d in a.data.iter_mut() {
                 let (cx, cy) = (d.x + ox + d.w / 2, d.y + oy + 20);
                 let on = mons.iter().any(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom);
@@ -3417,10 +3906,11 @@ fn bound_menu(hwnd: HWND) {
         let w = &a.wins[wi];
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
-        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>()))
+        let tabs: Vec<(u32, String)> = members_ro(a, w.group).iter().map(|&m| (a.data[m].id, a.data[m].title.clone())).collect();
+        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>(), tabs))
     })
     .flatten();
-    let Some((id, rolled, locked, theme_id, portal, explore, themes)) = info else { return };
+    let Some((id, rolled, locked, theme_id, portal, explore, themes, tabs)) = info else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(styles) = CreatePopupMenu() else { return };
@@ -3429,6 +3919,17 @@ fn bound_menu(hwnd: HWND) {
             add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
         }
         add(menu, 1, w!("Rename bound"), false);
+        if tabs.len() > 1 {
+            // The tabs, to switch between (the only way in the "menu only" tab style).
+            if let Ok(tab_menu) = CreatePopupMenu() {
+                for (i, (tid, title)) in tabs.iter().enumerate().take(40) {
+                    let n = wide(title);
+                    add(tab_menu, 400 + i, PCWSTR(n.as_ptr()), *tid == id);
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, tab_menu.0 as usize, w!("Tabs"));
+            }
+            add(menu, 9, w!("Separate this tab"), false);
+        }
         let _ = AppendMenuW(menu, MF_POPUP, styles.0 as usize, w!("Theme"));
         add(menu, 2, if rolled { w!("Roll down") } else { w!("Roll up") }, false);
         add(menu, 3, w!("Lock bound"), locked);
@@ -3483,7 +3984,25 @@ fn bound_menu(hwnd: HWND) {
             }
             6 => create_default(false),
             7 => delete_bound(id),
-            c if c >= 200 => {
+            9 => {
+                if let Some(i) = tabs.iter().position(|t| t.0 == id) {
+                    tear_off(hwnd, i);
+                }
+            }
+            c if (400..440).contains(&c) => {
+                let to = (c - 400) as usize;
+                app(|a| {
+                    let wi = win_index(a, hwnd)?;
+                    let mem = members(a, a.wins[wi].group);
+                    a.wins[wi].active = a.data[*mem.get(to)?].id;
+                    a.wins[wi].sel.clear();
+                    a.wins[wi].scroll = 0;
+                    a.wins[wi].nav.clear();
+                    Some(())
+                });
+                reload_all();
+            }
+            c if (200..400).contains(&c) => {
                 let new_theme = themes.get((c - 200) as usize).map(|t| t.0.clone()).unwrap_or_default();
                 let h = app(|a| {
                     let wi = win_index(a, hwnd)?;
@@ -3636,7 +4155,7 @@ fn delete_selected(hwnd: HWND) {
 
 thread_local! { static PENDING_PLACE: RefCell<Vec<(String, i32, i32, u8)>> = const { RefCell::new(Vec::new()) }; }
 
-/// Dragged out of a folder portal onto the bare desktop: ask, then move (Ctrl = copy) the real
+/// Dragged out of a folder link onto the bare desktop: ask, then move (Ctrl = copy) the real
 /// files onto the desktop and put their icons where they were dropped.
 fn portal_to_desktop(files: Vec<(String, String)>, screen: POINT) {
     if files.is_empty() {
@@ -3712,11 +4231,14 @@ fn start_item_drag(hwnd: HWND, index: usize) {
                 let source: IDropSource = DragSource.into();
                 let mut effect = DROPEFFECT_NONE;
                 DRAG_NORMAL.with(|d| d.set(true)); // cancel the drop over the bare desktop; we place the items ourselves
+                DRAG_FROM.with(|d| *d.borrow_mut() = Some((hwnd, names.iter().map(|(p, _)| p.clone()).collect())));
                 DESK_DROP.with(|d| d.set(false));
                 MODAL.with(|m| m.set(m.get() + 1));
                 let _ = DoDragDrop(&data, &source, DROPEFFECT_MOVE | DROPEFFECT_COPY | DROPEFFECT_LINK, &mut effect);
                 MODAL.with(|m| m.set(m.get().saturating_sub(1)));
                 DRAG_NORMAL.with(|d| d.set(false));
+                DRAG_FROM.with(|d| *d.borrow_mut() = None);
+                set_drop_marker(hwnd, None);
                 let end = cursor_pos();
                 if DESK_DROP.with(|d| d.replace(false)) {
                     if normal {
@@ -3751,7 +4273,7 @@ fn app_menu() {
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         add(menu, 1, w!("New bound here"), false);
-        add(menu, 5, w!("New folder portal here…"), false);
+        add(menu, 5, w!("New folder link here…"), false);
         let Ok(btn) = CreatePopupMenu() else { return };
         let mode = BAND_MODE.load(Ordering::Relaxed);
         add(btn, 20, w!("Right mouse button"), mode == 2);
@@ -3935,7 +4457,6 @@ fn qh_tick() {
 // ---------------------------------------------------------------- desktop drag to create a bound
 
 const WM_BAND_START: u32 = WM_APP + 5;
-const WM_BAND_MOVE: u32 = WM_APP + 6;
 const WM_BAND_END: u32 = WM_APP + 7;
 const WM_RAISE: u32 = WM_APP + 8;
 const WM_QUICKHIDE: u32 = WM_APP + 9;
@@ -3963,8 +4484,12 @@ struct HookState {
     /// Right-button drawing: the right button was taken from Windows and is replayed as a left drag.
     right_pending: bool,
     synth: bool,
+    /// A press on a bound under the icons, being passed on until its release.
+    fwd: Option<isize>,
+    /// The bound under the icons the pointer is over (for its hover look).
+    hover_native: Option<isize>,
 }
-static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false, right_pending: false, synth: false });
+static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false, right_pending: false, synth: false, fwd: None, hover_native: None });
 static DBLHIDE: AtomicBool = AtomicBool::new(true);
 static TEST_INPUT: AtomicBool = AtomicBool::new(false);
 static QH_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -4010,9 +4535,79 @@ fn inject(flags: MOUSE_EVENT_FLAGS, p: POINT) {
 
 /// Returns true to swallow the event. Everything here is quick and local: the watcher never calls
 /// into Explorer, so it cannot slow down or disturb the desktop's own mouse handling.
-fn on_mouse(msg: u32, pt: POINT) -> bool {
+/// Events for bounds under the icons, from the mouse watcher to the window thread.
+static FWD: Mutex<Vec<(isize, u32, POINT, u32)>> = Mutex::new(Vec::new());
+const WM_FWD: u32 = WM_APP + 61;
+
+fn fwd(h: isize, msg: u32, pt: POINT, data: u32) {
+    if let Ok(mut q) = FWD.lock() {
+        q.push((h, msg, pt, data));
+    }
+    post_ctl(WM_FWD, 0, LPARAM(0));
+}
+
+/// Over a bound that sits under the icons? (window, and whether it is its title bar, an edge or
+/// its scrollbar, which Bounds handles, rather than its body, which Explorer handles).
+fn native_zone(pt: POINT) -> Option<(isize, bool)> {
+    let rects = NATIVE_RECTS.lock().ok()?;
+    rects.iter().rev().find(|(_, r, ..)| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom).map(|(h, r, th, grip, sb)| {
+        let bar = pt.y < r.top + th || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
+        (*h, bar)
+    })
+}
+
+fn on_mouse(msg: u32, pt: POINT, data: u32) -> bool {
     let req = BAND_MODE.load(Ordering::Relaxed);
     let Ok(mut s) = HOOK.try_lock() else { return false };
+    // Bounds under Explorer's icons never see the mouse themselves: pass them what is theirs.
+    if NATIVE.load(Ordering::Relaxed) && !QH_HIDDEN.load(Ordering::Relaxed) {
+        if let Some(h) = s.fwd {
+            match msg {
+                WM_MOUSEMOVE => {
+                    fwd(h, msg, pt, 0);
+                    return false;
+                }
+                WM_LBUTTONUP | WM_RBUTTONUP => {
+                    fwd(h, msg, pt, 0);
+                    s.fwd = None;
+                    s.down = 0;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let zone = native_zone(pt);
+        match msg {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                if let Some((h, true)) = zone {
+                    post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
+                    s.fwd = Some(h);
+                    fwd(h, msg, pt, 0);
+                    return true;
+                }
+            }
+            0x020A => {
+                // WM_MOUSEWHEEL scrolls the bound, not the desktop.
+                if let Some((h, _)) = zone {
+                    fwd(h, msg, pt, data);
+                    return true;
+                }
+            }
+            WM_MOUSEMOVE => {
+                let now = zone.map(|z| z.0);
+                if now != s.hover_native {
+                    if let Some(o) = s.hover_native {
+                        fwd(o, 0x02A3, pt, 0); // WM_MOUSELEAVE
+                    }
+                    s.hover_native = now;
+                }
+                if let Some(h) = now {
+                    fwd(h, WM_MOUSEMOVE, pt, 0);
+                }
+            }
+            _ => {}
+        }
+    }
     if DIAG.load(Ordering::Relaxed) && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
         let name = match msg {
             WM_LBUTTONDOWN => "left-down",
@@ -4026,7 +4621,8 @@ fn on_mouse(msg: u32, pt: POINT) -> bool {
         post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
         let (l, r) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0, GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0) };
         s.down = (if msg == WM_LBUTTONDOWN || l { 1 } else { 0 }) | (if msg == WM_RBUTTONDOWN || r { 2 } else { 0 });
-        let desktop = over_desktop(pt);
+        // (Inside a bound under the icons is not empty desktop: no drawing a bound there.)
+        let desktop = over_desktop(pt) && !(NATIVE.load(Ordering::Relaxed) && native_zone(pt).is_some());
         if desktop {
             // Clicking the desktop cancels a creation popup that is still showing.
             post_ctl(WM_BAND_CANCEL, 0, LPARAM(0));
@@ -4144,7 +4740,7 @@ unsafe extern "system" fn ll_mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
     if code >= 0 {
         let ms = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
         // Simulated input is ignored, except in a test copy (BOUNDS_TEST) so the watcher can be exercised.
-        if ms.dwExtraInfo != MAGIC && (ms.flags & 1 == 0 || TEST_INPUT.load(Ordering::Relaxed)) && on_mouse(wp.0 as u32, ms.pt) {
+        if ms.dwExtraInfo != MAGIC && (ms.flags & 1 == 0 || TEST_INPUT.load(Ordering::Relaxed)) && on_mouse(wp.0 as u32, ms.pt, ms.mouseData) {
             return LRESULT(1);
         }
     }
@@ -4189,6 +4785,8 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 fn band_start(start: POINT) {
     pop_close(); // never leave an old rectangle or popup behind
     BAND_START.with(|b| b.set(start));
+    // A drag that starts on an icon moves icons; it is never a selection to make a bound from.
+    BAND_ON_ICON.with(|b| b.set(native::hit_icon(start)));
 }
 
 thread_local! { static BAND_END_PT: Cell<POINT> = const { Cell::new(POINT { x: 0, y: 0 }) }; }
@@ -4225,6 +4823,25 @@ static SNAP: AtomicBool = AtomicBool::new(true);
 static REVEAL_HOVER: AtomicBool = AtomicBool::new(true);
 static DIAG: AtomicBool = AtomicBool::new(false);
 static HIDE_MODE: AtomicU32 = AtomicU32::new(0);
+/// How tabs look: 0 menu only, 1 flat, 2 segmented, 3 rounded.
+static TAB_STYLE: AtomicU32 = AtomicU32::new(3);
+/// When a bound shows its title bar: 0 always, 1 only while the pointer is over it, 2 never.
+static TITLEBAR: AtomicU32 = AtomicU32::new(0);
+
+/// Does a bound show its title bar right now? A rolled-up bound and one being renamed always do
+/// (otherwise there would be nothing to roll down, or nowhere to type).
+fn header_shown(hover: bool, editing: bool, rolled: bool) -> bool {
+    rolled || editing || match TITLEBAR.load(Ordering::Relaxed) {
+        1 => hover,
+        2 => false,
+        _ => true,
+    }
+}
+
+/// Are tabs drawn as a strip (any style but "menu only")?
+fn tab_strip() -> bool {
+    TAB_STYLE.load(Ordering::Relaxed) != 0
+}
 static DBL_ROLL: AtomicBool = AtomicBool::new(true);
 static TAB_HOVER: AtomicBool = AtomicBool::new(false);
 static SNAP_CELLS: AtomicBool = AtomicBool::new(true);
@@ -4247,9 +4864,28 @@ fn apply_settings() {
     ROLL_MS.store(st.roll_ms, Ordering::Relaxed);
     DIAG.store(st.diagnostics, Ordering::Relaxed);
     HIDE_MODE.store(st.hide_mode, Ordering::Relaxed);
+    let looks_changed = TAB_STYLE.swap(st.tab_style, Ordering::Relaxed) != st.tab_style || TITLEBAR.swap(st.titlebar, Ordering::Relaxed) != st.titlebar;
     DBL_ROLL.store(st.dblclick_roll, Ordering::Relaxed);
     TAB_HOVER.store(st.tab_hover, Ordering::Relaxed);
     SNAP_CELLS.store(st.snap_cells, Ordering::Relaxed);
+    // Explorer draws the icons in bounds (a test copy beside the real one leaves them alone).
+    let _ = st.native_icons;
+    let was = NATIVE.swap(std::env::var_os("BOUNDS_MULTI").is_none(), Ordering::Relaxed);
+    if was != native_on() && !CTL.with(|c| c.get()).is_invalid() {
+        // Switched: redraw every bound, move it above or under the icons, and place the icons.
+        let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+        raise_bounds();
+        for h in hs {
+            invalidate(h);
+        }
+        native_layout(true);
+    }
+    if looks_changed && !CTL.with(|c| c.get()).is_invalid() {
+        let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+        for h in hs {
+            invalidate(h);
+        }
+    }
     let ctl = CTL.with(|c| c.get());
     if !ctl.is_invalid() {
         unsafe {
@@ -4299,7 +4935,7 @@ fn hover_poll() {
                 });
             }
             let strip = header96(h) * dpi_of(h) / 96;
-            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() }) {
+            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() } || (native_on() && matches!(class_of(under).as_str(), "SysListView32" | "SHELLDLL_DefView"))) {
                 reveal_set(h, 1.0);
             }
         } else if !inside && !busy {
@@ -4478,8 +5114,19 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn pop_rows() -> [&'static str; 2] {
-    ["Create a Bound", "Create a Folder Portal"]
+thread_local! {
+    /// Icons the drag selected: the popup then offers only a bound made of them.
+    static POP_SEL: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The drag began on an icon (it was moving icons, not selecting).
+    static BAND_ON_ICON: Cell<bool> = const { Cell::new(false) };
+}
+
+fn pop_rows() -> Vec<&'static str> {
+    if POP_SEL.with(|p| !p.borrow().is_empty()) {
+        vec!["Create a Bound"]
+    } else {
+        vec!["Create a Bound", "Create a Folder Link"]
+    }
 }
 
 unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -4495,7 +5142,7 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let (title, _) = app(|a| (a.title_font, 0)).unwrap_or((HFONT::default(), 0));
                 SelectObject(dc, title.into());
                 SetBkMode(dc, TRANSPARENT);
-                let rh = (cr.bottom - 2) / 2;
+                let rh = (cr.bottom - 2) / pop_rows().len().max(1) as i32;
                 for (i, t) in pop_rows().iter().enumerate() {
                     let r = RECT { left: 4, top: 1 + i as i32 * rh + 2, right: cr.right - 4, bottom: 1 + (i as i32 + 1) * rh - 2 };
                     if POP_HOVER.with(|h| h.get()) == i as i32 {
@@ -4510,8 +5157,9 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_MOUSEMOVE => {
             let cr = client(hwnd);
-            let rh = (cr.bottom - 2) / 2;
-            let row = if rh > 0 { ((hi(lp) - 1) / rh).clamp(0, 1) } else { -1 };
+            let n = pop_rows().len() as i32;
+            let rh = (cr.bottom - 2) / n.max(1);
+            let row = if rh > 0 { ((hi(lp) - 1) / rh).clamp(0, n - 1) } else { -1 };
             if POP_HOVER.with(|h| h.replace(row)) != row {
                 invalidate(hwnd);
             }
@@ -4519,12 +5167,18 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_LBUTTONUP => {
             let cr = client(hwnd);
-            let rh = (cr.bottom - 2) / 2;
-            let row = ((hi(lp) - 1) / rh.max(1)).clamp(0, 1);
+            let n = pop_rows().len() as i32;
+            let rh = (cr.bottom - 2) / n.max(1);
+            let row = ((hi(lp) - 1) / rh.max(1)).clamp(0, n - 1);
             let target = POP_RECT.with(|r| r.get());
             log(&format!("popup click row {row} target {},{} {}x{}", target.left, target.top, target.right - target.left, target.bottom - target.top));
+            let sel: Vec<String> = POP_SEL.with(|p| std::mem::take(&mut *p.borrow_mut()));
             pop_close();
-            create_from_rect(target, row == 1);
+            if sel.is_empty() {
+                create_from_rect(target, row == 1);
+            } else {
+                create_from_selection(target, sel);
+            }
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -4564,7 +5218,8 @@ fn pop_show(target: RECT) {
     POP_STATE.with(|s| s.set(1));
     let c = cursor_pos();
     let dpi = unsafe { GetDpiForSystem() } as i32;
-    let (w_, h_) = (230 * dpi / 96, 76 * dpi / 96);
+    let rows = pop_rows().len() as i32;
+    let (w_, h_) = (230 * dpi / 96, (2 + 37 * rows) * dpi / 96);
     let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
     let x = (c.x + 6).min(vx + vw - w_).max(vx);
     let y = (c.y + 6).min(vy + vh - h_).max(vy);
@@ -4587,8 +5242,8 @@ fn pop_show(target: RECT) {
     }
 }
 
-const FAR_PX: i32 = 260;
-const NEAR_PX: i32 = 140;
+const FAR_PX: i32 = 48;
+const NEAR_PX: i32 = 28;
 const DORMANT_MS: u64 = 1000;
 
 fn set_pop_alpha(f: f32) {
@@ -4720,12 +5375,74 @@ fn band_evaluate() {
     let r = band_rect(start, end);
     let big = r.right - r.left > 50 && r.bottom - r.top > 40;
     // Whichever button drew it: a drag that selected icons, or swept over any, is a selection.
-    let selected = native::selected_count() > 0 || native::icon_in_rect(&r);
-    if big && !selected {
+    // A test or demo copy (BOUNDS_MULTI) never looks at the real desktop's selection or icons.
+    let real_desktop = std::env::var_os("BOUNDS_MULTI").is_none();
+    let selected = real_desktop && (native::selected_count() > 0 || native::icon_in_rect(&r));
+    if !big || BAND_ON_ICON.with(|b| b.get()) {
+        start_fade(false);
+    } else if selected {
+        // Icons were selected: offer a bound made of them (no folder link here).
+        let names = native::selected_names();
+        if names.is_empty() {
+            start_fade(false);
+        } else {
+            POP_SEL.with(|p| *p.borrow_mut() = names);
+            band_window(r);
+            pop_show(r);
+        }
+    } else {
+        POP_SEL.with(|p| p.borrow_mut().clear());
         band_window(r);
         pop_show(r);
-    } else {
-        start_fade(false);
+    }
+}
+
+/// A bound over the selection rectangle, holding the icons that were selected.
+fn create_from_selection(r: RECT, names: Vec<String>) {
+    let mut p = POINT { x: r.left, y: r.top };
+    unsafe {
+        let _ = ScreenToClient(PARENT.with(|x| x.get()), &mut p);
+    }
+    let created = app(|a| {
+        let parses: Vec<String> = names.iter().filter_map(|n| a.desk.iter().find(|i| &i.name == n).map(|i| i.parse.clone())).collect();
+        // An icon belongs to one bound only.
+        for d in a.data.iter_mut() {
+            d.items.retain(|x| !parses.iter().any(|p| p.eq_ignore_ascii_case(x)));
+        }
+        let id = a.next_id;
+        a.next_id += 1;
+        let mut d = BoundData::new(id, "New bound", p.x, p.y);
+        d.w = (r.right - r.left).max(200);
+        d.h = (r.bottom - r.top).max(120);
+        d.items = parses;
+        a.data.push(d);
+        ensure_window(a, id);
+        id
+    });
+    if created.is_some() {
+        raise_bounds();
+        reload_all();
+        save_all();
+    }
+}
+
+/// The standard Windows folder picker.
+fn pick_folder(title: &str) -> Option<String> {
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = dlg.GetOptions().ok()?;
+        dlg.SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+        let t = wide(title);
+        let _ = dlg.SetTitle(PCWSTR(t.as_ptr()));
+        MODAL.with(|m| m.set(m.get() + 1));
+        let shown = dlg.Show(Some(CTL.with(|c| c.get())));
+        MODAL.with(|m| m.set(m.get().saturating_sub(1)));
+        shown.ok()?;
+        let item = dlg.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
     }
 }
 
@@ -4742,17 +5459,8 @@ fn create_from_rect(r: RECT, portal: bool) {
         add_bound(p.x, p.y, w, h, None);
         return;
     }
-    unsafe {
-        let mut name = [0u16; 260];
-        let bi = BROWSEINFOW { lpszTitle: w!("Choose the folder to show"), ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE, ..Default::default() };
-        let pidl = SHBrowseForFolderW(&bi);
-        if !pidl.is_null() {
-            if SHGetPathFromIDListW(pidl, &mut name).as_bool() {
-                let n = name.iter().position(|&c| c == 0).unwrap_or(0);
-                add_bound(p.x, p.y, w, h, Some(String::from_utf16_lossy(&name[..n])));
-            }
-            CoTaskMemFree(Some(pidl as *const c_void));
-        }
+    if let Some(folder) = pick_folder("Choose the folder to show") {
+        add_bound(p.x, p.y, w, h, Some(folder));
     }
 }
 
@@ -4800,7 +5508,7 @@ fn target_bound(hwnd: HWND, pt: &POINTL) -> Option<u32> {
         let w = &a.wins[wi];
         let mem = members(a, w.group);
         let l = lay(hwnd, &cr, false, cell, a.icon_px);
-        if mem.len() > 1 && p.y < l.title_h {
+        if mem.len() > 1 && tab_strip() && p.y < l.title_h {
             if let Some(i) = (0..mem.len()).find(|&i| pt_in(&tab_rect(&l, mem.len(), i), p.x, p.y)) {
                 return Some(a.data[mem[i]].id);
             }
@@ -4816,14 +5524,31 @@ impl IDropTarget_Impl for BoundDrop_Impl {
         unsafe { *effect = DROPEFFECT_MOVE };
         Ok(())
     }
-    fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+    fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
         unsafe { *effect = DROPEFFECT_MOVE };
+        // Icons dragged within their own bound: show where they would land.
+        if drag_from_here(self.hwnd) {
+            set_drop_marker(self.hwnd, insert_index(self.hwnd, pt));
+        }
         Ok(())
     }
     fn DragLeave(&self) -> windows::core::Result<()> {
+        set_drop_marker(self.hwnd, None);
         Ok(())
     }
     fn Drop(&self, data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        set_drop_marker(self.hwnd, None);
+        if drag_from_here(self.hwnd) {
+            if let Some(at) = insert_index(self.hwnd, pt) {
+                let parses = DRAG_FROM.with(|d| d.borrow().as_ref().map(|(_, p)| p.clone())).unwrap_or_default();
+                PENDING_REORDER.with(|p| p.borrow_mut().push((self.hwnd, parses, at)));
+                unsafe {
+                    *effect = DROPEFFECT_NONE; // nothing for the files themselves to do
+                    let _ = PostMessageW(Some(CTL.with(|c| c.get())), WM_APP + 4, WPARAM(0), LPARAM(0));
+                }
+                return Ok(());
+            }
+        }
         let paths = data.as_ref().map(drop_paths).unwrap_or_default();
         let target = target_bound(self.hwnd, pt);
         unsafe { *effect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
@@ -4839,7 +5564,77 @@ impl IDropTarget_Impl for BoundDrop_Impl {
     }
 }
 
-thread_local! { static PENDING_DROP: RefCell<Vec<(u32, Vec<String>)>> = const { RefCell::new(Vec::new()) }; }
+thread_local! {
+    static PENDING_DROP: RefCell<Vec<(u32, Vec<String>)>> = const { RefCell::new(Vec::new()) };
+    /// The bound icons are being dragged from, and their parsing names (to rearrange within it).
+    static DRAG_FROM: RefCell<Option<(HWND, Vec<String>)>> = const { RefCell::new(None) };
+    static PENDING_REORDER: RefCell<Vec<(HWND, Vec<String>, usize)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Where dropped icons would go in this bound: before the item at this index (or at the end).
+fn insert_index(hwnd: HWND, pt: &POINTL) -> Option<usize> {
+    let mut p = POINT { x: pt.x, y: pt.y };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut p);
+    }
+    let cr = client(hwnd);
+    let cell = native::spacing();
+    app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let w = &a.wins[wi];
+        let d = a.data.iter().find(|d| d.id == w.active)?;
+        if !d.portal.is_empty() {
+            return None; // a folder link keeps its own (name) order
+        }
+        let l = lay(hwnd, &cr, false, cell, a.icon_px);
+        let cols = cols_of(&l, &cr);
+        let col = ((p.x - l.pad + l.cw / 2) / l.cw.max(1)).clamp(0, cols);
+        let row = ((p.y - l.title_h - l.pad) / l.ch.max(1)).max(0) + w.scroll;
+        Some(((row * cols + col) as usize).min(w.items.len()))
+    })
+    .flatten()
+}
+
+fn drag_from_here(hwnd: HWND) -> bool {
+    DRAG_FROM.with(|d| d.borrow().as_ref().is_some_and(|(h, _)| *h == hwnd))
+}
+
+fn set_drop_marker(hwnd: HWND, at: Option<usize>) {
+    let changed = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let ch = a.wins[wi].drop_at != at;
+        a.wins[wi].drop_at = at;
+        Some(ch)
+    })
+    .flatten()
+    .unwrap_or(false);
+    if changed {
+        invalidate(hwnd);
+    }
+}
+
+/// Move icons to a new place within their own bound.
+fn reorder_items(hwnd: HWND, parses: Vec<String>, at: usize) {
+    app(|a| {
+        let Some(wi) = win_index(a, hwnd) else { return };
+        let shown: Vec<String> = a.wins[wi].items.iter().map(|i| i.parse.clone()).collect();
+        // The first shown item from the insertion point on that is not itself moving.
+        let before = shown.iter().skip(at).find(|p| !parses.iter().any(|m| m.eq_ignore_ascii_case(p))).cloned();
+        let active = a.wins[wi].active;
+        let Some(d) = a.data.iter_mut().find(|d| d.id == active) else { return };
+        let moving: Vec<String> = d.items.iter().filter(|p| parses.iter().any(|m| m.eq_ignore_ascii_case(p))).cloned().collect();
+        d.items.retain(|p| !parses.iter().any(|m| m.eq_ignore_ascii_case(p)));
+        let pos = before.and_then(|b| d.items.iter().position(|p| p.eq_ignore_ascii_case(&b))).unwrap_or(d.items.len());
+        for (k, m) in moving.into_iter().enumerate() {
+            d.items.insert(pos + k, m);
+        }
+        rebuild_win_items(a, wi);
+        let n = a.wins[wi].items.len();
+        a.wins[wi].sel = (0..n).filter(|&i| parses.iter().any(|m| m.eq_ignore_ascii_case(&a.wins[wi].items[i].parse))).collect();
+    });
+    invalidate(hwnd);
+    save_all();
+}
 
 #[implement(IDropSource)]
 struct DragSource;
@@ -5011,7 +5806,54 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         }
                     });
                 }
-                if d.moved && !(d.tab.is_some() && d.mode == 0 && false) {
+                if let (Some(tab), true) = (d.tab, d.moved) {
+                    // A tab dragged along the bar changes places; pulled well away it separates.
+                    let mut p = c;
+                    unsafe {
+                        let _ = ScreenToClient(hwnd, &mut p);
+                    }
+                    let cr = client(hwnd);
+                    let cell = native::spacing();
+                    let th = app(|a| lay(hwnd, &cr, false, cell, a.icon_px).title_h).unwrap_or(28);
+                    if p.y < -th * 2 || p.y > th * 3 {
+                        app(|a| {
+                            if let Some(wi) = win_index(a, hwnd) {
+                                a.wins[wi].drag = None;
+                            }
+                        });
+                        unsafe { let _ = ReleaseCapture(); }
+                        tear_off(hwnd, tab);
+                        return LRESULT(0);
+                    }
+                    let moved_to = app(|a| {
+                        let wi = win_index(a, hwnd)?;
+                        let l = lay(hwnd, &cr, false, cell, a.icon_px);
+                        let mem = members(a, a.wins[wi].group);
+                        let n = mem.len();
+                        let to = (0..n).find(|&i| { let r = tab_rect(&l, n, i); p.x >= r.left && p.x < r.right }).unwrap_or(if p.x < l.strip.left { 0 } else { n - 1 });
+                        if to == tab || tab >= n {
+                            return None;
+                        }
+                        let moving = a.data.remove(mem[tab]);
+                        let mem2 = members(a, a.wins[wi].group);
+                        let at = if to >= mem2.len() { mem2[mem2.len() - 1] + 1 } else if to > tab { mem2[to - 1] + 1 } else { mem2[to] };
+                        a.data.insert(at, moving);
+                        Some(to)
+                    })
+                    .flatten();
+                    if let Some(to) = moved_to {
+                        app(|a| {
+                            if let Some(wi) = win_index(a, hwnd) {
+                                if let Some(dr) = a.wins[wi].drag.as_mut() {
+                                    dr.tab = Some(to);
+                                }
+                            }
+                        });
+                        invalidate(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                if d.moved {
                     apply_drag(hwnd, d);
                 }
                 return LRESULT(0);
@@ -5624,6 +6466,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             LRESULT(0)
         }
+        m if m == WM_FWD => {
+            forward_events();
+            LRESULT(0)
+        }
         WM_OUTSIDE_CLICK => {
             let c = unpack(lp);
             let cleared = app(|a| {
@@ -5645,6 +6491,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             for h in cleared {
                 invalidate(h);
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_GUARD => {
+            guard_tick();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_TWEEN => {
@@ -5719,6 +6569,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             for (id, paths) in drops {
                 add_paths(id, paths);
             }
+            let moves: Vec<_> = PENDING_REORDER.with(|p| p.borrow_mut().drain(..).collect());
+            for (h, parses, at) in moves {
+                reorder_items(h, parses, at);
+            }
             LRESULT(0)
         }
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
@@ -5739,6 +6593,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION => {
+            update_return_positions();
             native::restore_all();
             LRESULT(0)
         }
@@ -5871,10 +6726,14 @@ fn main() {
     unsafe {
         let mut _mx = CreateMutexW(None, true, w!("Local\\Bounds.SingleInstance")).ok();
         // After an update the old copy is still shutting down; give it a few seconds to let go.
-        if std::env::args().any(|a| a == "--after-update") {
+        if std::env::args().any(|a| a == "--after-update" || a == "--restart") {
             for _ in 0..30 {
                 if GetLastError() != ERROR_ALREADY_EXISTS {
                     break;
+                }
+                // Let go of our own handle first, or the lock never disappears.
+                if let Some(h) = _mx.take() {
+                    let _ = CloseHandle(h);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 _mx = CreateMutexW(None, true, w!("Local\\Bounds.SingleInstance")).ok();
@@ -5944,12 +6803,14 @@ fn main() {
         TEST_INPUT.store(std::env::var_os("BOUNDS_TEST").is_some(), Ordering::Relaxed);
         SetTimer(Some(ctl), T_HOVER, 70, None);
         SetTimer(Some(ctl), T_FIRSTRUN, 2500, None);
+        SetTimer(Some(ctl), T_GUARD, 500, None);
         start_mouse_watcher();
 
         let (title_font, label_font) = system_fonts(dpi_of(ctl).max(96) as u32);
         let mons = layouts::monitors();
         let sig = layouts::signature(&mons);
         CUR_SIG.with(|c| *c.borrow_mut() = sig.clone());
+        PREV_MONS.with(|p| *p.borrow_mut() = mons.clone());
         let mut data = layouts::read_config(&sig).unwrap_or_else(model::load);
         let next_id = data.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         // Keep saved positions on the desktop surface.

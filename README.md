@@ -45,11 +45,11 @@
     <td align="center"><sub><b>Tabs</b>: drop one bound on another</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/portal.gif" alt="A folder portal opening a folder in place."></td>
+    <td><img src="assets/demos/portal.gif" alt="A folder link opening a folder in place."></td>
     <td><img src="assets/demos/snap.gif" alt="A bound snapping next to another, keeping the gap."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Folder portals</b>: any folder, right on the desktop</sub></td>
+    <td align="center"><sub><b>Folder links</b>: any folder, right on the desktop</sub></td>
     <td align="center"><sub><b>Snapping</b>: lines up and keeps your gap</sub></td>
   </tr>
   <tr>
@@ -106,13 +106,15 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 - Drag icons in and out; select several with Ctrl, Shift or a drag box; rename in place; press Delete to recycle.
 - Explorer's own right-click menu on every item.
 - Roll a bound up into its title bar; it opens while you point at it. Rolled-up bounds can sit on the taskbar and pop upwards.
-- Drop one bound on another to make tabs; right-click a tab to separate it again.
+- Drop one bound on another to make tabs, drag them to reorder, right-click a tab to separate it again.
+- Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop; icons are also kept at matching spots on the real desktop.
+- Select icons on the desktop and make a bound from them.
 - Lock a bound so it can't be moved, resized or rolled by accident.
 
 </details>
 
 <details>
-<summary><b>Folder portals</b></summary>
+<summary><b>Folder links</b></summary>
 
 - Show any folder on the desktop, and explore its folders in place with a clickable path.
 - Drag files out to move them (Bounds asks first), press Delete to recycle them.
@@ -123,8 +125,9 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Look and feel</b></summary>
 
 - A library of themes, built in and your own, shown as live previews.
-- A visual editor: every colour with its own opacity, fonts with bold, italic and underline, header height, corner
-  roundness, outlines, gradients, and pictures for the header and the body.
+- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, on mouseover or never).
+- A visual editor: every colour with its own opacity, fonts (searchable, each shown in its own typeface) with bold, italic
+  and underline, header height, corner roundness, outlines, gradients, and pictures for the header and the body.
 - See-through backgrounds while icons and names stay solid.
 - **Decorative tops**: a picture along the top that can hang over the edges, stretched, repeated or with fixed ends.
 - Icon names wrap and shorten the way Explorer does.
@@ -168,7 +171,7 @@ exits, if it crashes (a tiny watchdog puts them back), or with `bounds.exe --res
 | `bounds.exe --quit` | ask the running copy to exit cleanly |
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
-| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Portals, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new) |
+| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
 </details>

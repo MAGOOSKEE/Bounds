@@ -36,7 +36,7 @@ fn bound_rows() -> Vec<BoundRow> {
             if d.tab != 0 {
                 detail.push_str("  ·  in a tab group");
             }
-            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder portal" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, explore: d.explore, portal }
+            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder link" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, explore: d.explore, portal }
         })
         .collect()
 }
@@ -228,7 +228,8 @@ unsafe extern "system" fn font_cb(lf: *const LOGFONTW, _tm: *const TEXTMETRICW, 
     let lf = unsafe { &*lf };
     let n = lf.lfFaceName.iter().position(|&c| c == 0).unwrap_or(0);
     let name = String::from_utf16_lossy(&lf.lfFaceName[..n]);
-    if !name.starts_with('@') && !list.contains(&name) {
+    // Symbol fonts (Wingdings and the like) cannot show their own name, so they stay out.
+    if !name.starts_with('@') && lf.lfCharSet.0 != 2 && !list.contains(&name) {
         list.push(name);
     }
     1
@@ -252,7 +253,7 @@ fn installed_fonts() -> Vec<String> {
 }
 
 /// Show a theme in the editor.
-fn theme_to_ui(ui: &SettingsWindow, t: &Theme, fonts: &[String]) {
+fn theme_to_ui(ui: &SettingsWindow, t: &Theme, _fonts: &[String]) {
     ui.set_edit_id(t.id.clone().into());
     ui.set_edit_builtin(t.builtin);
     ui.set_edit_name(t.name.clone().into());
@@ -271,8 +272,6 @@ fn theme_to_ui(ui: &SettingsWindow, t: &Theme, fonts: &[String]) {
     ui.set_edit_grad_h(t.gradient_horizontal);
     ui.set_edit_title_font(t.title_font.clone().into());
     ui.set_edit_label_font(t.label_font.clone().into());
-    ui.set_edit_title_font_index(fonts.iter().position(|f| *f == t.title_font).unwrap_or(0) as i32);
-    ui.set_edit_label_font_index(fonts.iter().position(|f| *f == t.label_font).unwrap_or(0) as i32);
     ui.set_edit_title_size(t.title_size);
     ui.set_edit_label_size(t.label_size);
     ui.set_edit_title_bold(t.title_bold);
@@ -417,7 +416,7 @@ const TUTORIAL: [(&str, &str, &str, &[u8]); 8] = [
     ("Fill it", "Drag icons from your desktop into the bound. Drag them back out to put them on the desktop again.", "Hold Ctrl or Shift to select multiple items like normal, you can even drag select inside a bound.", GIF_FILL),
     ("Roll it up", "Double-click a bound's title bar to fold it away. Point at the title to peek inside; double-click again to unfold it.", "You can also put rolled-up bounds on the taskbar: they pop upwards when you point at them.", GIF_ROLLUP),
     ("Stack bounds as tabs", "Drag one bound by its title and drop it on another. Click the tabs to switch between them.", "Right-click a tab and choose Separate bound to take it out again.", GIF_TABS),
-    ("Show a folder", "Drag across the desktop and choose Create a Folder Portal to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", GIF_PORTAL),
+    ("Show a folder", "Drag across the desktop and choose Create a Folder Link to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", GIF_PORTAL),
     ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", GIF_SNAP),
     ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", GIF_HIDE),
     ("Make it yours", "Pick a theme for your bounds in Personalization, or make your own in the Theme editor.", "That's it. You can come back to this tutorial from Settings at any time.", GIF_THEMES),
@@ -602,6 +601,8 @@ fn main() {
     ui.set_dblclick_roll(st.dblclick_roll);
     ui.set_tab_hover(st.tab_hover);
     ui.set_snap_cells(st.snap_cells);
+    ui.set_tab_style(st.tab_style as i32);
+    ui.set_titlebar(st.titlebar as i32);
     ui.set_dblclick_hide(st.dblclick_hide);
     ui.set_autosave(st.autosave);
     ui.set_keep_autosaves(st.max_autosaves as i32);
@@ -683,6 +684,8 @@ fn main() {
             "max_autosaves" => { settings::update(|s| s.max_autosaves = v.clamp(1, 365) as u32); }
             "roll_ms" => { settings::update(|s| s.roll_ms = v.clamp(40, 2000) as u32); }
             "hide_mode" => { settings::update(|s| s.hide_mode = v.clamp(0, 2) as u32); }
+            "tab_style" => { settings::update(|s| s.tab_style = v.clamp(0, 3) as u32); }
+            "titlebar" => { settings::update(|s| s.titlebar = v.clamp(0, 2) as u32); }
             _ => {}
         }
         ipc::send("reload-settings");
@@ -856,7 +859,7 @@ fn main() {
     // ---- themes: library and editor
     {
         let fonts = Rc::new(installed_fonts());
-        ui.set_font_names(ModelRc::from(Rc::new(VecModel::from(fonts.iter().map(|f| SharedString::from(f.as_str())).collect::<Vec<_>>()))));
+        ui.set_font_results(ModelRc::from(Rc::new(VecModel::from(fonts.iter().map(|f| SharedString::from(f.as_str())).collect::<Vec<_>>()))));
         let current: Rc<RefCell<Theme>> = Rc::new(RefCell::new(Theme::builtins().remove(0)));
         let refresh_library = {
             let weak = ui.as_weak();
@@ -1074,17 +1077,25 @@ fn main() {
             });
         }
         {
-            let (weak, fonts) = (ui.as_weak(), fonts.clone());
-            ui.on_font_picked(move |kind, i| {
+            let weak = ui.as_weak();
+            ui.on_font_picked(move |kind, name| {
                 let Some(u) = weak.upgrade() else { return };
-                let family = if i <= 0 { String::new() } else { fonts.get(i as usize).cloned().unwrap_or_default() };
+                let family = if name.as_str() == "Windows font" { String::new() } else { name.to_string() };
                 if kind.as_str() == "title" {
                     u.set_edit_title_font(family.into());
-                    u.set_edit_title_font_index(i);
                 } else {
                     u.set_edit_label_font(family.into());
-                    u.set_edit_label_font_index(i);
                 }
+            });
+        }
+        {
+            // Narrow the list as the search box changes (every word has to appear in the name).
+            let (weak, fonts) = (ui.as_weak(), fonts.clone());
+            ui.on_font_query(move |q| {
+                let Some(u) = weak.upgrade() else { return };
+                let words: Vec<String> = q.to_lowercase().split_whitespace().map(|w| w.to_string()).collect();
+                let hits: Vec<SharedString> = fonts.iter().filter(|f| { let l = f.to_lowercase(); words.iter().all(|w| l.contains(w.as_str())) }).map(|f| SharedString::from(f.as_str())).collect();
+                u.set_font_results(ModelRc::from(Rc::new(VecModel::from(hits))));
             });
         }
     }

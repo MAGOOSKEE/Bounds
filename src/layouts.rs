@@ -241,23 +241,40 @@ pub fn remap(bounds: &mut [BoundData], meta: &Meta, now: &[Mon]) {
     if now.is_empty() || meta.mons.is_empty() || meta.signature == signature(now) {
         return;
     }
+    fit(bounds, &meta.mons, meta.origin, now);
+}
+
+/// Carry bounds from one monitor set-up to another. Each bound keeps its place on its monitor in
+/// proportion, and a new resolution changes its size the same way (the contents keep their size:
+/// only the display's scale setting changes that). A monitor whose scale setting also changed keeps
+/// the bound's size, which the scale change looks after.
+pub fn fit(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: &[Mon]) {
+    if now.is_empty() || old.is_empty() {
+        return;
+    }
     let cur_origin = virtual_origin(now);
     let primary = now.iter().position(|m| m.primary).unwrap_or(0);
     for d in bounds.iter_mut() {
-        let (sx, sy) = (d.x + meta.origin.0, d.y + meta.origin.1);
-        let (cx, cy) = (sx + d.w / 2, sy + d.h / 2);
-        let si = meta.mons.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or(0);
-        let sm = &meta.mons[si];
+        let (sx, sy) = (d.x + old_origin.0, d.y + old_origin.1);
+        let (cx, cy) = (sx + d.w / 2, sy + 20);
+        let si = old.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or(0);
+        let sm = &old[si];
         let ci = now.iter().position(|m| m.device == sm.device).or(if si < now.len() { Some(si) } else { None }).unwrap_or(primary);
         let cm = &now[ci];
         let (sw, sh) = ((sm.rect.right - sm.rect.left).max(1), (sm.rect.bottom - sm.rect.top).max(1));
         let (cw, ch) = ((cm.rect.right - cm.rect.left).max(1), (cm.rect.bottom - cm.rect.top).max(1));
+        if sw == cw && sh == ch && sm.rect.left - old_origin.0 == cm.rect.left - cur_origin.0 && sm.rect.top - old_origin.1 == cm.rect.top - cur_origin.1 {
+            // Same monitor, same place: nothing to do.
+            continue;
+        }
         let mut nx = cm.rect.left + (sx - sm.rect.left) * cw / sw;
         let mut ny = cm.rect.top + (sy - sm.rect.top) * ch / sh;
-        d.w = d.w.min(cw - 20).max(200);
-        if !d.rolled {
-            d.h = d.h.min(ch - 20).max(120);
+        if sm.dpi == cm.dpi {
+            d.w = d.w * cw / sw;
+            d.h = d.h * ch / sh;
         }
+        d.w = d.w.min(cw - 20).max(120);
+        d.h = d.h.min(ch - 20).max(60);
         nx = nx.clamp(cm.rect.left, (cm.rect.right - d.w).max(cm.rect.left));
         ny = ny.clamp(cm.rect.top, (cm.rect.bottom - 40).max(cm.rect.top));
         d.x = nx - cur_origin.0;
@@ -407,5 +424,32 @@ fn load_with(path: &Path, format: &windows::core::GUID) -> Option<(HBITMAP, i32,
             return None;
         }
         Some((bmp, w as i32, h as i32))
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    fn mon(w: i32, h: i32, dpi: u32) -> Mon {
+        Mon { device: "\\\\.\\DISPLAY1".into(), rect: RECT { left: 0, top: 0, right: w, bottom: h }, primary: true, dpi }
+    }
+
+    #[test]
+    fn new_resolution_resizes_bounds_in_proportion() {
+        let mut b = vec![BoundData::new(1, "A", 1000, 400)];
+        b[0].w = 400;
+        b[0].h = 300;
+        fit(&mut b, &[mon(2560, 1440, 96)], (0, 0), &[mon(1280, 720, 96)]);
+        assert_eq!((b[0].x, b[0].y, b[0].w, b[0].h), (500, 200, 200, 150));
+    }
+
+    #[test]
+    fn scale_change_keeps_the_size_for_the_scale_handler() {
+        let mut b = vec![BoundData::new(1, "A", 1000, 400)];
+        b[0].w = 400;
+        b[0].h = 300;
+        fit(&mut b, &[mon(2560, 1440, 96)], (0, 0), &[mon(1280, 720, 192)]);
+        assert_eq!((b[0].x, b[0].y, b[0].w, b[0].h), (500, 200, 400, 300));
     }
 }
