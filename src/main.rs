@@ -26,7 +26,7 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Controls::{IImageList, EM_SETSEL, ILD_TRANSPARENT};
+use windows::Win32::UI::Controls::{IImageList, TaskDialogIndirect, EM_SETSEL, ILD_TRANSPARENT, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TDCBF_CANCEL_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS, TDN_CREATED};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -570,13 +570,13 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
         if w <= 0 || h <= 0 {
             return None;
         }
-        let (a_body, a_band, title_h, band, radius) = app(|a| {
+        let (a_body, a_band, title_h, band, radius, bt) = app(|a| {
             let wi = win_index(a, hwnd)?;
             let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
             let st = style_of(a, &leader.theme);
             let title_h = lay(hwnd, cr, false, native::spacing(), a.icon_px).title_h;
             let band = !st.band_on_hover || a.wins[wi].hover_win || st.keep_hover;
-            Some((st.alpha.max(2), st.band_alpha.max(2), title_h, band, st.radius))
+            Some((st.alpha.max(2), st.band_alpha.max(2), title_h, band, st.radius, body_top_a(a, hwnd, cr)))
         })
         .flatten()?;
         let screen = GetDC(None);
@@ -610,6 +610,12 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
                 p1[i] = (a << 24) | pm(16) | pm(8) | pm(0);
             }
         }
+        // The strip for a hidden title bar is empty: nothing there, not even the body's colour.
+        if bt > 0 {
+            for px in p1.iter_mut().take((bt as usize * w as usize).min(n)) {
+                *px = 0;
+            }
+        }
         SelectObject(m0, o0);
         let _ = DeleteDC(m0);
         let _ = DeleteObject(d0.into());
@@ -624,7 +630,11 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
                     let d = (dx * dx + dy * dy).sqrt() - rad as f32;
                     if d > -1.0 {
                         let keep = (-d).clamp(0.0, 1.0);
-                        for (x, y) in [(cx, cy), (wu - 1 - cx, cy), (cx, hu - 1 - cy), (wu - 1 - cx, hu - 1 - cy)] {
+                        let bty = bt.max(0) as usize;
+                        for (x, y) in [(cx, bty + cy), (wu - 1 - cx, bty + cy), (cx, hu - 1 - cy), (wu - 1 - cx, hu - 1 - cy)] {
+                            if y >= hu {
+                                continue;
+                            }
                             let i = y * wu + x;
                             let c = p1[i];
                             let sc = |sh: u32| ((((c >> sh) & 0xFF) as f32 * keep) as u32) << sh;
@@ -645,6 +655,7 @@ fn present(hwnd: HWND) {
         if !IsWindow(Some(hwnd)).as_bool() {
             return;
         }
+        sync_shape(hwnd);
         let cr = client(hwnd);
         let (w, h) = (cr.right, cr.bottom);
         let Some((m1, d1, bits)) = compose(hwnd, &cr) else { return };
@@ -759,10 +770,21 @@ fn text_w(dc: HDC, t: &str) -> i32 {
     sz.cx
 }
 
+/// Where a tab sits on the title bar. Every style shares this: the tabs are spread over the room
+/// between the menu and close buttons (up to a sensible width) and centred in it. Flat tabs fill
+/// the whole height; the others sit inside a small margin. Rounded tabs have gaps between them.
 fn tab_rect(l: &Lay, n: usize, i: usize) -> RECT {
-    let avail = l.strip.right - l.strip.left;
-    let w = (avail / n as i32).min(l.s * 150 / 96);
-    RECT { left: l.strip.left + w * i as i32, top: l.s * 3 / 96, right: l.strip.left + w * (i as i32 + 1) - 2, bottom: l.title_h }
+    let sc = |v: i32| v * l.s / 96;
+    let style = TAB_STYLE.load(Ordering::Relaxed);
+    let gap = if style == 3 { sc(4) } else { 0 };
+    let n_i = n.max(1) as i32;
+    let avail = (l.strip.right - l.strip.left).max(1);
+    let w = ((avail - gap * (n_i - 1)) / n_i).min(sc(170)).max(1);
+    let total = w * n_i + gap * (n_i - 1);
+    let left0 = l.strip.left + ((avail - total) / 2).max(0);
+    let (top, bottom) = if style == 1 { (0, l.title_h - 1) } else { (sc(4), l.title_h - sc(4) - 1) };
+    let x0 = left0 + i as i32 * (w + gap);
+    RECT { left: x0, top, right: x0 + w, bottom }
 }
 
 fn resize_zone(l: &Lay, cr: &RECT, rolled: bool, x: i32, y: i32) -> u8 {
@@ -957,12 +979,16 @@ fn native_assign(a: &App) -> std::collections::HashMap<String, Option<(i32, i32)
 fn native_layout(force: bool) {
     let assign = app(|a| native_assign(a)).unwrap_or_default();
     let same = LAST_ASSIGN.with(|l| *l.borrow() == assign);
-    if same && !force {
-        return;
+    if !same || force {
+        native::arrange(&assign);
+        LAST_ASSIGN.with(|l| *l.borrow_mut() = assign);
     }
-    native::arrange(&assign);
-    LAST_ASSIGN.with(|l| *l.borrow_mut() = assign);
-    // Where the mouse watcher must step in.
+    native_rects();
+}
+
+/// Where the mouse watcher must step in: each bound drawn under the icons, as it shows now (a
+/// hidden title bar is not there to grab, so the top of the body is its edge).
+fn native_rects() {
     let rects = app(|a| {
         a.wins
             .iter()
@@ -974,8 +1000,10 @@ fn native_layout(force: bool) {
                 }
                 let cr = client(w.hwnd);
                 let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
+                let bt = body_top_a(a, w.hwnd, &cr);
+                r.top += bt;
                 let sb = if scrollbar(&l, &cr, w.scroll, w.items.len()).is_some() { l.sb + l.pad } else { 0 };
-                (w.hwnd.0 as isize, r, l.title_h, l.grip, sb)
+                (w.hwnd.0 as isize, r, if bt > 0 { 0 } else { l.title_h }, l.grip, sb)
             })
             .collect::<Vec<_>>()
     })
@@ -1932,7 +1960,42 @@ fn settle_reveals() {
     }
 }
 
+/// Is the bound resting on the bottom of its screen (on the taskbar)?
+fn docked_at_bottom(hwnd: HWND) -> bool {
+    let r = rect_in_parent(hwnd);
+    unsafe {
+        let mut o = POINT { x: 0, y: 0 };
+        let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+        let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
+        let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96
+    }
+}
+
+/// A bound put down on the taskbar rolls itself up, to open as the pointer comes. The exception:
+/// one that was opened by double-clicking while it rested on the taskbar stays open when it is
+/// moved away and put back there.
+fn auto_roll_on_dock(hwnd: HWND) {
+    let (rolled, keep, locked) = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
+        Some((leader.rolled, leader.keep_open, leader.locked))
+    })
+    .flatten()
+    .unwrap_or((true, false, true));
+    if !rolled && !keep && !locked && docked_at_bottom(hwnd) {
+        toggle_rollup_by(hwnd, false);
+    }
+}
+
 fn toggle_rollup(hwnd: HWND) {
+    toggle_rollup_by(hwnd, false);
+}
+
+/// Roll a bound up or down; `double_click` says the double-click on its title did it.
+fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
+    let docked = docked_at_bottom(hwnd);
     let cr = client(hwnd);
     let target = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -1948,6 +2011,8 @@ fn toggle_rollup(hwnd: HWND) {
         a.wins[wi].reveal_to = 0.0;
         for m in &mem {
             a.data[*m].rolled = !rolled;
+            // Opening it by double-click while it rests on the taskbar is remembered; rolling it up forgets it.
+            a.data[*m].keep_open = rolled && double_click && docked;
         }
         Some(if rolled { a.wins[wi].full_h } else { l.title_h })
     })
@@ -2198,49 +2263,55 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         if mem_ids.len() > 1 && tab_strip() {
             let n = mem_ids.len();
             let style = TAB_STYLE.load(Ordering::Relaxed);
+            let sc = |v: i32| v * l.s / 96;
             if style == 2 {
-                // Segmented: one joined control, the active segment raised.
+                // Segmented: one joined control with a thin edge.
                 let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
-                let trough = RECT { left: first.left, top: first.top, right: last.right + 2, bottom: l.title_h - l.s * 3 / 96 };
-                round_fill(mem, &trough, st.body, Some(st.rule), 8);
-                for (i, mi) in mem_ids.iter().enumerate() {
-                    let tr = tab_rect(&l, n, i);
-                    let seg = RECT { left: tr.left + 1, top: trough.top + 2, right: tr.right + 1, bottom: trough.bottom - 2 };
-                    let active = a.data[*mi].id == w.active;
-                    if active {
-                        round_fill(mem, &seg, st.tab, None, 6);
-                    } else if w.hover == Hit::Tab(i) {
-                        round_fill(mem, &seg, st.rule, None, 6);
-                    }
-                    if !active && i > 0 && a.data[mem_ids[i - 1]].id != w.active {
-                        fill(mem, &RECT { left: tr.left, top: seg.top + 4, right: tr.left + 1, bottom: seg.bottom - 4 }, st.rule);
-                    }
-                }
+                round_fill(mem, &RECT { left: first.left, top: first.top, right: last.right, bottom: first.bottom }, st.body, Some(st.rule), sc(10));
             }
             for (i, mi) in mem_ids.iter().enumerate() {
                 let td = &a.data[*mi];
                 let tr = tab_rect(&l, n, i);
                 let active = td.id == w.active;
+                let hovered = w.hover == Hit::Tab(i);
                 match style {
                     1 => {
-                        // Flat: plain text, the active tab underlined.
+                        // Flat: square tabs the full height of the bar, the active one lit with an underline.
                         if active {
-                            let u = (l.s * 2 / 96).max(2);
-                            fill(mem, &RECT { left: tr.left + l.s * 8 / 96, top: l.title_h - 1 - u, right: tr.right - l.s * 8 / 96, bottom: l.title_h - 1 }, st.sel_edge);
+                            fill(mem, &tr, st.tab);
+                            let u = sc(2).max(2);
+                            fill(mem, &RECT { left: tr.left, top: tr.bottom - u, right: tr.right, bottom: tr.bottom }, st.sel_edge);
+                        } else if hovered {
+                            fill(mem, &tr, st.rule);
+                        }
+                        if i > 0 {
+                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(6), right: tr.left + 1, bottom: tr.bottom - sc(6) }, st.rule);
                         }
                     }
-                    2 => {}
-                    _ => {
-                        // Rounded: separate pills.
+                    2 => {
+                        // Segmented: the active segment is raised inside the control.
+                        let seg = RECT { left: tr.left + sc(2), top: tr.top + sc(2), right: tr.right - sc(2), bottom: tr.bottom - sc(2) };
                         if active {
-                            round_fill(mem, &tr, st.tab, None, 8);
-                        } else if w.hover == Hit::Tab(i) {
-                            round_fill(mem, &tr, st.rule, None, 8);
+                            round_fill(mem, &seg, st.tab, None, sc(8));
+                        } else if hovered {
+                            round_fill(mem, &seg, st.rule, None, sc(8));
+                        }
+                        let prev_active = i > 0 && a.data[mem_ids[i - 1]].id == w.active;
+                        if i > 0 && !active && !prev_active {
+                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(6), right: tr.left + 1, bottom: tr.bottom - sc(6) }, st.rule);
+                        }
+                    }
+                    _ => {
+                        // Rounded: separate rounded tabs.
+                        if active {
+                            round_fill(mem, &tr, st.tab, None, sc(12));
+                        } else if hovered {
+                            round_fill(mem, &tr, st.rule, None, sc(12));
                         }
                     }
                 }
-                let mut t = RECT { left: tr.left + 8, right: tr.right - 8, ..tr };
-                let lit = active || (style == 1 && w.hover == Hit::Tab(i));
+                let mut t = RECT { left: tr.left + sc(8), right: tr.right - sc(8), ..tr };
+                let lit = active || hovered;
                 text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if lit { st.text } else { st.dim }, false);
             }
         } else {
@@ -2410,7 +2481,8 @@ fn round_corners(hwnd: HWND) {
     unsafe {
         let cr = client(hwnd);
         let r = radius * dpi_of(hwnd) / 96;
-        let rgn = CreateRoundRectRgn(0, 0, cr.right + 1, cr.bottom + 1, r, r);
+        let bt = app(|a| body_top_a(a, hwnd, &cr)).unwrap_or(0);
+        let rgn = CreateRoundRectRgn(0, bt, cr.right + 1, cr.bottom + 1, r, r);
         SetWindowRgn(hwnd, Some(rgn), true);
     }
 }
@@ -2628,29 +2700,25 @@ fn apply_drag(hwnd: HWND, d: Drag) {
         if d.mode & 4 != 0 { r.top = (r.top + dy).min(r.bottom - min_h); }
         if d.mode & 8 != 0 { r.bottom = (r.bottom + dy).max(r.top + min_h); }
     }
-    // Dragging a side edge snaps the width to a whole number of icon columns (one column stacks them).
-    if d.mode != 0 && d.mode & 12 != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
-        // Bottom or top edge: whole rows of icons.
-        let h = r.bottom - r.top;
-        let rows = ((h - l.title_h - 2 * l.pad) as f32 / l.ch as f32).round().max(1.0) as i32;
-        let target = l.title_h + 2 * l.pad + rows * l.ch;
-        if (h - target).abs() <= 10 * l.s / 96 {
-            if d.mode & 8 != 0 {
-                r.bottom = r.top + target;
-            } else {
-                r.top = r.bottom - target;
-            }
-        }
-    }
-    if d.mode != 0 && d.mode & 3 != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
-        let w = r.right - r.left;
-        let cols = ((w - 2 * l.pad) as f32 / l.cw as f32).round().max(1.0) as i32;
-        let target = 2 * l.pad + cols * l.cw;
-        if (w - target).abs() <= 10 * l.s / 96 {
+    // Sizes come in whole and half icon cells (1, 1.5, 2, ...): columns across and rows down.
+    // Holding Alt resizes freely.
+    if d.mode != 0 && SNAP_CELLS.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 {
+        if d.mode & 3 != 0 {
+            let halves = (((r.right - r.left - 2 * l.pad) as f32 / l.cw as f32) * 2.0).round().max(2.0) as i32;
+            let target = 2 * l.pad + halves * l.cw / 2;
             if d.mode & 2 != 0 {
                 r.right = r.left + target;
             } else {
                 r.left = r.right - target;
+            }
+        }
+        if d.mode & 12 != 0 {
+            let halves = (((r.bottom - r.top - l.title_h - 2 * l.pad) as f32 / l.ch as f32) * 2.0).round().max(2.0) as i32;
+            let target = l.title_h + 2 * l.pad + halves * l.ch / 2;
+            if d.mode & 8 != 0 {
+                r.bottom = r.top + target;
+            } else {
+                r.top = r.bottom - target;
             }
         }
     }
@@ -2703,12 +2771,217 @@ fn apply_drag(hwnd: HWND, d: Drag) {
     unsafe {
         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    if d.mode != 0 && !rolled {
+        // The size in icon cells, next to the pointer: "w x h" from a corner, one number from a side.
+        let cells = |v: f32| -> String {
+            let h = (v * 2.0).round() / 2.0;
+            if h.fract().abs() < 0.01 { format!("{}", h as i32) } else { format!("{h:.1}") }
+        };
+        let cols = (r.right - r.left - 2 * l.pad) as f32 / l.cw.max(1) as f32;
+        let rows = (r.bottom - r.top - l.title_h - 2 * l.pad) as f32 / l.ch.max(1) as f32;
+        let text = match (d.mode & 3 != 0, d.mode & 12 != 0) {
+            (true, true) => format!("{} x {}", cells(cols), cells(rows)),
+            (true, false) => cells(cols),
+            (false, true) => cells(rows),
+            _ => String::new(),
+        };
+        tip_show(&text, c);
+    }
     if d.mode != 0 {
         round_corners(hwnd);
         present(hwnd);
     }
     if native_on() {
         native_layout(false);
+    }
+}
+
+thread_local! {
+    static TIP: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static TIP_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            unsafe {
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut ps);
+                let cr = client(hwnd);
+                fill(dc, &cr, rgb(78, 84, 96));
+                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, rgb(30, 33, 40));
+                let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
+                SelectObject(dc, font.into());
+                SetBkMode(dc, TRANSPARENT);
+                let text = TIP_TEXT.with(|t| t.borrow().clone());
+                let mut tr = cr;
+                text_at(dc, &text, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX, rgb(240, 242, 246), false);
+                let _ = EndPaint(hwnd, &ps);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// A small readout beside the pointer (the size while resizing).
+fn tip_show(text: &str, at: POINT) {
+    if text.is_empty() {
+        tip_hide();
+        return;
+    }
+    TIP_TEXT.with(|t| *t.borrow_mut() = text.to_string());
+    unsafe {
+        let dpi = GetDpiForSystem() as i32;
+        let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
+        let dc = GetDC(None);
+        let old = SelectObject(dc, font.into());
+        let tw = text_w(dc, text);
+        SelectObject(dc, old);
+        ReleaseDC(None, dc);
+        let (w, h) = (tw + 18 * dpi / 96, 24 * dpi / 96);
+        let (vx, vy, vw, vh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        let x = (at.x + 18 * dpi / 96).min(vx + vw - w).max(vx);
+        let y = (at.y + 22 * dpi / 96).min(vy + vh - h).max(vy);
+        let cur = TIP.with(|t| t.get());
+        if cur.is_invalid() {
+            let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+            let nh = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsTip"), w!(""), WS_POPUP, x, y, w, h, None, None, Some(hinst), None).unwrap_or_default();
+            if nh.is_invalid() {
+                return;
+            }
+            let _ = SetLayeredWindowAttributes(nh, COLORREF(0), 240, LWA_ALPHA);
+            TIP.with(|t| t.set(nh));
+            let _ = ShowWindow(nh, SW_SHOWNOACTIVATE);
+        } else {
+            let _ = SetWindowPos(cur, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(cur), None, false);
+        }
+    }
+}
+
+fn tip_hide() {
+    let h = TIP.with(|t| t.replace(HWND::default()));
+    if !h.is_invalid() {
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+thread_local! { static COMBO_CURSOR: Cell<Option<HCURSOR>> = const { Cell::new(None) }; }
+
+/// The cursor for moving a bound by its title text: the four-way move arrows, a slash, and a text
+/// reticle (the I-beam), drawn here because Windows has no cursor for the two together.
+fn combo_cursor() -> HCURSOR {
+    if let Some(c) = COMBO_CURSOR.with(|c| c.get()) {
+        return c;
+    }
+    const N: usize = 32;
+    let mut ink = [false; N * N];
+    let mut put = |x: i32, y: i32| {
+        if (0..N as i32).contains(&x) && (0..N as i32).contains(&y) {
+            ink[y as usize * N + x as usize] = true;
+        }
+    };
+    // Move arrows: a cross with an arrowhead at each end, centred at (9, 11).
+    let (cx, cy) = (9, 11);
+    for k in -6..=6 {
+        put(cx + k, cy);
+        put(cx, cy + k);
+    }
+    for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+        for step in 0..4 {
+            for w in -step..=step {
+                let (x, y) = if dx == 0 { (cx + w, cy + dy * (8 - step)) } else { (cx + dx * (8 - step), cy + w) };
+                put(x, y);
+            }
+        }
+    }
+    // The slash between them.
+    for k in 0..=15 {
+        put(19 + k / 3, 19 - k);
+    }
+    // The text reticle: a vertical bar with a short bar at each end.
+    for y in 4..=19 {
+        put(27, y);
+    }
+    for x in 24..=30 {
+        put(x, 4);
+        put(x, 19);
+    }
+    // Black ink with a white edge, so it shows on any background.
+    let mut px = [0u32; N * N];
+    for y in 0..N as i32 {
+        for x in 0..N as i32 {
+            let on = |xx: i32, yy: i32| (0..N as i32).contains(&xx) && (0..N as i32).contains(&yy) && ink[yy as usize * N + xx as usize];
+            if on(x, y) {
+                px[y as usize * N + x as usize] = 0xFF00_0000;
+            } else if (-1..=1).any(|dy| (-1..=1).any(|dx| on(x + dx, y + dy))) {
+                px[y as usize * N + x as usize] = 0xFFFF_FFFF;
+            }
+        }
+    }
+    unsafe {
+        let screen = GetDC(None);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: N as i32, biHeight: -(N as i32), biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let color = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap_or_default();
+        ReleaseDC(None, screen);
+        if color.is_invalid() || bits.is_null() {
+            return LoadCursorW(None, IDC_SIZEALL).unwrap_or_default();
+        }
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, N * N);
+        let mask = CreateBitmap(N as i32, N as i32, 1, 1, None);
+        let info = ICONINFO { fIcon: false.into(), xHotspot: 9, yHotspot: 11, hbmMask: mask, hbmColor: color };
+        let icon = CreateIconIndirect(&info).unwrap_or_default();
+        let _ = DeleteObject(mask.into());
+        let _ = DeleteObject(color.into());
+        let cur = HCURSOR(icon.0);
+        COMBO_CURSOR.with(|c| c.set(Some(cur)));
+        cur
+    }
+}
+
+/// The cursor a bound wants at a point in its window; None = the ordinary pointer. The resize
+/// arrows at the edges, a hand on the buttons, the move arrows on the title bar, and move arrows
+/// with a text reticle over the title text (click to rename). While a menu is open: the plain pointer.
+fn cursor_for(hwnd: HWND, x: i32, y: i32) -> Option<HCURSOR> {
+    if MODAL.with(|m| m.get()) > 0 {
+        return None;
+    }
+    let s = snapshot(hwnd, x, y)?;
+    let load = |id| unsafe { LoadCursorW(None, id).ok() };
+    match s.zone {
+        1 | 2 => return load(IDC_SIZEWE),
+        4 | 8 => return load(IDC_SIZENS),
+        5 | 10 => return load(IDC_SIZENWSE),
+        6 | 9 => return load(IDC_SIZENESW),
+        _ => {}
+    }
+    match s.hit {
+        Hit::Ham | Hit::Close | Hit::Up | Hit::Seg(_) => load(IDC_HAND),
+        Hit::Title if !s.locked => Some(combo_cursor()),
+        Hit::None if y < s.l.title_h && !s.locked => load(IDC_SIZEALL),
+        _ => None,
+    }
+}
+
+/// Over Explorer's own window the cursor is Explorer's to set; to change it from here this thread
+/// briefly shares Explorer's input, sets it, and lets go.
+fn set_cursor_over_explorer(cur: HCURSOR) {
+    unsafe {
+        let Some(lv) = native::listview() else { return };
+        let (them, me) = (GetWindowThreadProcessId(lv, None), GetCurrentThreadId());
+        if them == 0 || them == me {
+            SetCursor(Some(cur));
+            return;
+        }
+        if AttachThreadInput(me, them, true).as_bool() {
+            SetCursor(Some(cur));
+            let _ = AttachThreadInput(me, them, false);
+        }
     }
 }
 
@@ -2836,6 +3109,11 @@ fn forward_events() {
                 WM_MOUSEMOVE => {
                     let wp = if FWD_PRESSED.with(|c| c.get()) { 1 } else { 0 };
                     SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(wp)), lp);
+                    if wp == 0 {
+                        if let Some(cur) = cursor_for(hwnd, p.x, p.y) {
+                            set_cursor_over_explorer(cur);
+                        }
+                    }
                 }
                 0x020A => {
                     SendMessageW(hwnd, 0x020A, Some(WPARAM((data & 0xFFFF_0000) as usize)), Some(pack(pt)));
@@ -3842,12 +4120,71 @@ fn preview_tick() {
     }
 }
 
-/// Ask before replacing the current bounds with a saved layout.
+unsafe extern "system" fn restore_dialog_cb(hwnd: HWND, msg: TASKDIALOG_NOTIFICATIONS, _wp: WPARAM, _lp: LPARAM, _data: isize) -> windows::core::HRESULT {
+    // Come to the front when it opens (Bounds has no window of its own to open it from).
+    if msg == TDN_CREATED {
+        unsafe {
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+    windows::Win32::Foundation::S_OK
+}
+
+/// Ask what to do before a snapshot replaces the current setup: save the current one first,
+/// just restore, or cancel. Returns 1, 2 or 0.
+fn ask_restore(name: &str) -> i32 {
+    let title = wide("Restore layout");
+    let main = wide(&format!("Restore “{name}”?"));
+    let content = wide("Your current bounds and icon positions will be replaced with the ones saved in this layout.");
+    let save_first = wide("Save my current setup first, then restore\nKeeps a layout of how things are now, so you can come back to it.");
+    let just = wide("Restore without saving\nThe current setup is replaced and not kept.");
+    let buttons = [
+        TASKDIALOG_BUTTON { nButtonID: 1001, pszButtonText: PCWSTR(save_first.as_ptr()) },
+        TASKDIALOG_BUTTON { nButtonID: 1002, pszButtonText: PCWSTR(just.as_ptr()) },
+    ];
+    let mut cfg = TASKDIALOGCONFIG::default();
+    cfg.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    cfg.hwndParent = CTL.with(|c| c.get());
+    cfg.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    cfg.pszWindowTitle = PCWSTR(title.as_ptr());
+    cfg.pszMainInstruction = PCWSTR(main.as_ptr());
+    cfg.pszContent = PCWSTR(content.as_ptr());
+    cfg.cButtons = buttons.len() as u32;
+    cfg.pButtons = buttons.as_ptr();
+    cfg.nDefaultButton = 1001;
+    cfg.pfCallback = Some(restore_dialog_cb);
+    let mut pressed = 0i32;
+    let ok = unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, None) }.is_ok();
+    if !ok {
+        // No modern dialog available: a plain yes/no, which also offers to save first.
+        let t = format!("Restore “{name}”?\n\nYour current bounds will be replaced with the ones saved in this layout.\n\nSave your current setup first?\n\nYes: save it, then restore.   No: restore without saving.   Cancel: do nothing.");
+        return match message_box(&t, "Restore layout", MB_YESNOCANCEL | MB_ICONQUESTION) {
+            IDYES => 1,
+            IDNO => 2,
+            _ => 0,
+        };
+    }
+    match pressed {
+        1001 => 1,
+        1002 => 2,
+        _ => 0,
+    }
+}
+
+/// Ask before replacing the current bounds with a saved layout (every way of restoring one comes here).
 fn confirm_restore(id: &str) {
     let name = layouts::list().into_iter().find(|m| m.id == id).map(|m| m.name).unwrap_or_default();
-    let text = format!("Restore “{name}”?\n\nYour current bounds will be replaced with the ones saved in this layout.\n\nTip: save the current layout first if you want to be able to come back to it.");
-    if message_box(&text, "Restore layout", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
-        restore_layout(id);
+    match ask_restore(&name) {
+        1 => {
+            save_layout(layouts::Kind::Manual, Some(format!("Before restoring {name}")));
+            restore_layout(id);
+        }
+        2 => {
+            restore_layout(id);
+        }
+        _ => {}
     }
 }
 
@@ -3931,6 +4268,13 @@ fn bound_menu(hwnd: HWND) {
             add(menu, 9, w!("Separate this tab"), false);
         }
         let _ = AppendMenuW(menu, MF_POPUP, styles.0 as usize, w!("Theme"));
+        if let Ok(colours) = CreatePopupMenu() {
+            for (i, (cname, _)) in theme::QUICK_COLOURS.iter().enumerate() {
+                let n = wide(cname);
+                add(colours, 500 + i, PCWSTR(n.as_ptr()), false);
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, colours.0 as usize, w!("Colour"));
+        }
         add(menu, 2, if rolled { w!("Roll down") } else { w!("Roll up") }, false);
         add(menu, 3, w!("Lock bound"), locked);
         if portal {
@@ -3987,6 +4331,27 @@ fn bound_menu(hwnd: HWND) {
             9 => {
                 if let Some(i) = tabs.iter().position(|t| t.0 == id) {
                     tear_off(hwnd, i);
+                }
+            }
+            c if (500..520).contains(&c) => {
+                // One colour sets the whole look of this bound (and its tabs).
+                if let Some((_, base)) = theme::QUICK_COLOURS.get((c - 500) as usize) {
+                    let t = Theme::quick(*base);
+                    if theme::save_user(&t).is_ok() {
+                        app(|a| {
+                            if let Some(wi) = win_index(a, hwnd) {
+                                let g = a.wins[wi].group;
+                                for m in members(a, g) {
+                                    a.data[m].theme = t.id.clone();
+                                }
+                            }
+                            a.themes = theme::load_all();
+                        });
+                        refresh_themes();
+                        round_corners(hwnd);
+                        invalidate(hwnd);
+                        save_all();
+                    }
                 }
             }
             c if (400..440).contains(&c) => {
@@ -4551,7 +4916,7 @@ fn fwd(h: isize, msg: u32, pt: POINT, data: u32) {
 fn native_zone(pt: POINT) -> Option<(isize, bool)> {
     let rects = NATIVE_RECTS.lock().ok()?;
     rects.iter().rev().find(|(_, r, ..)| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom).map(|(h, r, th, grip, sb)| {
-        let bar = pt.y < r.top + th || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
+        let bar = pt.y < r.top + (*th).max(*grip) || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
         (*h, bar)
     })
 }
@@ -4579,11 +4944,14 @@ fn on_mouse(msg: u32, pt: POINT, data: u32) -> bool {
         let zone = native_zone(pt);
         match msg {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
-                if let Some((h, true)) = zone {
-                    post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
-                    s.fwd = Some(h);
-                    fwd(h, msg, pt, 0);
-                    return true;
+                let alt = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
+                if let Some((h, bar)) = zone {
+                    if bar || alt {
+                        post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
+                        s.fwd = Some(h);
+                        fwd(h, msg, pt, 0);
+                        return true;
+                    }
                 }
             }
             0x020A => {
@@ -4773,8 +5141,9 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(hwnd, &mut ps);
             let cr = client(hwnd);
-            fill(dc, &cr, rgb(59, 140, 255));
-            fill(dc, &RECT { left: 2, top: 2, right: (cr.right - 2).max(2), bottom: (cr.bottom - 2).max(2) }, rgb(28, 64, 120));
+            // The rectangle that stays under the Create menu: translucent violet, darker at the edge.
+            fill(dc, &cr, rgb(70, 18, 150));
+            fill(dc, &RECT { left: 1, top: 1, right: (cr.right - 1).max(1), bottom: (cr.bottom - 1).max(1) }, rgb(82, 34, 152));
             let _ = EndPaint(hwnd, &ps);
         }
         return LRESULT(0);
@@ -4800,7 +5169,9 @@ fn band_window(r: RECT) {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsBand"), w!(""), WS_POPUP | WS_VISIBLE, r.left, r.top, (r.right - r.left).max(1), (r.bottom - r.top).max(1), None, None, Some(hinst), None).unwrap_or_default();
         if !h.is_invalid() {
-            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 110, LWA_ALPHA);
+            let rgn = CreateRoundRectRgn(0, 0, (r.right - r.left).max(1) + 1, (r.bottom - r.top).max(1) + 1, 6, 6);
+            SetWindowRgn(h, Some(rgn), true);
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), BAND_ALPHA, LWA_ALPHA);
             BAND.with(|b| b.set(h));
         }
     }
@@ -4835,6 +5206,39 @@ fn header_shown(hover: bool, editing: bool, rolled: bool) -> bool {
         1 => hover,
         2 => false,
         _ => true,
+    }
+}
+
+/// Where a bound's body rectangle starts inside its window. Normally 0 (the title bar is the top
+/// of the same shape). With the title bar hidden, the strip it would use above the body is empty
+/// and see-through: the body is its own rounded rectangle, and the title bar pops up in that strip,
+/// tucked behind the body's top edge, when the pointer comes.
+fn body_top_a(a: &App, hwnd: HWND, cr: &RECT) -> i32 {
+    if TITLEBAR.load(Ordering::Relaxed) == 0 {
+        return 0;
+    }
+    let Some(wi) = win_index_ro(a, hwnd) else { return 0 };
+    let w = &a.wins[wi];
+    let l = lay(hwnd, cr, false, native::spacing(), a.icon_px);
+    let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled) || cr.bottom <= l.title_h + 2;
+    if header_shown(w.hover_win, w.edit.is_some(), rolled) { 0 } else { l.title_h }
+}
+
+thread_local! {
+    /// The body offset each window was last shaped with (its region follows it).
+    static SHAPE_TOP: RefCell<std::collections::HashMap<isize, i32>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Keep a window's shape (its region, its mouse area) in step with whether its title bar shows.
+fn sync_shape(hwnd: HWND) {
+    let cr = client(hwnd);
+    let bt = app(|a| body_top_a(a, hwnd, &cr)).unwrap_or(0);
+    let old = SHAPE_TOP.with(|m| m.borrow_mut().insert(hwnd.0 as isize, bt));
+    if old.unwrap_or(0) != bt {
+        round_corners(hwnd);
+        if native_on() {
+            native_rects();
+        }
     }
 }
 
@@ -5129,6 +5533,17 @@ fn pop_rows() -> Vec<&'static str> {
     }
 }
 
+/// Size of the Create menu's parts at a given dpi: (border + padding, row height).
+fn pop_metrics(dpi: i32) -> (i32, i32) {
+    (1 + 2 * dpi / 96, 24 * dpi / 96)
+}
+
+fn pop_row_at(hwnd: HWND, y: i32) -> i32 {
+    let (top, rh) = pop_metrics(unsafe { GetDpiForWindow(hwnd) } as i32);
+    let n = pop_rows().len() as i32;
+    ((y - top) / rh.max(1)).clamp(0, n - 1)
+}
+
 unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
@@ -5136,40 +5551,50 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
                 let cr = client(hwnd);
-                let st = style_from(&Theme::builtins()[0]);
-                fill(dc, &cr, st.rule);
-                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, st.body);
-                let (title, _) = app(|a| (a.title_font, 0)).unwrap_or((HFONT::default(), 0));
-                SelectObject(dc, title.into());
+                let dpi = GetDpiForWindow(hwnd) as i32;
+                let sc = |v: i32| v * dpi / 96;
+                // A plain light menu, like the ones Windows draws.
+                fill(dc, &cr, rgb(160, 160, 160));
+                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, rgb(255, 255, 255));
+                let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
+                SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);
-                let rh = (cr.bottom - 2) / pop_rows().len().max(1) as i32;
+                let (top, rh) = pop_metrics(dpi);
+                let folder_row = |i: usize| i == 1 || POP_SEL.with(|p| p.borrow().is_empty()) && i == 1;
                 for (i, t) in pop_rows().iter().enumerate() {
-                    let r = RECT { left: 4, top: 1 + i as i32 * rh + 2, right: cr.right - 4, bottom: 1 + (i as i32 + 1) * rh - 2 };
+                    let r = RECT { left: top, top: top + i as i32 * rh, right: cr.right - top, bottom: top + (i as i32 + 1) * rh };
                     if POP_HOVER.with(|h| h.get()) == i as i32 {
-                        round_fill(dc, &r, st.sel, Some(st.sel_edge), 8);
+                        fill(dc, &r, rgb(145, 201, 247));
                     }
-                    let mut tr = RECT { left: r.left + 12, ..r };
-                    text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, st.text, false);
+                    // The row's picture: a small bound, or a yellow folder.
+                    let ic = sc(16);
+                    let ir = RECT { left: r.left + sc(6), top: r.top + (rh - ic) / 2, right: r.left + sc(6) + ic, bottom: r.top + (rh - ic) / 2 + ic };
+                    if folder_row(i) {
+                        // A small filled yellow folder.
+                        let tab = RECT { left: ir.left, top: ir.top + sc(2), right: ir.left + sc(7), bottom: ir.top + sc(5) };
+                        round_fill(dc, &tab, rgb(222, 168, 40), None, sc(1));
+                        let body = RECT { left: ir.left, top: ir.top + sc(4), right: ir.right, bottom: ir.bottom - sc(1) };
+                        round_fill(dc, &body, rgb(248, 206, 88), Some(rgb(214, 160, 36)), sc(2));
+                    } else {
+                        round_fill(dc, &ir, rgb(70, 70, 76), None, sc(3));
+                        fill(dc, &RECT { left: ir.left + sc(1), top: ir.top + sc(1), right: ir.right - sc(1), bottom: ir.top + sc(4) }, rgb(130, 130, 138));
+                    }
+                    let mut tr = RECT { left: ir.right + sc(8), right: r.right - sc(8), ..r };
+                    text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, rgb(0, 0, 0), false);
                 }
                 let _ = EndPaint(hwnd, &ps);
             }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let cr = client(hwnd);
-            let n = pop_rows().len() as i32;
-            let rh = (cr.bottom - 2) / n.max(1);
-            let row = if rh > 0 { ((hi(lp) - 1) / rh).clamp(0, n - 1) } else { -1 };
+            let row = pop_row_at(hwnd, hi(lp));
             if POP_HOVER.with(|h| h.replace(row)) != row {
                 invalidate(hwnd);
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let cr = client(hwnd);
-            let n = pop_rows().len() as i32;
-            let rh = (cr.bottom - 2) / n.max(1);
-            let row = ((hi(lp) - 1) / rh.max(1)).clamp(0, n - 1);
+            let row = pop_row_at(hwnd, hi(lp));
             let target = POP_RECT.with(|r| r.get());
             log(&format!("popup click row {row} target {},{} {}x{}", target.left, target.top, target.right - target.left, target.bottom - target.top));
             let sel: Vec<String> = POP_SEL.with(|p| std::mem::take(&mut *p.borrow_mut()));
@@ -5219,19 +5644,18 @@ fn pop_show(target: RECT) {
     let c = cursor_pos();
     let dpi = unsafe { GetDpiForSystem() } as i32;
     let rows = pop_rows().len() as i32;
-    let (w_, h_) = (230 * dpi / 96, (2 + 37 * rows) * dpi / 96);
+    let (pad, rh) = pop_metrics(dpi);
+    let (w_, h_) = (210 * dpi / 96, 2 * pad + rows * rh);
     let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
-    let x = (c.x + 6).min(vx + vw - w_).max(vx);
-    let y = (c.y + 6).min(vy + vh - h_).max(vy);
+    // Beside the pointer, its lower corner at the pointer (on the other side if it would run off).
+    let x = if c.x + 2 + w_ <= vx + vw { c.x + 2 } else { c.x - w_ - 2 }.max(vx);
+    let y = (c.y - h_ + 2).min(vy + vh - h_).max(vy);
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsPop"), w!(""), WS_POPUP, x, y, w_, h_, None, None, Some(hinst), None).unwrap_or_default();
         if h.is_invalid() {
             return;
         }
-        let r = RECT { left: 0, top: 0, right: w_, bottom: h_ };
-        let rgn = CreateRoundRectRgn(0, 0, r.right + 1, r.bottom + 1, 14, 14);
-        SetWindowRgn(h, Some(rgn), true);
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
         POP.with(|p| p.set(h));
         POP_RECT.with(|r| r.set(target));
@@ -5242,9 +5666,14 @@ fn pop_show(target: RECT) {
     }
 }
 
-const FAR_PX: i32 = 48;
-const NEAR_PX: i32 = 28;
-const DORMANT_MS: u64 = 1000;
+/// The opacity of the rectangle that stays under the Create menu.
+const BAND_ALPHA: u8 = 122;
+/// The Create menu and its rectangle stay fully shown within about a centimetre of them, fade out
+/// as the pointer moves away, and are gone at two inches (measured at 96 dpi, scaled with the screen).
+const STABLE_PX: f64 = 38.0;
+const GONE_PX: f64 = 192.0;
+/// How long they wait, faded away, for the pointer to come back.
+const DORMANT_MS: u64 = 2500;
 
 fn set_pop_alpha(f: f32) {
     unsafe {
@@ -5254,7 +5683,7 @@ fn set_pop_alpha(f: f32) {
         }
         let b = BAND.with(|b| b.get());
         if !b.is_invalid() {
-            let _ = SetLayeredWindowAttributes(b, COLORREF(0), (110.0 * f) as u8, LWA_ALPHA);
+            let _ = SetLayeredWindowAttributes(b, COLORREF(0), (BAND_ALPHA as f32 * f) as u8, LWA_ALPHA);
         }
     }
 }
@@ -5322,38 +5751,60 @@ fn fade_tick() {
     set_pop_alpha(if state == 2 { 1.0 - k } else { k });
 }
 
-/// Every 40 ms while the popup is up or faded away.
+/// How far a point is from a rectangle (0 inside it).
+fn dist_to_rect(p: POINT, r: &RECT) -> f64 {
+    let dx = (r.left - p.x).max(0).max(p.x - r.right) as f64;
+    let dy = (r.top - p.y).max(0).max(p.y - r.bottom) as f64;
+    dx.hypot(dy)
+}
+
+/// The rectangle that stays under the menu together with the menu itself: what the pointer is measured from.
+fn pop_box() -> RECT {
+    let mut b = POP_RECT.with(|r| r.get());
+    let p = POP.with(|p| p.get());
+    if !p.is_invalid() {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(p, &mut r);
+        }
+        b = RECT { left: b.left.min(r.left), top: b.top.min(r.top), right: b.right.max(r.right), bottom: b.bottom.max(r.bottom) };
+    }
+    b
+}
+
+/// Every 40 ms while the popup is up or faded away. The menu and its rectangle stay solid near
+/// them, fade as the pointer moves away and are gone far away; coming back brings them back.
 fn pop_tick() {
     let state = POP_STATE.with(|s| s.get());
     let c = cursor_pos();
-    let e = BAND_END_PT.with(|b| b.get());
-    let dpi = unsafe { GetDpiForSystem() } as i32;
-    let dist2 = ((c.x - e.x) as i64).pow(2) + ((c.y - e.y) as i64).pow(2);
+    let dpi = unsafe { GetDpiForSystem() } as f64;
+    let (stable, gone) = (STABLE_PX * dpi / 96.0, GONE_PX * dpi / 96.0);
     match state {
-        1 => {
-            let far = (FAR_PX * dpi / 96) as i64;
+        1 | 3 => {
+            let d = dist_to_rect(c, &pop_box());
+            let f = (1.0 - (d - stable) / (gone - stable).max(1.0)).clamp(0.0, 1.0) as f32;
             let old = now_ms().saturating_sub(POP_BORN.with(|b| b.get())) > 30_000;
-            if dist2 > far * far {
-                start_fade(true);
-            } else if old {
-                start_fade(false);
-            }
-        }
-        3 => {
-            let near = (NEAR_PX * dpi / 96) as i64;
-            if now_ms().saturating_sub(POP_LEFT.with(|d| d.get())) > DORMANT_MS || POP.with(|p| p.get()).is_invalid() {
-                pop_close();
-            } else if dist2 < near * near {
-                // Back near the end point: the rectangle and dialog fade back in.
-                set_pop_alpha(0.0);
-                show_pop_windows(true);
-                POP_STATE.with(|s| s.set(4));
-                POP_FADE.with(|f| f.set(now_ms()));
-                let ctl = CTL.with(|c| c.get());
-                unsafe {
-                    let _ = KillTimer(Some(ctl), T_POP);
-                    SetTimer(Some(ctl), T_FADE, 16, None);
+            if POP.with(|p| p.get()).is_invalid() || old {
+                if old {
+                    start_fade(false);
+                } else {
+                    pop_close();
                 }
+            } else if f <= 0.0 {
+                if state == 1 {
+                    set_pop_alpha(0.0);
+                    show_pop_windows(false);
+                    POP_STATE.with(|s| s.set(3));
+                    POP_LEFT.with(|l| l.set(now_ms()));
+                } else if now_ms().saturating_sub(POP_LEFT.with(|l| l.get())) > DORMANT_MS {
+                    pop_close();
+                }
+            } else {
+                if state == 3 {
+                    show_pop_windows(true);
+                    POP_STATE.with(|s| s.set(1));
+                }
+                set_pop_alpha(f);
             }
         }
         _ => {
@@ -5704,14 +6155,8 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut p);
             }
-            let id = match snapshot(hwnd, p.x, p.y).map(|s| s.zone) {
-                Some(1) | Some(2) => IDC_SIZEWE,
-                Some(4) | Some(8) => IDC_SIZENS,
-                Some(5) | Some(10) => IDC_SIZENWSE,
-                Some(6) | Some(9) => IDC_SIZENESW,
-                _ => IDC_ARROW,
-            };
-            unsafe { SetCursor(LoadCursorW(None, id).ok()) };
+            let cur = cursor_for(hwnd, p.x, p.y).or_else(|| unsafe { LoadCursorW(None, IDC_ARROW).ok() });
+            unsafe { SetCursor(cur) };
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
@@ -5939,6 +6384,17 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             unsafe { let _ = SetFocus(Some(hwnd)); }
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
+            let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
+            if alt && !s.locked && s.zone == 0 && matches!(s.hit, Hit::Body | Hit::None | Hit::Title | Hit::Item(_)) {
+                let c = cursor_pos();
+                app(|a| {
+                    if let Some(wi) = win_index(a, hwnd) {
+                        a.wins[wi].drag = Some(Drag { mode: 0, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: None });
+                    }
+                });
+                unsafe { SetCapture(hwnd); }
+                return LRESULT(0);
+            }
             match s.hit {
                 Hit::Ham => bound_menu(hwnd),
                 Hit::Close => {
@@ -6077,6 +6533,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            tip_hide();
             let was_mq = app(|a| {
                 let wi = win_index(a, hwnd)?;
                 let w = &mut a.wins[wi];
@@ -6118,7 +6575,11 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
                 if d.moved {
                     if d.mode == 0 && d.tab.is_none() {
-                        try_merge_tabs(hwnd);
+                        if bound_under(cursor_pos(), hwnd).is_some() {
+                            try_merge_tabs(hwnd);
+                        } else {
+                            auto_roll_on_dock(hwnd);
+                        }
                     }
                     check_dpi(hwnd);
                     save_all();
@@ -6148,7 +6609,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                             }
                         });
                         finish_edit(hwnd, false);
-                        toggle_rollup(hwnd);
+                        toggle_rollup_by(hwnd, true);
                     }
                 }
                 _ => {}
@@ -6399,7 +6860,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_LAYOUT_RESTORE => {
             if let Some(m) = layouts::list().get(lp.0 as usize) {
-                restore_layout(&m.id);
+                confirm_restore(&m.id);
             }
             LRESULT(0)
         }
@@ -6669,6 +7130,13 @@ fn main() {
         }
         return;
     }
+    // Used by the demo recorder: write the quick-colour themes into the themes folder.
+    if std::env::args().any(|a| a == "--make-quick-themes") {
+        for (_, c) in theme::QUICK_COLOURS {
+            let _ = theme::save_user(&Theme::quick(c));
+        }
+        return;
+    }
     // Diagnostics: check GitHub for a newer release and write the answer to a file.
     if std::env::args().any(|a| a == "--check-update") {
         let r = update::check(&update_repo());
@@ -6789,6 +7257,7 @@ fn main() {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(bound_proc), hInstance: hinst, hCursor: cursor, lpszClassName: w!("BoundsPanel"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(ctl_proc), hInstance: hinst, lpszClassName: w!("BoundsCtl"), ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tip_proc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: w!("BoundsTip"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(pop_proc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: w!("BoundsPop"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(preview_proc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: w!("BoundsPreview"), ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(deco_proc), hInstance: hinst, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), lpszClassName: w!("BoundsDeco"), ..Default::default() });
@@ -6833,6 +7302,16 @@ fn main() {
             *a.borrow_mut() = Some(App { data: data2, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], themes: theme::load_all(), max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
         });
         app(|a| rebuild_fonts(a));
+        // The very first start: keep the desktop exactly as it was, before Bounds moves a single icon.
+        {
+            let st = settings::load();
+            // (A test copy skips it, unless BOUNDS_FIRST_SNAPSHOT asks to exercise it.)
+            let test_copy = std::env::var_os("BOUNDS_MULTI").is_some() || std::env::var_os("BOUNDS_TEST").is_some();
+            if !st.welcomed && !st.first_snapshot && (!test_copy || std::env::var_os("BOUNDS_FIRST_SNAPSHOT").is_some()) {
+                save_layout(layouts::Kind::Manual, Some("Before Bounds".to_string()));
+                settings::update(|s| s.first_snapshot = true);
+            }
+        }
         let group_ids: Vec<u32> = app(|a| a.data.iter().filter(|d| d.tab == 0).map(|d| d.id).collect()).unwrap_or_default();
         app(|a| {
             for g in group_ids {

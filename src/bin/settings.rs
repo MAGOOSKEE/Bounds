@@ -1077,6 +1077,24 @@ fn main() {
             });
         }
         {
+            // One colour for the whole look: made into a theme and applied to every bound.
+            let (refresh, toast) = (refresh_library.clone(), toast.clone());
+            ui.on_quick_colour(move |hex| {
+                let h = hex.trim().trim_start_matches('#');
+                let Ok(base) = u32::from_str_radix(h, 16) else { return };
+                if h.len() != 6 {
+                    return;
+                }
+                let t = Theme::quick(base);
+                if theme::save_user(&t).is_ok() {
+                    refresh();
+                    ipc::send("reload-themes");
+                    ipc::send(&format!("theme-all\t{}", t.id));
+                    toast(&format!("{} applied to all bounds.", t.name));
+                }
+            });
+        }
+        {
             let weak = ui.as_weak();
             ui.on_font_picked(move |kind, name| {
                 let Some(u) = weak.upgrade() else { return };

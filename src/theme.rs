@@ -134,6 +134,8 @@ impl Theme {
             t.title_font = DEFAULT_TITLE_FONT.into();
             t.title_size = DEFAULT_TITLE_SIZE;
             t.title_bold = false;
+            // The larger title text needs a little more room in the bar.
+            t.header_h = t.header_h.max(DEFAULT_HEADER_H);
         }
         v
     }
@@ -142,6 +144,106 @@ impl Theme {
 /// The title face and size every built-in skin uses.
 pub const DEFAULT_TITLE_FONT: &str = "Segoe UI Variable Display Semibold";
 pub const DEFAULT_TITLE_SIZE: i32 = 12;
+pub const DEFAULT_HEADER_H: i32 = 32;
+
+/// The quick colours: a name and the base colour each gives a whole look from.
+pub const QUICK_COLOURS: [(&str, u32); 14] = [
+    ("Graphite", 0x2b2f36),
+    ("Slate", 0x3d4a5c),
+    ("Blue", 0x2f6fe4),
+    ("Sky", 0x3aa0e8),
+    ("Teal", 0x1f9d8f),
+    ("Green", 0x3a9d5d),
+    ("Lime", 0x8ab83a),
+    ("Yellow", 0xe0b83a),
+    ("Orange", 0xe8803a),
+    ("Red", 0xd9483f),
+    ("Pink", 0xd9549b),
+    ("Purple", 0x8a5ad9),
+    ("White", 0xf3f4f6),
+    ("Black", 0x101114),
+];
+
+fn to_hsl(c: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (mx + mn) / 2.0;
+    if (mx - mn).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) };
+    let h = if mx == r { (g - b) / d + if g < b { 6.0 } else { 0.0 } } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    (h / 6.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+    let (s, l) = (s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let ch = |mut t: f32| {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        let v = if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        };
+        (v * 255.0).round().clamp(0.0, 255.0) as u32
+    };
+    (ch(h + 1.0 / 3.0) << 16) | (ch(h) << 8) | ch(h - 1.0 / 3.0)
+}
+
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let m = |sh: u32| ((((a >> sh) & 255) as f32) * (1.0 - t) + (((b >> sh) & 255) as f32) * t).round() as u32;
+    (m(16) << 16) | (m(8) << 8) | m(0)
+}
+
+impl Theme {
+    /// A whole look from one colour: it is the body; the title bar, lines, tabs and selection are
+    /// shades of it, and the text is light or dark to stay readable.
+    pub fn from_colour(id: &str, name: &str, base: u32) -> Theme {
+        let (h, s, l) = to_hsl(base);
+        // Dark or light by how bright it looks (not by its lightness alone: yellow is light, blue is not).
+        let lum = 0.299 * ((base >> 16) & 255) as f32 + 0.587 * ((base >> 8) & 255) as f32 + 0.114 * (base & 255) as f32;
+        let dark = lum < 140.0;
+        let sgn = if dark { 1.0 } else { -1.0 };
+        let shade = |k: f32, sat: f32| from_hsl(h, s * sat, (l + k * sgn).clamp(0.03, 0.97));
+        let text = if dark { from_hsl(h, (s * 0.25).min(0.25), 0.94) } else { from_hsl(h, (s * 0.4).min(0.4), 0.10) };
+        let sel_edge = if s < 0.12 { 0x3b8cff } else { from_hsl(h, s.clamp(0.55, 0.95), if dark { 0.66 } else { 0.42 }) };
+        let mut t = Theme::base(id, name);
+        t.body = base;
+        t.body2 = shade(-0.08, 1.0);
+        t.band = shade(0.06, 0.9);
+        t.rule = shade(0.13, 0.8);
+        t.outline_color = t.rule;
+        t.tab = shade(0.17, 0.9);
+        t.text = text;
+        t.dim = mix_rgb(text, base, 0.45);
+        t.sel_edge = sel_edge;
+        t.sel = mix_rgb(base, sel_edge, 0.35);
+        t.title_font = DEFAULT_TITLE_FONT.into();
+        t.title_size = DEFAULT_TITLE_SIZE;
+        t.title_bold = false;
+        t.header_h = DEFAULT_HEADER_H;
+        t
+    }
+
+    /// The saved theme for a quick colour (made on first use, then reused).
+    pub fn quick(base: u32) -> Theme {
+        let id = format!("colour-{:06x}", base & 0xFF_FFFF);
+        let name = QUICK_COLOURS.iter().find(|(_, c)| *c == base).map(|(n, _)| format!("Colour {n}")).unwrap_or_else(|| format!("Colour #{:06X}", base & 0xFF_FFFF));
+        Theme::from_colour(&id, &name, base & 0xFF_FFFF)
+    }
+}
 
 /// The ids of the built-in themes in their fixed order (a number in an old save maps to one of these).
 pub const BUILTIN_IDS: [&str; 11] = ["dark", "light", "solid", "glass", "blue", "midnight", "forest", "sunset", "paper", "outline", "mono"];
@@ -346,6 +448,28 @@ mod tests {
             assert_eq!(t.title_font, DEFAULT_TITLE_FONT, "{}", t.id);
             assert_eq!(t.title_size, 12, "{}", t.id);
             assert!(!t.title_bold, "{}", t.id);
+        }
+    }
+
+    #[test]
+    fn a_colour_makes_a_readable_whole_look() {
+        for (name, c) in QUICK_COLOURS {
+            let t = Theme::quick(c);
+            // Text must stand clear of the body, in both the light and the dark cases.
+            let lum = |x: u32| 0.299 * ((x >> 16) & 255) as f32 + 0.587 * ((x >> 8) & 255) as f32 + 0.114 * (x & 255) as f32;
+            assert!((lum(t.text) - lum(t.body)).abs() > 90.0, "{name}: text too close to the body");
+            assert!(t.id.starts_with("colour-") && safe_id(&t.id));
+        }
+    }
+
+    /// Writes every quick colour as a theme file into the folder named by BOUNDS_DUMP_THEMES (to look at them).
+    #[test]
+    #[ignore]
+    fn dump_quick_colours() {
+        let Some(dir) = std::env::var_os("BOUNDS_DUMP_THEMES") else { return };
+        for (_, c) in QUICK_COLOURS {
+            let t = Theme::quick(c);
+            std::fs::write(std::path::Path::new(&dir).join(format!("{}.theme", t.id)), t.to_text()).unwrap();
         }
     }
 

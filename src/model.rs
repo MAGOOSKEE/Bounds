@@ -18,11 +18,13 @@ pub struct BoundData {
     pub tab: u32,           // tab group id; 0 = not tabbed
     pub explore: bool,      // portal: navigate into folders inside the bound
     pub dpi: i32,           // display scaling the size was saved at (0 = unknown)
+    /// Opened by double-clicking while resting on the taskbar: it stays open when put back there.
+    pub keep_open: bool,
 }
 
 impl BoundData {
     pub fn new(id: u32, title: &str, x: i32, y: i32) -> Self {
-        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0 }
+        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0, keep_open: false }
     }
 }
 
@@ -72,6 +74,7 @@ pub fn parse(t: &str) -> Vec<BoundData> {
             "tab" => f.tab = n().max(0) as u32,
             "explore" => f.explore = n() != 0,
             "dpi" => f.dpi = n().max(0),
+            "keep_open" => f.keep_open = n() != 0,
             "item" => f.items.push(v.to_string()),
             _ => {}
         }
@@ -87,8 +90,8 @@ pub fn to_text(bounds: &[BoundData]) -> String {
     let mut s = String::new();
     for f in bounds {
         s.push_str(&format!(
-            "[bound {}]\ntitle={}\nx={}\ny={}\nw={}\nh={}\nrolled={}\nlocked={}\ntheme={}\nportal={}\ntab={}\nexplore={}\ndpi={}\n",
-            f.id, f.title.replace(['\r', '\n'], " "), f.x, f.y, f.w, f.h, f.rolled as i32, f.locked as i32, f.theme, f.portal, f.tab, f.explore as i32, f.dpi
+            "[bound {}]\ntitle={}\nx={}\ny={}\nw={}\nh={}\nrolled={}\nlocked={}\ntheme={}\nportal={}\ntab={}\nexplore={}\ndpi={}\nkeep_open={}\n",
+            f.id, f.title.replace(['\r', '\n'], " "), f.x, f.y, f.w, f.h, f.rolled as i32, f.locked as i32, f.theme, f.portal, f.tab, f.explore as i32, f.dpi, f.keep_open as i32
         ));
         for it in &f.items {
             s.push_str(&format!("item={it}\n"));

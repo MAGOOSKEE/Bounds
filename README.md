@@ -60,9 +60,33 @@
     <td align="center"><sub><b>Hide</b>: double-click the desktop to clear it</sub></td>
     <td align="center"><sub><b>Decorative tops</b>: a hedge, a burnout, or your own</sub></td>
   </tr>
+  <tr>
+    <td><img src="assets/demos/tab-styles.gif" alt="One tabbed bound switching between the Rounded, Segmented, Flat and Menu Only tab styles."></td>
+    <td><img src="assets/demos/titlebar.gif" alt="A title bar that is hidden until the pointer comes, then pops up from behind the bound."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Tab styles</b>: Rounded, Segmented, Flat or Menu Only</sub></td>
+    <td align="center"><sub><b>Title bars</b>: always, on mouseover, or never</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/colours.gif" alt="One bound changing its whole look as a single colour is picked."></td>
+    <td><img src="assets/demos/resize.gif" alt="Resizing a bound by a corner and a side, with its size in icon cells beside the pointer."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>One colour</b>: pick it, the whole look follows</sub></td>
+    <td align="center"><sub><b>Resize in cells</b>: whole and half icon cells, shown as you drag</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/dock.gif" alt="A bound put down on the taskbar rolls itself up and opens upwards when the pointer comes."></td>
+    <td><img src="docs/images/restore-dialog.png" alt="The dialog that asks before restoring a layout, with a choice to save the current setup first."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Taskbar</b>: a bound put on it rolls up by itself</sub></td>
+    <td align="center"><sub><b>Snapshots</b>: restoring asks first, and can save what you have</sub></td>
+  </tr>
 </table>
 
-<sub>Recorded from a real desktop by [`scripts/record_demos.py`](scripts/record_demos.py).</sub>
+<sub>Recorded from a real desktop by [`scripts/record_demos.py`](scripts/record_demos.py), which also makes the pictures below.</sub>
 
 ## A look around
 
@@ -80,8 +104,39 @@
     <td><img src="docs/images/editor.png" alt="The theme editor with its live preview."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Personalization</b>: a library of themes</sub></td>
-    <td align="center"><sub><b>Theme editor</b>: change anything, see it live</sub></td>
+    <td align="center"><sub><b>Personalization</b>: quick colours, tab styles, title bars and themes</sub></td>
+    <td align="center"><sub><b>Theme editor</b>: change anything, see it live, with a font search</sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/create-menu.png" alt="The rectangle left by a drag and the Create menu beside the pointer."></td>
+    <td width="50%"><img src="docs/images/title-bar.png" alt="A hidden title bar, and the same bound with it popped up from behind."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Create</b>: the rectangle stays, the menu is beside the pointer</sub></td>
+    <td align="center"><sub><b>Title bar on mouseover</b>: hidden, then popped up behind the bound</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/tab-styles.png" alt="The four tab styles on the same bound."></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Tab styles</b></sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/quick-colours.png" alt="The same bound in six quick colours."></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Quick colours</b>: one colour sets the whole look</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/resize-readout.png" alt="Resizing a bound, with its size in icon cells beside the pointer."></td>
+    <td><img src="docs/images/cursors.png" alt="The cursors on a bound's title bar: move, move with a text reticle, hand, and the normal pointer in a menu."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Resize</b>: the size in icon cells, beside the pointer</sub></td>
+    <td align="center"><sub><b>Cursors</b>: move, rename, buttons, menus</sub></td>
   </tr>
 </table>
 
@@ -103,9 +158,10 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Bounds</b></summary>
 
 - Draw one by dragging across an empty part of the desktop, with the left button, the right button or both.
-- Drag icons in and out; select several with Ctrl, Shift or a drag box; rename in place; press Delete to recycle.
+- Drag icons in and out and around; select several with Ctrl, Shift or a drag box; rename in place; press Delete to recycle.
+- Resize in whole and half icon cells, with the size shown beside the pointer as you drag.
 - Explorer's own right-click menu on every item.
-- Roll a bound up into its title bar; it opens while you point at it. Rolled-up bounds can sit on the taskbar and pop upwards.
+- Roll a bound up into its title bar; it opens while you point at it. Put one on the taskbar and it rolls up by itself, and pops upwards.
 - Drop one bound on another to make tabs, drag them to reorder, right-click a tab to separate it again.
 - Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop; icons are also kept at matching spots on the real desktop.
 - Select icons on the desktop and make a bound from them.
@@ -125,7 +181,9 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Look and feel</b></summary>
 
 - A library of themes, built in and your own, shown as live previews.
-- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, on mouseover or never).
+- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, or popping up from behind the bound on mouseover, or never: hold Alt and drag to move).
+- The cursor tells you what you are on: move arrows, a hand on the buttons, and move arrows with a text reticle over the title.
+- Pick one colour and the whole look follows it, for every bound or just one.
 - A visual editor: every colour with its own opacity, fonts (searchable, each shown in its own typeface) with bold, italic
   and underline, header height, corner roundness, outlines, gradients, and pictures for the header and the body.
 - See-through backgrounds while icons and names stay solid.
@@ -138,8 +196,10 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Desktop</b></summary>
 
 - Snapping to screen edges, the middle of the screen and other bounds, keeping the gap you already use (hold Alt to skip it).
+- When the screen resolution changes, bounds change size in proportion; only the Windows scale setting changes what is inside them.
 - Double-click the desktop to hide everything, only the icons outside bounds, or only the bounds. Ctrl+Alt+H does it too.
 - **Layouts**: save your whole desktop and bring it back, with daily automatic saves and full-resolution previews.
+  A "Before Bounds" snapshot is taken the first time Bounds runs, and restoring one asks first and can save your current setup.
   Works across monitors, and follows you when monitors are added or removed.
 - Sharp on every display: follows each monitor's scaling.
 

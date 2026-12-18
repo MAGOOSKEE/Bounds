@@ -1,6 +1,6 @@
 [package]
 name = "bounds"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Bounds: free desktop bounds"
 license = "PolyForm-Noncommercial-1.0.0"

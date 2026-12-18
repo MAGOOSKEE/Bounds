@@ -7,7 +7,8 @@ Windows draws it (PrintWindow with full content), which includes the bounds but 
 
     python scripts/record_demos.py <bounds.exe> [scene ...]
 
-Scenes: create, rollup, portal, tabs, snap, hide, themes, textures (default: all).
+Scenes: welcome, fill, create, rollup, portal, tabs, snap, hide, themes, textures, tabstyles, titlebar,
+colours, resize, dock, cursors, restore (default: all). Some also leave a still in docs/images.
 """
 import ctypes
 import math
@@ -58,6 +59,7 @@ WM_MOUSELEAVE = 0x2A3
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "demos")
+STILLS = os.path.join(ROOT, "docs", "images")
 REGION_W, REGION_H = 800, 450
 FPS = 20
 # Scenes are written for a 960 x 540 area; positions and sizes scale to the real one.
@@ -185,8 +187,12 @@ def cursor_masks(scale=1.0):
 class Demo:
     """One recording: a Bounds copy, a desktop region, a virtual pointer and the frames."""
 
-    def __init__(self, exe, name, bounds_ini, settings="", folders=None):
+    def __init__(self, exe, name, bounds_ini, settings="", folders=None, test=False, bottom=False, taskbar=False, quick=False):
         self.exe, self.name = exe, name
+        # test: pointer hover stays until a "left" message (no leave tracking); bottom: record the bottom of
+        # the screen; taskbar: draw a stand-in taskbar there; quick: write the quick-colour themes first.
+        self.test, self.bottom, self.taskbar, self.quick = test, bottom, taskbar, quick
+        self.label, self.over = None, None
         self.desk = user32.FindWindowW("Progman", None)
         self.data = tempfile.mkdtemp(prefix="bounds-demo-")
         os.makedirs(os.path.join(self.data, "Bounds"), exist_ok=True)
@@ -222,6 +228,10 @@ class Demo:
         open(os.path.join(self.data, "Bounds", "bounds.ini"), "w").write("\n".join(lines) + "\n")
         open(os.path.join(self.data, "Bounds", "settings.ini"), "w").write(self.settings)
         env = dict(os.environ, APPDATA=self.data, BOUNDS_MULTI="1", BOUNDS_DEMO="1")
+        if self.test:
+            env["BOUNDS_TEST"] = "1"
+        if self.quick:
+            subprocess.run([self.exe, "--make-quick-themes"], env=env)
         if getattr(self, "no_hint", False):
             env["BOUNDS_DEMO_NOHINT"] = "1"
         env.pop("BOUNDS_TEST_PARENT", None)
@@ -243,6 +253,8 @@ class Demo:
         taken = others_bounds(-1, self.desk)
         sw = user32.GetSystemMetrics(0)
         sh = user32.GetSystemMetrics(1)
+        if self.bottom:  # the bottom of the screen, where the taskbar is
+            return sw - REGION_W - 40, sh - REGION_H
         for rx in range(sw - REGION_W - 40, 300, -80):
             for ry in range(80, sh - REGION_H - 80, 60):
                 if not any(not (rx + REGION_W < l or r < rx or ry + REGION_H < t or b < ry) for l, t, r, b in taken):
@@ -278,10 +290,22 @@ class Demo:
             f.write(line + "\n")
         user32.PostMessageW(self.ctl, WM_COMMANDS, 0, 0)
 
+    def set_setting(self, key, value):
+        """Change one setting the way the settings window would, and tell the running copy."""
+        path = os.path.join(self.data, "Bounds", "settings.ini")
+        lines = [l for l in open(path).read().splitlines() if not l.startswith(key + "=")]
+        lines.append(f"{key}={value}")
+        open(path, "w").write("\n".join(lines) + "\n")
+        self.send_cmd("reload-settings")
+
     def move(self, x, y, drag=False):
         self.cursor = (x, y)
         user32.PostMessageW(self.ctl, WM_DEMO_CURSOR, 0, pack(x, y))
         h = self.panel_at(x, y)
+        if self.test and h != self.over:
+            if self.over:
+                user32.PostMessageW(self.over, WM_MOUSELEAVE, 0, 0)
+            self.over = h
         if h:
             l, t, _, _ = window_rect(h)
             user32.PostMessageW(h, WM_MOUSEMOVE, 1 if drag else 0, pack(x - l, y - t))
@@ -322,7 +346,7 @@ class Demo:
         self.hold(hold_after)
         return h
 
-    def drag_title(self, h, grab, to, secs=1.0):
+    def drag_title(self, h, grab, to, secs=1.0, still=None):
         """Drag a bound by its title bar: press at `grab` (screen), glide to `to`, release."""
         l, t, _, _ = window_rect(h)
         self.glide(*grab, 0.5)
@@ -340,6 +364,10 @@ class Demo:
             self.shot()
             if f >= 1.0:
                 break
+        if still:
+            self.hold(0.3)
+            name, crop = still if isinstance(still, tuple) else (still, None)
+            self.save_still(name, crop)
         user32.SendMessageW(h, WM_LBUTTONUP, 0, pack(to[0] - l, to[1] - t))
         self.pressed = False
 
@@ -362,7 +390,7 @@ class Demo:
         full = print_window(self.desk, dr - dl, db - dt)
         frame = full.crop((rx - dl, ry - dt, rx - dl + REGION_W, ry - dt + REGION_H)).convert("RGBA")
         # Bounds' own pop-up pieces are separate windows on top of the desktop.
-        for cls, alpha in (("BoundsBand", 110), ("BoundsPop", 255)):
+        for cls, alpha in (("BoundsBand", 122), ("BoundsPop", 255), ("BoundsTip", 240)):
             for h in windows_of(self.proc.pid, cls):
                 if not user32.IsWindowVisible(h):
                     continue
@@ -370,13 +398,25 @@ class Demo:
                 if r - l < 2 or b - t < 2:
                     continue
                 img = print_window(h, r - l, b - t).convert("RGBA")
-                if cls == "BoundsBand":
-                    img = Image.new("RGBA", img.size, (59, 140, 255, 255))
                 mask = Image.new("L", img.size, alpha)
-                if cls == "BoundsPop":
+                if cls == "BoundsBand":
+                    # The rectangle under the Create menu: translucent violet with a darker edge.
+                    img = Image.new("RGBA", img.size, (70, 18, 150, 255))
+                    ImageDraw.Draw(img).rectangle([1, 1, img.width - 2, img.height - 2], fill=(82, 34, 152, 255))
                     mask = Image.new("L", img.size, 0)
-                    ImageDraw.Draw(mask).rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=7, fill=255)
+                    ImageDraw.Draw(mask).rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=3, fill=alpha)
                 frame.paste(img, (l - rx, t - ry), mask)
+        if self.taskbar:
+            wa = RECT()
+            user32.SystemParametersInfoW(0x30, 0, ctypes.byref(wa), 0)  # SPI_GETWORKAREA
+            top = wa.bottom - ry
+            bar = Image.new("RGBA", (REGION_W, REGION_H - top), (22, 24, 30, 235))
+            frame.alpha_composite(bar, (0, top))
+            bd = ImageDraw.Draw(frame)
+            bd.line([(0, top), (REGION_W, top)], fill=(60, 64, 74, 255))
+            cx0 = REGION_W // 2 - 90
+            for k in range(6):
+                bd.rounded_rectangle([cx0 + k * 32, top + 9, cx0 + k * 32 + 22, top + 31], radius=5, fill=(86, 92, 106, 255) if k else (59, 140, 255, 255))
         # Translucent marks go on an overlay, then blend in.
         over = Image.new("RGBA", frame.size, (0, 0, 0, 0))
         d = ImageDraw.Draw(over)
@@ -421,8 +461,39 @@ class Demo:
             frame.alpha_composite(glow.filter(ImageFilter.GaussianBlur(size // 14)))
             cd.text((cx, cy), text, font=font, anchor="mm", fill=(255, 255, 255, int(255 * f)))
             frame.alpha_composite(cap)
+        if self.label:
+            font = ImageFont.truetype(os.path.join(ROOT, "assets", "fonts", "Lexend-VariableFont_wght.ttf"), 20)
+            try:
+                font.set_variation_by_axes([600])
+            except Exception:
+                pass
+            bb = ImageDraw.Draw(frame).textbbox((0, 0), self.label, font=font)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            pill = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+            pd = ImageDraw.Draw(pill)
+            pd.rounded_rectangle([18, 16, 18 + tw + 28, 16 + th + 24], radius=14, fill=(14, 16, 20, 200))
+            pd.text((18 + 14, 16 + 10 - bb[1]), self.label, font=font, fill=(240, 242, 246, 255))
+            frame.alpha_composite(pill)
         pos = (self.cursor[0] - rx, self.cursor[1] - ry) if self.cursor else None
         self.frames.append((time.perf_counter(), frame.convert("RGB"), pos))
+
+    def save_still(self, name, crop=None):
+        """The newest frame as a picture for the README (with the pointer drawn in)."""
+        self.shot()
+        _, frame, pos = self.frames[-1]
+        img = frame.convert("RGBA")
+        if pos:
+            edge, fill = cursor_masks(self.dpi / 96)
+            at = (int(pos[0]), int(pos[1]))
+            img.paste((0, 0, 0, 255), at, edge.point(lambda v: 255 if v > 110 else 0))
+            img.paste((255, 255, 255, 255), at, fill.point(lambda v: 255 if v > 140 else 0))
+        if crop:
+            img = img.crop(crop)
+        os.makedirs(STILLS, exist_ok=True)
+        path = os.path.join(STILLS, f"{name}.png")
+        img.convert("RGB").save(path, optimize=True)
+        print(f"still {name}: {img.width}x{img.height} -> {path}")
+        return img
 
     def save(self, fade=0.45, loop=True):
         """Write a GIF: real frame times; a looping one cross-fades back to its first frame, a
@@ -529,6 +600,7 @@ def scene_create(exe):
     d.hold(0.5)
     pops = windows_of(d.proc.pid, "BoundsPop")
     if pops:
+        d.save_still("create-menu", crop=(60, 40, 800, 450))
         l, t, r, bt = window_rect(pops[0])
         row = (l + 60, t + (bt - t) // 4)
         d.glide(*row, 0.5)
@@ -816,13 +888,308 @@ def scene_textures(exe):
     return scene_themes(exe, "textures", ("garden", "burnout"))
 
 
+# ---------------------------------------------------------------- scenes for the newer features
+
+def grid_still(name, tiles, cols, tile_w=None, caption_h=40, pad=14):
+    """Pictures with a caption under each, on a dark panel (for the README)."""
+    font = ImageFont.truetype(os.path.join(ROOT, "assets", "fonts", "Lexend-VariableFont_wght.ttf"), 20)
+    try:
+        font.set_variation_by_axes([600])
+    except Exception:
+        pass
+    tw = max(im.width for im, _ in tiles)
+    th = max(im.height for im, _ in tiles)
+    rows = (len(tiles) + cols - 1) // cols
+    out = Image.new("RGB", (cols * (tw + pad) + pad, rows * (th + caption_h + pad) + pad), (15, 17, 21))
+    d = ImageDraw.Draw(out)
+    for k, (im, cap) in enumerate(tiles):
+        x = pad + (k % cols) * (tw + pad)
+        y = pad + (k // cols) * (th + caption_h + pad)
+        out.paste(im, (x, y))
+        d.text((x + tw // 2, y + th + caption_h // 2), cap, font=font, anchor="mm", fill=(236, 238, 241))
+    os.makedirs(STILLS, exist_ok=True)
+    path = os.path.join(STILLS, f"{name}.png")
+    out.save(path, optimize=True)
+    print(f"still {name}: {out.width}x{out.height} -> {path}")
+
+
+def grab(d, crop):
+    d.shot()
+    return d.frames[-1][1].crop(crop)
+
+
+def around(d, h, top=-14, bottom=None, margin=14):
+    l, t, r, b = window_rect(h)
+    rx, ry = d.region
+    bot = (b - ry + margin) if bottom is None else (t - ry + bottom)
+    return (max(0, l - rx - margin), max(0, t - ry + top), min(REGION_W, r - rx + margin), min(REGION_H, bot))
+
+
+def scene_tabstyles(exe):
+    """The four tab styles, switched live on one tabbed bound."""
+    ini = bound(1, "Music", 150, 110, 660, 330, "Music") + bound(2, "Videos", 150, 110, 660, 330, "Videos", tab=1)
+    d = Demo(exe, "tab-styles", ini, settings="tab_style=3\n")
+    d.start()
+    h = d.panels()[0]
+    tiles = []
+    d.hold(0.5)
+    for n, name in ((3, "Rounded"), (2, "Segmented"), (1, "Flat"), (0, "Menu Only")):
+        d.set_setting("tab_style", n)
+        d.label = f"Tab style: {name}"
+        d.hold(0.9)
+        l, t, r, b = window_rect(h)
+        crop = (max(0, l - d.region[0] - 14), max(0, t - d.region[1] - 12), min(REGION_W, r - d.region[0] + 14), min(REGION_H, t - d.region[1] + 128))
+        if n:
+            w = min((r - l - 2 * d.s(36)) / 2, d.s(170))
+            c = (l + r) / 2
+            first, second = (int(c - w / 2), t + int(d.s(16))), (int(c + w / 2), t + int(d.s(16)))
+            d.glide(*second, 0.6)
+            d.click(*second, hold_after=0.7)
+            d.label = None
+            tiles.append((grab(d, crop), name))
+            d.label = f"Tab style: {name}"
+            d.glide(*first, 0.5)
+            d.click(*first, hold_after=0.4)
+        else:
+            d.label = None
+            tiles.append((grab(d, crop), name + " (tabs are in the bound's menu)"))
+            d.label = f"Tab style: {name}"
+            d.hold(0.8)
+    d.glide(window_rect(h)[2] + 100, window_rect(h)[3] + 60, 0.6)
+    grid_still("tab-styles", tiles, 2)
+    d.stop()
+    return d
+
+
+def scene_titlebar(exe):
+    """A title bar that hides, and pops up from behind the bound when the pointer comes."""
+    d = Demo(exe, "titlebar", bound(1, "Documents", 190, 150, 580, 300, "Documents"), settings="titlebar=1\n", test=True)
+    d.start()
+    h = d.panels()[0]
+    l, t, r, b = window_rect(h)
+    inside, away = ((l + r) // 2, t + int(d.s(120))), (r + 130, b + 60)
+    crop = around(d, h, top=-60, bottom=170, margin=16)
+    tiles = []
+    d.label = "Title bar: on mouseover"
+    d.hold(1.1)
+    d.label = None
+    tiles.append((grab(d, crop), "Hidden"))
+    d.label = "Title bar: on mouseover"
+    d.glide(*inside, 0.9)
+    d.hold(1.3)
+    d.label = None
+    tiles.append((grab(d, crop), "Pops up from behind the bound"))
+    d.label = "Title bar: on mouseover"
+    d.glide(*away, 0.8)
+    d.hold(1.0)
+    d.set_setting("titlebar", 2)
+    d.label = "Title bar: never (hold Alt and drag to move)"
+    d.hold(1.1)
+    d.glide(*inside, 0.9)
+    d.hold(1.2)
+    d.glide(*away, 0.8)
+    d.hold(0.6)
+    grid_still("title-bar", tiles, 2)
+    d.stop()
+    return d
+
+
+QUICK = (("2f6fe4", "Blue"), ("e8803a", "Orange"), ("3a9d5d", "Green"), ("d9549b", "Pink"), ("e0b83a", "Yellow"), ("f3f4f6", "White"))
+
+
+def scene_colours(exe):
+    """One colour sets the whole look."""
+    d = Demo(exe, "colours", bound(1, "Work", 250, 120, 460, 290, "Work"), quick=True)
+    d.start()
+    h = d.panels()[0]
+    crop = around(d, h)
+    tiles = []
+    d.hold(0.7)
+    for code, name in QUICK:
+        d.send_cmd(f"bound\t1\tset\ttheme\tcolour-{code}")
+        d.label = f"Colour: {name}"
+        d.hold(1.1)
+        d.label = None
+        tiles.append((grab(d, crop), name))
+        d.label = f"Colour: {name}"
+    d.send_cmd("bound\t1\tset\ttheme\tdark")
+    d.label = None
+    d.hold(0.8)
+    grid_still("quick-colours", tiles, 3)
+    d.stop()
+    return d
+
+
+def scene_resize(exe):
+    """Resizing in whole and half icon cells, with the size beside the pointer."""
+    d = Demo(exe, "resize", bound(1, "Work", 240, 130, 330, 220, "Work"))
+    d.start()
+    h = d.panels()[0]
+    l, t, r, b = window_rect(h)
+    d.hold(0.6)
+    d.drag_title(h, (r - 3, b - 3), (r + int(d.s(190)), b + int(d.s(70))), 2.0, still=("resize-readout", (130, 70, 780, 442)))
+    d.hold(0.9)
+    l, t, r, b = window_rect(h)
+    d.drag_title(h, (r - 3, (t + b) // 2), (r - int(d.s(110)), (t + b) // 2), 1.4)
+    d.hold(0.9)
+    d.stop()
+    return d
+
+
+def scene_dock(exe):
+    """A bound put down on the taskbar rolls itself up and opens as the pointer comes."""
+    d = Demo(exe, "dock", bound(1, "Games", 230, 60, 420, 240, "Games"), bottom=True, taskbar=True)
+    d.start()
+    h = d.panels()[0]
+    l, t, r, b = window_rect(h)
+    wa = RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(wa), 0)  # SPI_GETWORKAREA
+    d.label = "Put it on the taskbar and it rolls up"
+    d.hold(0.7)
+    grab_pt = (l + 120, t + int(d.s(14)))
+    d.drag_title(h, grab_pt, (grab_pt[0] + 150, wa.bottom - (b - t) + int(d.s(14)) - 2), 1.5)
+    d.hold(1.3)
+    l, t, r, b = window_rect(h)
+    d.glide(l + 170, t + int(d.s(10)), 0.8)
+    d.hold(1.6)
+    d.glide(r + 130, t - 140, 0.8)
+    d.hold(1.2)
+    d.stop()
+    return d
+
+
+def scene_cursors(exe):
+    """The cursors on a bound's title bar, drawn large (the title-text one is built by Bounds)."""
+    N = 32
+    ink = [[False] * N for _ in range(N)]
+
+    def put(x, y):
+        if 0 <= x < N and 0 <= y < N:
+            ink[y][x] = True
+    cx, cy = 9, 11
+    for k in range(-6, 7):
+        put(cx + k, cy)
+        put(cx, cy + k)
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        for step in range(4):
+            for w in range(-step, step + 1):
+                put(*((cx + w, cy + dy * (8 - step)) if dx == 0 else (cx + dx * (8 - step), cy + w)))
+    for k in range(16):
+        put(19 + k // 3, 19 - k)
+    for y in range(4, 20):
+        put(27, y)
+    for x in range(24, 31):
+        put(x, 4)
+        put(x, 19)
+    combo = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+
+    def on(x, y):
+        return 0 <= x < N and 0 <= y < N and ink[y][x]
+    for y in range(N):
+        for x in range(N):
+            if on(x, y):
+                combo.putpixel((x, y), (0, 0, 0, 255))
+            elif any(on(x + a, y + c) for a in (-1, 0, 1) for c in (-1, 0, 1)):
+                combo.putpixel((x, y), (255, 255, 255, 255))
+
+    def system(idc, size=32):
+        user32.LoadCursorW.restype = W.HANDLE
+        user32.LoadCursorW.argtypes = [W.HANDLE, ctypes.c_void_p]
+        user32.DrawIconEx.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, W.HANDLE, ctypes.c_int, ctypes.c_int, W.UINT, W.HBRUSH, W.UINT]
+        cur = user32.LoadCursorW(None, ctypes.c_void_p(idc))
+        shots = []
+        for bg in (0x00, 0xFF):  # the same cursor on black and on white gives its transparency
+            screen = user32.GetDC(None)
+            dc = gdi32.CreateCompatibleDC(screen)
+            bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), size, -size, 1, 32, 0, 0, 0, 0, 0, 0)
+            bits = ctypes.c_void_p()
+            bmp = gdi32.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+            old = gdi32.SelectObject(dc, bmp)
+            ctypes.memset(bits, bg, size * size * 4)
+            user32.DrawIconEx(dc, 0, 0, cur, size, size, 0, None, 3)  # DI_NORMAL
+            gdi32.GdiFlush()
+            shots.append(Image.frombuffer("RGBA", (size, size), ctypes.string_at(bits, size * size * 4), "raw", "BGRA", 0, 1).convert("RGB"))
+            gdi32.SelectObject(dc, old)
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(dc)
+            user32.ReleaseDC(None, screen)
+        on_black, on_white = shots
+        res = Image.new("RGBA", (size, size))
+        for y in range(size):
+            for x in range(size):
+                pb, pw = on_black.getpixel((x, y)), on_white.getpixel((x, y))
+                alpha = max(0, min(255, 255 - (sum(pw) - sum(pb)) // 3))
+                col = tuple(min(255, pb[i] * 255 // alpha) if alpha else 0 for i in range(3))
+                res.putpixel((x, y), col + (alpha,))
+        return res
+
+    items = [(system(32646), "Title bar"), (combo, "Title text"), (system(32649), "Buttons"), (system(32512), "In a menu")]
+    font = ImageFont.truetype(os.path.join(ROOT, "assets", "fonts", "Lexend-VariableFont_wght.ttf"), 20)
+    try:
+        font.set_variation_by_axes([600])
+    except Exception:
+        pass
+    S, cell = 4, 200
+    out = Image.new("RGB", (cell * len(items), 252), (28, 31, 38))
+    dr = ImageDraw.Draw(out)
+    for k, (im, cap) in enumerate(items):
+        padded = Image.new("RGBA", (im.width + 16, im.height + 16), (0, 0, 0, 0))
+        padded.paste(im, (8, 8))
+        big = padded.resize((padded.width * S, padded.height * S), Image.NEAREST)
+        x0 = k * cell + (cell - big.width) // 2
+        out.paste(Image.new("RGB", big.size, (72, 110, 190)), (x0, 12))
+        out.paste(big, (x0, 12), big)
+        dr.text((k * cell + cell // 2, 12 + big.height + 22), cap, font=font, anchor="mm", fill=(236, 238, 241))
+    os.makedirs(STILLS, exist_ok=True)
+    path = os.path.join(STILLS, "cursors.png")
+    out.save(path, optimize=True)
+    print(f"still cursors: {out.width}x{out.height} -> {path}")
+    return None
+
+
+def scene_restore(exe):
+    """The dialog that asks before a layout replaces the current one."""
+    data = tempfile.mkdtemp(prefix="bounds-restore-")
+    d = os.path.join(data, "Bounds")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "bounds.ini"), "w").write("")
+    open(os.path.join(d, "settings.ini"), "w").write("intro_shown=1\nwelcomed=1\nseen_version=0.2.0\n")
+    env = dict(os.environ, APPDATA=data, BOUNDS_MULTI="1", BOUNDS_TEST="1")
+    proc = subprocess.Popen([exe], env=env)
+    try:
+        time.sleep(4.5)
+        ctl = windows_of(proc.pid, "BoundsCtl")[0]
+
+        def cmd(line):
+            open(os.path.join(d, "commands.txt"), "a").write(line + "\n")
+            user32.PostMessageW(ctl, WM_COMMANDS, 0, 0)
+        cmd("save-layout\tMy desktop")
+        time.sleep(4)
+        ids = [n for n in os.listdir(os.path.join(d, "layouts")) if os.path.isdir(os.path.join(d, "layouts", n))]
+        cmd("restore-layout\t" + ids[0])
+        time.sleep(2)
+        for h in windows_of(proc.pid, "#32770"):
+            if user32.IsWindowVisible(h):
+                l, t, r, b = window_rect(h)
+                os.makedirs(STILLS, exist_ok=True)
+                path = os.path.join(STILLS, "restore-dialog.png")
+                print_window(h, r - l, b - t).save(path, optimize=True)
+                print(f"still restore-dialog: {r - l}x{b - t} -> {path}")
+                break
+    finally:
+        proc.kill()
+        shutil.rmtree(data, ignore_errors=True)
+    return None
+
+
 def listview():
     desk = user32.FindWindowW("Progman", None)
     dv = user32.FindWindowExW(desk, None, "SHELLDLL_DefView", None)
     return user32.FindWindowExW(dv, None, "SysListView32", None)
 
 
-SCENES = {"welcome": scene_welcome, "fill": scene_fill, "create": scene_create, "rollup": scene_rollup, "portal": scene_portal, "tabs": scene_tabs, "snap": scene_snap, "hide": scene_hide, "themes": scene_themes, "textures": scene_textures}
+SCENES = {"welcome": scene_welcome, "fill": scene_fill, "create": scene_create, "rollup": scene_rollup, "portal": scene_portal, "tabs": scene_tabs, "snap": scene_snap, "hide": scene_hide, "themes": scene_themes, "textures": scene_textures,
+          "tabstyles": scene_tabstyles, "titlebar": scene_titlebar, "colours": scene_colours, "resize": scene_resize, "dock": scene_dock, "cursors": scene_cursors, "restore": scene_restore}
 
 if __name__ == "__main__":
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -838,7 +1205,8 @@ if __name__ == "__main__":
         Demo.__init__ = tracking_init
         try:
             d = SCENES[name](exe)
-            d.save(loop=not getattr(d, "once", False))
+            if d:
+                d.save(loop=not getattr(d, "once", False))
         finally:
             Demo.__init__ = orig_init
             for m in made:

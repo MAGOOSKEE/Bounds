@@ -35,13 +35,15 @@ pub struct Settings {
     pub native_icons: bool,
     /// How tabs look: 0 menu only (no strip; the title-bar menu lists them), 1 flat, 2 segmented, 3 rounded.
     pub tab_style: u32,
+    /// The "Before Bounds" snapshot of the desktop has been taken (on the very first start).
+    pub first_snapshot: bool,
     /// When a bound shows its title bar: 0 always, 1 only while the pointer is over it, 2 never.
     pub titlebar: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0 }
+        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false }
     }
 }
 
@@ -81,6 +83,7 @@ pub fn load() -> Settings {
             "welcomed" => s.welcomed = b(),
             "seen_version" => s.seen_version = v.to_string(),
             "native_icons" => s.native_icons = b(),
+            "first_snapshot" => s.first_snapshot = b(),
             "tab_style" => s.tab_style = v.parse::<u32>().unwrap_or(3).min(3),
             "titlebar" => s.titlebar = v.parse::<u32>().unwrap_or(0).min(2),
             _ => {}
@@ -91,8 +94,8 @@ pub fn load() -> Settings {
 
 pub fn save(s: &Settings) {
     let t = format!(
-        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\n",
-        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar
+        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\n",
+        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32
     );
     let _ = std::fs::write(path(), t);
 }
