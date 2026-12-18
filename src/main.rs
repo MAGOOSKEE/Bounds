@@ -4925,7 +4925,7 @@ fn on_mouse(msg: u32, pt: POINT, data: u32) -> bool {
     let req = BAND_MODE.load(Ordering::Relaxed);
     let Ok(mut s) = HOOK.try_lock() else { return false };
     // Bounds under Explorer's icons never see the mouse themselves: pass them what is theirs.
-    if NATIVE.load(Ordering::Relaxed) && !QH_HIDDEN.load(Ordering::Relaxed) {
+    if NATIVE.load(Ordering::Relaxed) && !QH_HIDDEN.load(Ordering::Relaxed) && !over_popup(pt) {
         if let Some(h) = s.fwd {
             match msg {
                 WM_MOUSEMOVE => {
@@ -5274,7 +5274,8 @@ fn apply_settings() {
     SNAP_CELLS.store(st.snap_cells, Ordering::Relaxed);
     // Explorer draws the icons in bounds (a test copy beside the real one leaves them alone).
     let _ = st.native_icons;
-    let was = NATIVE.swap(std::env::var_os("BOUNDS_MULTI").is_none(), Ordering::Relaxed);
+    // (Where the icon layer would hide the bounds, Bounds draws the icons itself, as it always did.)
+    let was = NATIVE.swap(std::env::var_os("BOUNDS_MULTI").is_none() && native::defview_layered(), Ordering::Relaxed);
     if was != native_on() && !CTL.with(|c| c.get()).is_invalid() {
         // Switched: redraw every bound, move it above or under the icons, and place the icons.
         let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
@@ -5589,7 +5590,20 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEMOVE => {
             let row = pop_row_at(hwnd, hi(lp));
             if POP_HOVER.with(|h| h.replace(row)) != row {
-                invalidate(hwnd);
+                // (A plain repaint: `invalidate` is for the bounds, which this window is not.)
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 });
+                }
+            }
+            LRESULT(0)
+        }
+        0x02A3 => {
+            // WM_MOUSELEAVE: no button is lit once the pointer is off the menu.
+            if POP_HOVER.with(|h| h.replace(-1)) != -1 {
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+                }
             }
             LRESULT(0)
         }
@@ -5611,7 +5625,17 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     }
 }
 
+/// Where the Create menu is on the screen (None when it is not up): for the mouse watcher.
+static POP_SCREEN: Mutex<Option<RECT>> = Mutex::new(None);
+
+fn over_popup(pt: POINT) -> bool {
+    POP_SCREEN.try_lock().ok().and_then(|g| *g).is_some_and(|r| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom)
+}
+
 fn pop_close() {
+    if let Ok(mut g) = POP_SCREEN.lock() {
+        *g = None;
+    }
     let ctl = CTL.with(|c| c.get());
     POP_FADE.with(|f| f.set(0));
     POP_STATE.with(|s| s.set(0));
@@ -5658,6 +5682,9 @@ fn pop_show(target: RECT) {
         }
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
         POP.with(|p| p.set(h));
+        if let Ok(mut g) = POP_SCREEN.lock() {
+            *g = Some(RECT { left: x, top: y, right: x + w_, bottom: y + h_ });
+        }
         POP_RECT.with(|r| r.set(target));
         POP_BORN.with(|b| b.set(now_ms()));
         let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
@@ -5784,26 +5811,12 @@ fn pop_tick() {
             let d = dist_to_rect(c, &pop_box());
             let f = (1.0 - (d - stable) / (gone - stable).max(1.0)).clamp(0.0, 1.0) as f32;
             let old = now_ms().saturating_sub(POP_BORN.with(|b| b.get())) > 30_000;
-            if POP.with(|p| p.get()).is_invalid() || old {
-                if old {
-                    start_fade(false);
-                } else {
-                    pop_close();
-                }
-            } else if f <= 0.0 {
-                if state == 1 {
-                    set_pop_alpha(0.0);
-                    show_pop_windows(false);
-                    POP_STATE.with(|s| s.set(3));
-                    POP_LEFT.with(|l| l.set(now_ms()));
-                } else if now_ms().saturating_sub(POP_LEFT.with(|l| l.get())) > DORMANT_MS {
-                    pop_close();
-                }
+            if old {
+                start_fade(false);
+            } else if POP.with(|p| p.get()).is_invalid() || f <= 0.0 {
+                // Once it has faded away completely it does not come back.
+                pop_close();
             } else {
-                if state == 3 {
-                    show_pop_windows(true);
-                    POP_STATE.with(|s| s.set(1));
-                }
                 set_pop_alpha(f);
             }
         }
@@ -5898,9 +5911,6 @@ fn pick_folder(title: &str) -> Option<String> {
 }
 
 fn create_from_rect(r: RECT, portal: bool) {
-    if native::selected_count() > 0 || native::icon_in_rect(&r) {
-        return;
-    }
     let mut p = POINT { x: r.left, y: r.top };
     unsafe {
         let _ = ScreenToClient(PARENT.with(|x| x.get()), &mut p);

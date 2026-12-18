@@ -163,7 +163,7 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 - Explorer's own right-click menu on every item.
 - Roll a bound up into its title bar; it opens while you point at it. Put one on the taskbar and it rolls up by itself, and pops upwards.
 - Drop one bound on another to make tabs, drag them to reorder, right-click a tab to separate it again.
-- Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop; icons are also kept at matching spots on the real desktop.
+- On newer Windows 11 desktops, Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop (elsewhere Bounds draws them itself); icons are also kept at matching spots on the real desktop.
 - Select icons on the desktop and make a bound from them.
 - Lock a bound so it can't be moved, resized or rolled by accident.
 

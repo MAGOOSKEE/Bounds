@@ -4,7 +4,7 @@ Newest first. The settings window shows these notes on its What's new page, and 
 them after an update. Keep each item to one plain sentence.
 
 ## 0.2.0
-- Windows now draws the icons inside bounds, so they keep its own names, sizes, selection boxes and renaming; scroll them with the mouse wheel and drag them in, out and around.
+- Where the desktop allows it (newer Windows 11), Windows draws the icons inside bounds, so they keep its own names, sizes, selection boxes and renaming; scroll them with the mouse wheel and drag them in, out and around. On Windows 10 and older Windows 11, Bounds draws the icons itself, as before.
   <br><img src="assets/demos/fill.gif" width="520" alt="Dragging icons into a bound, drawn by Windows with its own names and selection boxes.">
 - Icons you put in bounds are also placed at matching spots on the real desktop, so they sit roughly in the right place even when Bounds is not running.
 - Drag tabs to rearrange them, and drag icons to rearrange them inside a bound.
@@ -13,7 +13,7 @@ them after an update. Keep each item to one plain sentence.
   <br><img src="assets/demos/create.gif" width="520" alt="Dragging across the desktop and choosing Create a Bound.">
 - Folder portals are now called Folder links, and the folder is chosen with the standard Windows folder picker.
   <br><img src="assets/demos/portal.gif" width="520" alt="A folder link opening a folder in place.">
-- The Create menu is a light, native-looking menu with small icons beside the pointer; it and its purple rectangle stay fully shown within about a centimetre, fade as the pointer moves away, and are gone by about two inches.
+- The Create menu is a light, native-looking menu with small icons beside the pointer; it and its purple rectangle stay fully shown within about a centimetre, fade as the pointer moves away, and are gone by about two inches, for good.
   <br><img src="docs/images/create-menu.png" width="560" alt="The purple rectangle left by a drag, and the Create menu beside the pointer.">
 - Tab style (Menu Only, Flat, Segmented or Rounded) and Titlebars (Always visible, On mouseover or Never) can be chosen on the Personalization page, with a picture of each.
   <br><img src="assets/demos/tab-styles.gif" width="520" alt="One tabbed bound switching between the four tab styles.">
@@ -44,7 +44,7 @@ them after an update. Keep each item to one plain sentence.
 - Fixed: refreshing the desktop no longer leaves hidden icons piled in a corner.
 - Fixed: Bounds could fail to start again after an update or a restart; it now waits for the old copy to finish.
 - Fixed: restoring a layout from the preview window did not ask first; every way of restoring now does.
-- Fixed: the Create menu could fade away before you could click it; it now stays while you move onto it.
+- Fixed: the Create menu could fade away before you could click it, and its buttons did not light up; it now stays while you move onto it and each button lights up under the pointer.
 
 ## 0.1.0
 - Draw a bound by dragging across an empty part of the desktop, with the left button, the right button or both.

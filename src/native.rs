@@ -339,6 +339,16 @@ pub fn box_offset() -> Option<(i32, i32, i32)> {
     None
 }
 
+/// Can bounds sit under Explorer's icon layer and still show? Only where that layer is a layered
+/// window (Windows 11's newer desktops); on Windows 10 and older Windows 11 it covers them completely.
+pub fn defview_layered() -> bool {
+    unsafe {
+        let Some(lv) = listview() else { return false };
+        let Ok(dv) = GetParent(lv) else { return false };
+        (GetWindowLongPtrW(dv, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize) != 0
+    }
+}
+
 /// Every desktop icon's name and position (for noticing icons the user dragged).
 pub fn positions() -> Vec<(String, i32, i32)> {
     list().into_iter().map(|(n, p)| (n, p.x, p.y)).collect()
