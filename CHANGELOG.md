@@ -3,6 +3,34 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.2.1
+- Bounds now always draws the icons in bounds itself (the mode where Explorer drew them is gone), so they look and behave the same on every version of Windows.
+- A selected icon shows its full name, wrapped. After you click empty desktop the highlight goes but the full name stays, until you click another icon (even one out on the desktop).
+- A bound dropped on the top or bottom edge of the screen folds up into its title bar with an animation instead of jumping.
+- Bounds Recovery (`bounds-recover.exe`, in the install folder and on the Start menu) puts every icon back where it was before Bounds took it, for when Bounds and its watchdog could not.
+- Icons that Bounds draws keep their own transparency, and item names get a soft black drop shadow, about as dark as the ones Windows gives desktop icons.
+- The icon under the pointer gets a light highlight (a lighter version of the selection), and item names keep their drop shadow on hovered and selected icons.
+- Fixed: a rolled-up bound could not be made taller or shorter while it was open, because its edges did not respond; they do now (a drop-down at the top of the screen included, where the edge to grab is the bottom of its label).
+- A rolled-up bound that is open under the pointer snaps its whole bottom edge to the bottom of the screen when you move it there, and then rests on the bottom (the bar against the taskbar).
+- Fixed: a bound resting on the bottom of the screen that popped up came back popping down after Bounds restarted, if it was saved while open; a rolled-up bound is now always saved where its bar rests.
+- A new built-in theme, Crystal 7: translucent blue glass with a thin dark edge.
+- Simple Theme Editor: a page of its own for making a whole look from one colour, with Hue, Saturation, Brightness and Opacity sliders, the quick swatches, a colour code and an optional graphical picker. What it makes is an unsaved theme with a live preview until you press Save; nothing is saved or applied behind your back. The Colour Slates group is gone from the theme library (your own themes are under Custom).
+- The Theme editor's colour fields have the same optional graphical picker, and a colour code typed into one now moves its sliders to match.
+- Tab style and Titlebars have their own page (Tabs and titlebars), which declutters Personalization.
+- Right-click menus and the Create menu can follow Windows' dark mode (Settings: Follow Windows, Light or Dark).
+- Right-click a bound for Create new tab (it used to say New bound here and made a separate bound).
+- Fixed: the update check could not read GitHub's reply, so it never offered an update; it also now looks six seconds after Bounds starts instead of ninety.
+- Fixed: a rolled-up bound that opens under the pointer showed no title bar when title bars were set to On mouseover or Never, so there was nothing to grab; it shows its title bar while open.
+- Fixed: a bound whose title bar ends up off the screen or behind the taskbar (rolled there, or left there by a change of resolution) is brought back just far enough to be grabbed.
+- Fixed: after a change of resolution and back, bounds could land away from where they were; the layout for each resolution is now kept exactly while the change happens.
+- Fixed: icons in a bound a little taller than one row moved up and down as the bound opened or was resized; they now glide.
+- The desktop's icon list stops painting while Bounds moves icons, so nothing flashes if Explorer puts one back in view.
+- Bounds themes are saved, exported and imported as `.btheme` files, so they no longer look like Windows themes; older `.theme` files are renamed the first time they are read.
+- Settings has Reset the theme library (deletes the themes you made, imported or saved; built-in ones stay) and Reset all settings (bounds, themes and layouts are kept), each asking first.
+- Fixed: moving an icon on the desktop could flash the icons that are inside bounds onto the desktop for a moment. Bounds keeps Explorer's own auto-arrange off while it runs, snaps the icons you move to the grid itself (sliding them into place, as it does when it moves an icon in a bound), and puts anything Explorer moved of Bounds' straight back.
+- Fixed: renaming a tab put the text box in the middle of the title bar; it now goes over the tab itself.
+- A bound at the top of the screen keeps its title bar's dividing line, and the active flat tab's underline, on the side that faces the body, so they follow the title bar to the bottom.
+
 ## 0.2.0
 - Where the desktop allows it (newer Windows 11), Windows draws the icons inside bounds, so they keep its own names, sizes, selection boxes and renaming; scroll them with the mouse wheel and drag them in, out and around. On Windows 10 and older Windows 11, Bounds draws the icons itself, as before.
   <br><img src="assets/demos/fill.gif" width="520" alt="Dragging icons into a bound, drawn by Windows with its own names and selection boxes.">

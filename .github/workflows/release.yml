@@ -42,3 +42,4 @@ jobs:
             dist/*.exe
             target/release/bounds.exe
             target/release/bounds-settings.exe
+            target/release/bounds-recover.exe

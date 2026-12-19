@@ -22,7 +22,7 @@
 </div>
 
 - **Draw a bound, drop icons in.** Only the icons you put in a bound leave the desktop; everything else stays where it was.
-- **Make it yours.** Themes, see-through backgrounds, fonts, pictures, and decorative tops that hang over the edges.
+- **Make it yours.** Themes, one-colour looks, see-through backgrounds, fonts and pictures.
 - **Free, small and quiet.** No account, no cloud, no telemetry.
 
 ## See it
@@ -86,11 +86,11 @@
   </tr>
   <tr>
     <td><img src="assets/demos/dropdown.gif" alt="A bound put against the top of the screen rolling up, then dropping down with its label at the bottom."></td>
-    <td><img src="docs/images/colour-picker.png" alt="The colour picker: a square for saturation and brightness, hue and opacity bars, and the colour code."></td>
+    <td><img src="docs/images/simple-editor.png" alt="The Simple Theme Editor: swatches, hue, saturation, brightness and opacity sliders, and a live preview."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Top of the screen</b>: rolls up, drops down, label at the bottom</sub></td>
-    <td align="center"><sub><b>Colour picker</b>: any colour, with opacity</sub></td>
+    <td align="center"><sub><b>Simple Theme Editor</b>: one colour makes the whole look</sub></td>
   </tr>
 </table>
 
@@ -105,48 +105,15 @@
   </tr>
   <tr>
     <td align="center"><sub><b>Welcome</b>: everything Bounds can do</sub></td>
-    <td align="center"><sub><b>Tutorial</b>: eight short steps for your first time</sub></td>
+    <td align="center"><sub><b>Tutorial</b>: a few short steps for your first time</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/themes.png" alt="Personalization: the theme library."></td>
+    <td><img src="docs/images/theme-groups.png" alt="The theme library in its Built-In, Custom and Imported groups."></td>
     <td><img src="docs/images/editor.png" alt="The theme editor with its live preview."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Personalization</b>: quick colours, tab styles, title bars and themes</sub></td>
-    <td align="center"><sub><b>Theme editor</b>: change anything, see it live, with a font search</sub></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/create-menu.png" alt="The rectangle left by a drag and the Create menu beside the pointer."></td>
-    <td width="50%"><img src="docs/images/title-bar.png" alt="A hidden title bar, and the same bound with it popped up from behind."></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Create</b>: the rectangle stays, the menu is beside the pointer</sub></td>
-    <td align="center"><sub><b>Title bar on mouseover</b>: hidden, then popped up behind the bound</sub></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/images/tab-styles.png" alt="The four tab styles on the same bound."></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub><b>Tab styles</b></sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/theme-groups.png" alt="The theme library in its Built-In, Colour Slates, Custom and Imported dropdowns."></td>
-    <td width="50%"><img src="docs/images/quick-colours.png" alt="The same bound in six quick colours."></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Theme groups</b>: Built-In, Colour Slates, Custom, Imported</sub></td>
-    <td align="center"><sub><b>Quick colours</b>: one colour sets the whole look</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/resize-readout.png" alt="Resizing a bound, with its size in icon cells beside the pointer."></td>
-    <td><img src="docs/images/cursors.png" alt="The cursors on a bound's title bar: move, move with a text reticle, hand, and the normal pointer in a menu."></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Resize</b>: the size in icon cells, beside the pointer</sub></td>
-    <td align="center"><sub><b>Cursors</b>: move, rename, buttons, menus</sub></td>
+    <td align="center"><sub><b>Themes</b>: a library you can group and add to</sub></td>
+    <td align="center"><sub><b>Theme editor</b>: change anything, see it live</sub></td>
   </tr>
 </table>
 
@@ -159,23 +126,16 @@
 
 Windows 10 and 11. Not signed yet: if SmartScreen asks, choose **More info**, then **Run anyway**.
 
-**Updates.** Bounds checks this repository's releases once a day, downloads a new version in the background and
-installs it the next time it starts. After an update it tells you what's new. Turn this off under **Updates**.
-
 ## Features
 
 <details>
 <summary><b>Bounds</b></summary>
 
-- Draw one by dragging across an empty part of the desktop, with the left button, the right button or both.
-- Drag icons in and out and around; select several with Ctrl, Shift or a drag box; rename in place; press Delete to recycle.
-- Resize to any size in icon cells (one decimal), snapping to whole cells, with the size shown beside the pointer as you drag; a single row sits in the middle.
-- Explorer's own right-click menu on every item.
-- Roll a bound up into its title bar; it opens while you point at it. Put one on the taskbar and it rolls up by itself and pops upwards; against the top of the screen it rolls up and drops down, with its label at the bottom.
-- Drop one bound on another to make tabs, drag them to reorder, right-click a tab to separate it again.
-- On newer Windows 11 desktops, Windows draws the icons inside bounds, so names, sizes and selection boxes look exactly like the rest of your desktop (elsewhere Bounds draws them itself); icons are also kept at matching spots on the real desktop.
-- Select icons on the desktop and make a bound from them.
-- Lock a bound so it can't be moved, resized or rolled by accident.
+- Draw one anywhere on the desktop, or make one from the icons you have selected.
+- Drag icons in and out, select several, rename in place, and use Explorer's own right-click menu on every item.
+- Resize to any size; bounds snap to whole icon cells and to screen edges and each other.
+- Roll a bound up into its title bar so it opens when you point at it, on the desktop, on the taskbar or at the top of the screen.
+- Stack bounds as tabs, and lock a bound so it can't be moved or changed by accident.
 
 </details>
 
@@ -183,36 +143,29 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Folder links</b></summary>
 
 - Show any folder on the desktop, and explore its folders in place with a clickable path.
-- Drag files out to move them (Bounds asks first), press Delete to recycle them.
+- Drag files out to move them, or delete them to the Recycle Bin.
 
 </details>
 
 <details>
 <summary><b>Look and feel</b></summary>
 
-- A library of themes, built in and your own, shown as live previews.
-- Choose a tab style (Menu Only, Flat, Segmented or Rounded) and when title bars show (always, or popping up from behind the bound on mouseover, or never: grab the top of the inside, or hold Alt and drag, to move; right-click the top edge for the menu).
-- The cursor tells you what you are on: move arrows, a hand on the buttons, and move arrows with a text reticle over the title.
-- Pick one colour with the visual picker (and an opacity slider) and the whole look follows it, for every bound or just one.
-- Themes are filed in dropdowns (Built-In, Colour Slates, Custom, Imported); one you make is called Unsaved Theme until you save it.
-- A visual editor: every colour with its own opacity, fonts (searchable, each shown in its own typeface) with bold, italic
-  and underline, header height, corner roundness, outlines, gradients, and pictures for the header and the body.
+- A library of themes, built in and your own, with a visual editor for colours, fonts, outlines, gradients and pictures.
+- Pick one colour in the Simple Theme Editor (sliders or a graphical picker, with opacity) and the whole look follows it.
+- Choose how tabs look and when title bars show.
+- Menus that follow Windows' dark mode.
 - See-through backgrounds while icons and names stay solid.
-- **Decorative tops**: a picture along the top that can hang over the edges, stretched, repeated or with fixed ends; on a bound at the top of the screen it hangs upside down from the bottom, stays as it is, or uses a picture of its own.
-- Icon names wrap and shorten the way Explorer does.
+- Decorative tops: a picture along the top of a bound that can hang over its edges.
 
 </details>
 
 <details>
 <summary><b>Desktop</b></summary>
 
-- Snapping to screen edges, the middle of the screen and other bounds, keeping the gap you already use (hold Alt to skip it).
-- When the screen resolution changes, bounds change size in proportion; only the Windows scale setting changes what is inside them.
-- Double-click the desktop to hide everything, only the icons outside bounds, or only the bounds. Ctrl+Alt+H does it too.
-- **Layouts**: save your whole desktop and bring it back, with daily automatic saves and full-resolution previews.
-  A "Before Bounds" snapshot is taken the first time Bounds runs, and restoring one asks first and can save your current setup.
-  Works across monitors, and follows you when monitors are added or removed.
-- Sharp on every display: follows each monitor's scaling.
+- Double-click the desktop to hide everything, only the icons outside bounds, or only the bounds.
+- Layouts: save your whole desktop and bring it back, with automatic saves and previews, across monitors.
+- Sharp on every display, following each monitor's scaling.
+- Updates itself quietly from this repository's releases; you can turn that off.
 
 </details>
 
@@ -220,7 +173,8 @@ installs it the next time it starts. After an update it tells you what's new. Tu
 <summary><b>Settings window</b></summary>
 
 - Opens from the tray icon or **Configure Bounds** in the desktop right-click menu.
-- A welcome window and a tutorial the first time; a What's new page after each update.
+- A welcome window and a tutorial the first time.
+- Reset the theme library, or every setting, if you want to start over.
 
 </details>
 
@@ -231,7 +185,8 @@ the same DirectComposition the Windows 11 desktop uses. The settings window is a
 it is open.
 
 **Your icons are safe.** Icons in bounds are moved off-screen, never deleted or changed. They come back when Bounds
-exits, if it crashes (a tiny watchdog puts them back), or with `bounds.exe --restore`.
+exits, if it crashes (a tiny watchdog puts them back), with `bounds.exe --restore`, or with the Bounds Recovery
+program in the install folder (also on the Start menu).
 
 <details>
 <summary><b>Command line</b></summary>
@@ -243,7 +198,7 @@ exits, if it crashes (a tiny watchdog puts them back), or with `bounds.exe --res
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
 | `bounds.exe --diagnose` | write a report of the desktop windows and where bounds can be drawn (for troubleshooting) |
-| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new) |
+| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
 </details>

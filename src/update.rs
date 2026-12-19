@@ -51,6 +51,31 @@ fn curl(args: &[&str], tok: &Option<String>) -> Result<Vec<u8>, String> {
     Ok(o.stdout)
 }
 
+/// The JSON with the white space outside strings taken out. GitHub answers with indented JSON
+/// (`"name": "x"`), and the lookups below expect it tight (`"name":"x"`).
+fn compact_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let (mut in_str, mut esc) = (false, false);
+    for c in s.chars() {
+        if in_str {
+            out.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+        } else if c == '"' {
+            in_str = true;
+            out.push(c);
+        } else if !c.is_whitespace() {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The string value of `"key":"..."` at or after `from`.
 fn json_str(s: &str, key: &str, from: usize) -> Option<(String, usize)> {
     let pat = format!("\"{key}\":");
@@ -110,7 +135,7 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 pub fn check(repo: &str) -> Result<Option<Release>, String> {
     let tok = token();
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let body = String::from_utf8_lossy(&curl(&["-H", "Accept: application/vnd.github+json", &url], &tok)?).into_owned();
+    let body = compact_json(&String::from_utf8_lossy(&curl(&["-H", "Accept: application/vnd.github+json", &url], &tok)?));
     if body.contains("\"message\":\"Not Found\"") {
         // No releases yet, or a private repo we have no access to.
         return Ok(None);
@@ -237,6 +262,34 @@ mod tests {
         assert!(is_newer("1.0.0", "0.99.99"));
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("v0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn finds_assets_in_indented_json() {
+        // What GitHub really sends: indented, with a space after every colon.
+        let pretty = "{\n  \"tag_name\": \"v0.3.0\",\n  \"assets\": [\n    {\n      \"url\": \"https://api.github.com/repos/o/r/releases/assets/9\",\n      \"id\": 9,\n      \"name\": \"bounds.exe\"\n    }\n  ],\n  \"body\": \"two words\"\n}";
+        let j = compact_json(pretty);
+        assert_eq!(json_str(&j, "tag_name", 0).unwrap().0, "v0.3.0");
+        assert_eq!(json_str(&j, "body", 0).unwrap().0, "two words");
+        let name_at = j.find("\"name\":\"bounds.exe\"").unwrap();
+        let url_at = j[..name_at].rfind("\"url\":").unwrap();
+        assert!(json_str(&j, "url", url_at).unwrap().0.ends_with("/assets/9"));
+    }
+
+    /// With BOUNDS_RELEASE_JSON set to a saved reply of the releases API, the asset lookup finds both programs.
+    #[test]
+    #[ignore]
+    fn finds_both_assets_in_a_real_reply() {
+        let Some(path) = std::env::var_os("BOUNDS_RELEASE_JSON") else { return };
+        let j = compact_json(&std::fs::read_to_string(path).unwrap());
+        let asset = |name: &str| -> Option<String> {
+            let name_at = j.find(&format!("\"name\":\"{name}\""))?;
+            let url_at = j[..name_at].rfind("\"url\":")?;
+            json_str(&j, "url", url_at).map(|(u, _)| u)
+        };
+        assert!(asset(ASSET).unwrap().contains("/releases/assets/"));
+        assert!(asset(SETTINGS_ASSET).unwrap().contains("/releases/assets/"));
+        assert!(json_str(&j, "tag_name", 0).unwrap().0.starts_with('v'));
     }
 
     #[test]

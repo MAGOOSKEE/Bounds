@@ -45,6 +45,7 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 [Icons]
 Name: "{autoprograms}\Bounds"; Filename: "{app}\bounds.exe"
 Name: "{autoprograms}\Configure Bounds"; Filename: "{app}\bounds-settings.exe"
+Name: "{autoprograms}\Bounds Recovery (put my icons back)"; Filename: "{app}\bounds-recover.exe"
 Name: "{autodesktop}\Configure Bounds"; Filename: "{app}\bounds-settings.exe"; Tasks: desktopicon
 
 [Run]

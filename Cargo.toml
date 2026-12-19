@@ -1,6 +1,6 @@
 [package]
 name = "bounds"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Bounds: free desktop bounds"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -18,6 +18,10 @@ path = "src/main.rs"
 [[bin]]
 name = "bounds-settings"
 path = "src/bin/settings.rs"
+
+[[bin]]
+name = "bounds-recover"
+path = "src/bin/recover.rs"
 
 [dependencies]
 windows = { version = "0.62", features = [
@@ -39,6 +43,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Time",
   "Win32_System_SystemInformation",
   "Win32_System_Ole",
+  "Win32_System_Variant",
   "Win32_System_SystemServices",
   "Win32_System_Memory",
   "Win32_System_Diagnostics_Debug",
@@ -68,3 +73,12 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# For quick test builds: `cargo build --profile quick` (a few times faster than release; not shipped).
+[profile.quick]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

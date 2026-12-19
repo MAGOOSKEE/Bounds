@@ -10,7 +10,7 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches
 $stage = Join-Path $root 'dist\stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item target\release\bounds.exe, target\release\bounds-settings.exe, LICENSE, THIRD-PARTY-NOTICES.md $stage
+Copy-Item target\release\bounds.exe, target\release\bounds-settings.exe, target\release\bounds-recover.exe, LICENSE, THIRD-PARTY-NOTICES.md $stage
 # The icon the installer shows: the build writes it next to the program.
 $ico = Get-ChildItem target\release\build -Recurse -Filter logo.ico | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Copy-Item $ico.FullName (Join-Path $stage 'bounds.ico')

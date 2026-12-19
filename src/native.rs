@@ -20,6 +20,38 @@ const LVM_GETITEMSPACING: u32 = 0x1033;
 const LVM_GETITEMTEXTW: u32 = 0x1073;
 const LVIF_TEXT: u32 = 1;
 const LVS_AUTOARRANGE: i32 = 0x0100;
+const FWF_AUTOARRANGE: u32 = 0x1;
+const FWF_SNAPTOGRID: u32 = 0x4;
+
+/// The desktop's own folder view. Auto-arrange and align-to-grid are Explorer's settings, kept by
+/// the view itself: switching only the list's window style off leaves Explorer's copy on and it
+/// puts the style back. So auto-arrange is changed here, the way Explorer's own View menu does it.
+fn folder_view() -> Option<windows::Win32::UI::Shell::IFolderView2> {
+    use windows::core::Interface;
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let sw: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        let loc = VARIANT::from(0i32); // CSIDL_DESKTOP
+        let root = VARIANT::default();
+        let mut hwnd = 0i32;
+        let disp = sw.FindWindowSW(&loc, &root, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH).ok()?;
+        let sp: IServiceProvider = disp.cast().ok()?;
+        let sb: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser).ok()?;
+        let view = sb.QueryActiveShellView().ok()?;
+        view.cast().ok()
+    }
+}
+
+pub fn folder_flags() -> Option<u32> {
+    unsafe { folder_view()?.GetCurrentFolderFlags().ok() }
+}
+
+fn set_folder_flags(mask: u32, value: u32) -> bool {
+    unsafe { folder_view().map(|v| v.SetCurrentFolderFlags(mask, value).is_ok()).unwrap_or(false) }
+}
 /// Hidden icons sit far to the right: Explorer clamps negative positions back onto the desktop.
 pub const OFFSCREEN: i32 = 30000;
 
@@ -270,6 +302,11 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
     let Some(lv) = listview() else { return };
     let (mut saved, mut flags) = load_saved();
     if !assign.is_empty() {
+        if let Some(f) = folder_flags() {
+            if f & FWF_AUTOARRANGE != 0 && set_folder_flags(FWF_AUTOARRANGE, 0) {
+                flags.auto = true;
+            }
+        }
         unsafe {
             let style = GetWindowLongW(lv, GWL_STYLE);
             if style & LVS_AUTOARRANGE != 0 {
@@ -277,31 +314,57 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
                 flags.auto = true;
             }
         }
+    }
+    // With align-to-grid on, Explorer pulls an icon put far off-screen back onto the desktop (and
+    // switching it back on re-snaps every icon), so it stays off while Bounds runs; the icons the
+    // person moves are snapped by `snap_loose` instead.
+    if !assign.is_empty() {
+        remember_grid();
         if send(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0) as usize & LVS_EX_SNAPTOGRID != 0 {
             send(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, 0);
             flags.snap = true;
         }
     }
+    let cell_w = spacing().0.max(1);
+    // The desktop's icon list stops painting while the icons are put where Bounds wants them (and
+    // for a moment after, in case Explorer pulls any back into view), then paints the finished result.
+    let mut frozen = false;
+    let mut freeze = |lv: HWND| {
+        if !frozen {
+            frozen = true;
+            send(lv, WM_SETREDRAW, 0, 0);
+        }
+    };
     for (i, (name, pos)) in list().into_iter().enumerate() {
         let off = is_off(&pos);
         match assign.get(&name) {
             Some(Some((x, y))) => {
                 if !off {
-                    saved.entry(name).or_insert((pos.x, pos.y));
+                    saved.entry(name.clone()).or_insert((pos.x, pos.y));
                 }
                 if (pos.x - x).abs() > 1 || (pos.y - y).abs() > 1 {
-                    set_pos(lv, i, *x, *y);
+                    if gliding_to(&name, (*x, *y)) {
+                        // already on its way
+                    } else if !off && (pos.x - x).abs().max((pos.y - y).abs()) > cell_w * 6 / 5 {
+                        // A real jump (not the small steps of following a bound being dragged): glide.
+                        start_glide(i, &name, (pos.x, pos.y), (*x, *y));
+                    } else {
+                        freeze(lv);
+                        set_pos(lv, i, *x, *y);
+                    }
                 }
             }
             Some(None) => {
                 if !off {
                     saved.entry(name).or_insert((pos.x, pos.y));
+                    freeze(lv);
                     set_pos(lv, i, OFFSCREEN, OFFSCREEN);
                 }
             }
             None => {
                 if off {
                     let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+                    freeze(lv);
                     set_pos(lv, i, x, y);
                 } else {
                     // A loose icon on the desktop: nothing of Bounds' to put back later.
@@ -310,7 +373,154 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
             }
         }
     }
+    if frozen {
+        // Explorer sometimes answers a move by putting the icon back in view: look a few times and
+        // send back anything that came back before the list is allowed to paint again.
+        let want_off: Vec<&String> = assign.iter().filter(|(_, v)| v.is_none()).map(|(k, _)| k).collect();
+        for _ in 0..4 {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            let mut again = false;
+            for (i, (name, pos)) in list().into_iter().enumerate() {
+                if want_off.iter().any(|n| **n == name) && !is_off(&pos) {
+                    set_pos(lv, i, OFFSCREEN, OFFSCREEN);
+                    again = true;
+                }
+            }
+            if !again {
+                break;
+            }
+        }
+        send(lv, WM_SETREDRAW, 1, 0);
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(lv), None, false);
+        }
+    }
     write_saved(&saved, flags);
+}
+
+/// Icons gliding to a new spot instead of jumping: (index in the list, name, from, to, start).
+struct Glide {
+    index: usize,
+    name: String,
+    from: (i32, i32),
+    to: (i32, i32),
+    t0: i64,
+}
+static GLIDES: std::sync::Mutex<Vec<Glide>> = std::sync::Mutex::new(Vec::new());
+const GLIDE_MS: i64 = 160;
+
+fn start_glide(index: usize, name: &str, from: (i32, i32), to: (i32, i32)) {
+    if let Ok(mut g) = GLIDES.lock() {
+        g.retain(|x| x.name != name);
+        g.push(Glide { index, name: name.to_string(), from, to, t0: now_ms() });
+    }
+}
+
+/// Is this icon already on its way to this spot?
+fn gliding_to(name: &str, to: (i32, i32)) -> bool {
+    GLIDES.lock().map(|g| g.iter().any(|x| x.name == name && x.to == to)).unwrap_or(false)
+}
+
+pub fn glides_active() -> bool {
+    GLIDES.lock().map(|g| !g.is_empty()).unwrap_or(false)
+}
+
+/// One frame of every glide; false when there is nothing left to move.
+pub fn glide_step() -> bool {
+    let Some(lv) = listview() else {
+        if let Ok(mut g) = GLIDES.lock() {
+            g.clear();
+        }
+        return false;
+    };
+    let now = now_ms();
+    let Ok(mut g) = GLIDES.lock() else { return false };
+    g.retain(|gl| {
+        let f = ((now - gl.t0) as f32 / GLIDE_MS as f32).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - f) * (1.0 - f) * (1.0 - f);
+        let x = gl.from.0 + ((gl.to.0 - gl.from.0) as f32 * e).round() as i32;
+        let y = gl.from.1 + ((gl.to.1 - gl.from.1) as f32 * e).round() as i32;
+        set_pos(lv, gl.index, x, y);
+        f < 1.0
+    });
+    !g.is_empty()
+}
+
+/// Where Explorer's grid starts, as the remainder of an icon's position after the spacing: the most
+/// common one among the icons on the desktop (they were snapped by Explorer before Bounds moved any).
+static GRID_ORIGIN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
+fn remember_grid() {
+    let mut g = match GRID_ORIGIN.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if g.is_some() {
+        return;
+    }
+    let (cx, cy) = spacing();
+    if cx <= 0 || cy <= 0 {
+        return;
+    }
+    let mut counts: HashMap<(i32, i32), usize> = HashMap::new();
+    for (_, p) in list() {
+        if !is_off(&p) {
+            *counts.entry((p.x.rem_euclid(cx), p.y.rem_euclid(cy))).or_insert(0) += 1;
+        }
+    }
+    if let Some((k, _)) = counts.into_iter().max_by_key(|(k, n)| (*n, std::cmp::Reverse(*k))) {
+        *g = Some(k);
+    }
+}
+
+/// The person has "Align icons to grid" on: an icon they just moved (not one of Bounds') that is not
+/// on a grid cell goes to the nearest free one, as Explorer would have done.
+pub fn snap_loose(managed: &HashSet<String>) {
+    if test_copy() {
+        return;
+    }
+    let wants = folder_flags().map(|f| f & FWF_SNAPTOGRID != 0).unwrap_or_else(|| load_saved().1.snap);
+    if !wants {
+        return;
+    }
+    let Some(lv) = listview() else { return };
+    remember_grid();
+    let Some((ox, oy)) = GRID_ORIGIN.lock().ok().and_then(|g| *g) else { return };
+    let (cx, cy) = spacing();
+    if cx <= 0 || cy <= 0 {
+        return;
+    }
+    let all = list();
+    let cell = |p: &POINT| (((p.x - ox) as f32 / cx as f32).round() as i32, ((p.y - oy) as f32 / cy as f32).round() as i32);
+    let aligned = |p: &POINT| (p.x - ox).rem_euclid(cx) == 0 && (p.y - oy).rem_euclid(cy) == 0;
+    let mut taken: HashSet<(i32, i32)> = all.iter().filter(|(_, p)| !is_off(p) && aligned(p)).map(|(_, p)| cell(p)).collect();
+    for (i, (name, p)) in all.iter().enumerate() {
+        if is_off(p) || managed.contains(name) || aligned(p) {
+            continue;
+        }
+        let (c0x, c0y) = cell(p);
+        // The nearest free cell, looking outwards.
+        let mut best = None;
+        'search: for r in 0..6_i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dy.abs()) != r {
+                        continue;
+                    }
+                    let c = (c0x + dx, c0y + dy);
+                    if c.0 < 0 || c.1 < 0 || taken.contains(&c) {
+                        continue;
+                    }
+                    best = Some(c);
+                    break 'search;
+                }
+            }
+        }
+        if let Some(c) = best {
+            taken.insert(c);
+            start_glide(i, name, (p.x, p.y), (ox + c.0 * cx, oy + c.1 * cy));
+        }
+    }
 }
 
 /// How Explorer draws an icon relative to the position it is given: (left, top) of the item's
@@ -369,25 +579,34 @@ pub fn offscreen(x: i32) -> bool {
 }
 
 /// Undo everything: every off-screen icon returns, auto-arrange and visibility are restored.
-pub fn restore_all() {
+pub fn restore_all() -> usize {
     if test_copy() {
-        return;
+        return 0;
     }
-    let Some(lv) = listview() else { return };
+    let Some(lv) = listview() else { return 0 };
     let (mut saved, flags) = load_saved();
+    let mut moved = 0;
+    // Icons that were taken away but have no saved spot (the file was lost): a tidy grid from the top left.
+    let (cx, cy) = spacing();
+    let rows = ((unsafe { GetSystemMetrics(SM_CYSCREEN) } - 120) / cy.max(1)).max(1);
+    let mut lost = 0;
     for (i, (name, pos)) in list().into_iter().enumerate() {
         // Every icon Bounds looked after goes to its spot, even if Explorer has already pulled it
         // back into view (a refresh or rename piles them up in a corner of the desktop).
         if let Some((x, y)) = saved.remove(&name) {
             set_pos(lv, i, x, y);
+            moved += 1;
         } else if is_off(&pos) {
-            set_pos(lv, i, 24, 24);
+            set_pos(lv, i, 24 + (lost / rows) * cx, 24 + (lost % rows) * cy);
+            lost += 1;
+            moved += 1;
         }
     }
     clear_alpha();
     unsafe {
         let _ = ShowWindow(lv, SW_SHOWNA);
-        if flags.auto {
+        // Back the way the person had them (through Explorer's folder view, or the list itself if that fails).
+        if flags.auto && !set_folder_flags(FWF_AUTOARRANGE, FWF_AUTOARRANGE) {
             let style = GetWindowLongW(lv, GWL_STYLE);
             SetWindowLongW(lv, GWL_STYLE, style | LVS_AUTOARRANGE);
         }
@@ -396,6 +615,7 @@ pub fn restore_all() {
         }
     }
     let _ = std::fs::remove_file(pos_file());
+    moved
 }
 
 pub fn set_visible(visible: bool) {
@@ -532,14 +752,11 @@ pub fn icon_in_rect(r: &RECT) -> bool {
     })
 }
 
-/// Give the desktop's icon list the keyboard focus and repaint it, so a fresh selection shows.
+/// Repaint the desktop's icon list, so a fresh selection shows. (Not `SetFocus` on it: that is a
+/// window of another thread, it cannot work, and on Windows 11 it closes Explorer's own right-click menu.)
 pub fn focus_and_repaint() {
     let Some(lv) = listview() else { return };
     unsafe {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-        if GetFocus() != lv {
-            let _ = SetFocus(Some(lv));
-        }
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(lv), None, false);
     }
 }

@@ -217,6 +217,26 @@ fn tile_top(t: &Theme) -> Option<slint::Image> {
     texture_strip(&t.top_image, t.top_mode, t.top_cap, t.top_cap_r, 211, h)
 }
 
+fn settings_to_ui(ui: &SettingsWindow, st: &settings::Settings) {
+    ui.set_create_buttons(st.create_buttons as i32);
+    ui.set_snap(st.snap);
+    ui.set_reveal_hover(st.reveal_hover);
+    ui.set_roll_ms(st.roll_ms as f32);
+    ui.set_diagnostics(st.diagnostics);
+    ui.set_hide_mode(st.hide_mode as i32);
+    ui.set_dblclick_roll(st.dblclick_roll);
+    ui.set_tab_hover(st.tab_hover);
+    ui.set_snap_cells(st.snap_cells);
+    ui.set_tab_style(st.tab_style as i32);
+    ui.set_titlebar(st.titlebar as i32);
+    ui.set_menu_mode(st.menu_mode as i32);
+    ui.set_dblclick_hide(st.dblclick_hide);
+    ui.set_autosave(st.autosave);
+    ui.set_keep_autosaves(st.max_autosaves as i32);
+    ui.set_auto_update(st.auto_update);
+    ui.set_update_repo(if st.update_repo.is_empty() { update::DEFAULT_REPO.to_string() } else { st.update_repo.clone() }.into());
+}
+
 fn hsv_to_rgb(h: f32, s: f32, v: f32) -> u32 {
     let h6 = h.rem_euclid(1.0) * 6.0;
     let i = h6.floor();
@@ -260,7 +280,7 @@ fn sync_picker(u: &SettingsWindow) {
 }
 
 fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
-    let mut seen = [0i32; 4];
+    let mut seen = [0i32; 3];
     all.iter()
         .map(|t| {
             let cat = theme::category(t);
@@ -642,25 +662,10 @@ fn main() {
     // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes).
     let args: Vec<String> = std::env::args().collect();
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
-        ui.set_page(n.clamp(0, 14));
+        ui.set_page(n.clamp(0, 16));
     }
     ui.set_version(update::current_version().into());
-    ui.set_create_buttons(st.create_buttons as i32);
-    ui.set_snap(st.snap);
-    ui.set_reveal_hover(st.reveal_hover);
-    ui.set_roll_ms(st.roll_ms as f32);
-    ui.set_diagnostics(st.diagnostics);
-    ui.set_hide_mode(st.hide_mode as i32);
-    ui.set_dblclick_roll(st.dblclick_roll);
-    ui.set_tab_hover(st.tab_hover);
-    ui.set_snap_cells(st.snap_cells);
-    ui.set_tab_style(st.tab_style as i32);
-    ui.set_titlebar(st.titlebar as i32);
-    ui.set_dblclick_hide(st.dblclick_hide);
-    ui.set_autosave(st.autosave);
-    ui.set_keep_autosaves(st.max_autosaves as i32);
-    ui.set_auto_update(st.auto_update);
-    ui.set_update_repo(if st.update_repo.is_empty() { update::DEFAULT_REPO.to_string() } else { st.update_repo.clone() }.into());
+    settings_to_ui(&ui, &st);
     ui.set_start_with_windows(integration::start_with_windows());
     ui.set_desktop_menu(integration::desktop_entry());
     ui.set_data_dir(model::data_dir().display().to_string().into());
@@ -739,6 +744,7 @@ fn main() {
             "hide_mode" => { settings::update(|s| s.hide_mode = v.clamp(0, 2) as u32); }
             "tab_style" => { settings::update(|s| s.tab_style = v.clamp(0, 3) as u32); }
             "titlebar" => { settings::update(|s| s.titlebar = v.clamp(0, 2) as u32); }
+            "menu_mode" => { settings::update(|s| s.menu_mode = v.clamp(0, 2) as u32); }
             _ => {}
         }
         ipc::send("reload-settings");
@@ -920,7 +926,7 @@ fn main() {
                 if let Some(u) = weak.upgrade() {
                     let all = theme::load_all();
                     u.set_themes(ModelRc::from(Rc::new(VecModel::from(theme_cards(&all)))));
-                    let mut counts = [0i32; 4];
+                    let mut counts = [0i32; 3];
                     for t in &all {
                         counts[theme::category(t)] += 1;
                     }
@@ -1039,7 +1045,7 @@ fn main() {
         {
             let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
             ui.on_theme_import(move || {
-                let Some(path) = rfd::FileDialog::new().add_filter("Bounds theme", &["theme"]).set_title("Import a theme").pick_file() else { return };
+                let Some(path) = rfd::FileDialog::new().add_filter("Bounds theme", &["btheme", "theme"]).set_title("Import a theme").pick_file() else { return };
                 match theme::import(&path) {
                     Ok(t) => {
                         refresh();
@@ -1058,7 +1064,7 @@ fn main() {
             ui.on_theme_export(move || {
                 let Some(u) = weak.upgrade() else { return };
                 let t = theme_from_ui(&u, &current.borrow());
-                let Some(path) = rfd::FileDialog::new().add_filter("Bounds theme", &["theme"]).set_file_name(format!("{}.theme", t.name)).set_title("Export this theme").save_file() else { return };
+                let Some(path) = rfd::FileDialog::new().add_filter("Bounds theme", &["btheme"]).set_file_name(format!("{}.btheme", t.name)).set_title("Export this theme").save_file() else { return };
                 match theme::export(&t, &path) {
                     Ok(()) => toast("Theme exported"),
                     Err(e) => toast(&format!("Could not export: {e}")),
@@ -1145,17 +1151,31 @@ fn main() {
             });
         }
         {
-            // One colour for the whole look: made into a theme and applied to every bound.
-            let (refresh, toast) = (refresh_library.clone(), toast.clone());
-            let apply = Rc::new(move |base: u32, pct: u32| {
-                let t = Theme::quick_alpha(base, pct);
-                if theme::save_user(&t).is_ok() {
-                    refresh();
-                    ipc::send("reload-themes");
-                    ipc::send(&format!("theme-all\t{}", t.id));
-                    toast(&format!("{} applied to all bounds.", t.name));
-                }
-            });
+            // The Simple Theme Editor: one colour makes a whole look. The result is an unsaved theme
+            // (shown in the editor like any other) until Save is pressed.
+            let simple_id: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+            let apply = {
+                let (weak, current, fonts, simple_id) = (ui.as_weak(), current.clone(), fonts.clone(), simple_id.clone());
+                Rc::new(move |base: u32, pct: u32| {
+                    let Some(u) = weak.upgrade() else { return };
+                    let mut t = Theme::quick_alpha(base, pct);
+                    let cur_id = current.borrow().id.clone();
+                    if !cur_id.is_empty() && *simple_id.borrow() == cur_id && !current.borrow().builtin {
+                        // Still the same theme: keep its name and author.
+                        t.id = cur_id;
+                        let name = u.get_edit_name().to_string();
+                        t.name = if name.trim().is_empty() { "Unsaved Theme".into() } else { name };
+                        t.author = u.get_edit_author().to_string();
+                    } else {
+                        t.id = theme::new_id("Unsaved Theme");
+                        t.name = "Unsaved Theme".into();
+                        *simple_id.borrow_mut() = t.id.clone();
+                    }
+                    t.builtin = false;
+                    theme_to_ui(&u, &t, &fonts);
+                    *current.borrow_mut() = t;
+                })
+            };
             let weak = ui.as_weak();
             let ap = apply.clone();
             // A swatch or a typed code: the picker moves to that colour too.
@@ -1167,7 +1187,7 @@ fn main() {
                 }
                 if let Some(u) = weak.upgrade() {
                     let (hh, ss, vv) = rgb_to_hsv(base);
-                    u.set_pk_h(hh);
+                    u.set_pk_h(hh.min(0.999));
                     u.set_pk_s(ss);
                     u.set_pk_v(vv);
                     sync_picker(&u);
@@ -1175,18 +1195,53 @@ fn main() {
                 ap(base, pct.max(0) as u32);
             });
             let weak = ui.as_weak();
+            let ap = apply.clone();
             ui.on_pick_changed(move || {
                 if let Some(u) = weak.upgrade() {
                     sync_picker(&u);
+                    let base = hsv_to_rgb(u.get_pk_h(), u.get_pk_s(), u.get_pk_v());
+                    ap(base, (u.get_pk_o() * 100.0).round() as u32);
                 }
             });
-            let weak = ui.as_weak();
-            ui.on_pick_done(move || {
+            ui.on_pick_done(|| {});
+            // Opening the editor: the picker starts from the colour of the theme being edited.
+            let (weak, current) = (ui.as_weak(), current.clone());
+            ui.on_simple_open(move || {
+                let Some(u) = weak.upgrade() else { return };
+                let t = current.borrow().clone();
+                let (hh, ss, vv) = rgb_to_hsv(t.body);
+                u.set_pk_h(hh.min(0.999));
+                u.set_pk_s(ss);
+                u.set_pk_v(vv);
+                u.set_pk_o((t.alpha as f32 * 100.0 / 228.0).clamp(5.0, 100.0) / 100.0);
+                sync_picker(&u);
+            });
+        }
+        {
+            // Start over: every option back to its usual value (bounds, themes and layouts are kept).
+            let (weak, toast) = (ui.as_weak(), toast.clone());
+            ui.on_reset_settings(move || {
+                let st = settings::reset();
                 if let Some(u) = weak.upgrade() {
-                    sync_picker(&u);
-                    let base = hsv_to_rgb(u.get_pk_h(), u.get_pk_s(), u.get_pk_v());
-                    apply(base, (u.get_pk_o() * 100.0).round() as u32);
+                    settings_to_ui(&u, &st);
                 }
+                ipc::send("reload-settings");
+                toast("All settings are back to their usual values.");
+            });
+        }
+        {
+            // Start over with themes: the ones you made go; the built-in ones stay.
+            let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
+            ui.on_reset_themes(move || {
+                let n = theme::reset_user_themes();
+                refresh();
+                if let Some(u) = weak.upgrade() {
+                    let first = Theme::builtins().remove(0);
+                    theme_to_ui(&u, &first, &fonts);
+                    *current.borrow_mut() = first;
+                }
+                ipc::send("reload-themes");
+                toast(&format!("Theme library reset ({n} removed)."));
             });
         }
         {

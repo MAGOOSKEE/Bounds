@@ -164,6 +164,7 @@ impl Item {
         }
     }
     fn free(self) {
+        ICON_CACHE.with(|c| c.borrow_mut().clear());
         unsafe {
             let _ = DestroyIcon(self.icon);
             ILFree(Some(self.pidl));
@@ -384,6 +385,8 @@ struct Win {
     nav: Vec<PathBuf>,
     hover_win: bool,
     hover: Hit,
+    /// The icon under the pointer (it gets a light highlight).
+    hover_item: Option<usize>,
     drag: Option<Drag>,
     pending_item: Option<(POINT, usize)>,
     edit: Option<(HWND, EditKind)>,
@@ -661,6 +664,19 @@ fn decide_renderer(parent: HWND) {
 }
 thread_local! {
     static BG_ONLY: Cell<bool> = const { Cell::new(false) };
+    /// Icons to put on a bound's picture once its see-through background is worked out, so their
+    /// soft edges and shadows keep their own transparency: (icon handle, x, y, size).
+    static ICON_JOBS: RefCell<Vec<(isize, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+    /// Where item highlights (selection, hover) were drawn: they are solid, but the names on them still get their shadow.
+    static HL_RECTS: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
+    /// Icons whose names show in full, as Explorer does for the ones you have selected, and keeps
+    /// doing after you click empty desktop (the highlight goes, the full name stays) until you
+    /// click another icon: (bound window, item name).
+    static EXPAND: RefCell<Vec<(isize, String)>> = const { RefCell::new(Vec::new()) };
+    /// Item names that get a soft drop shadow: (text, where, DrawText flags, font).
+    static LABEL_JOBS: RefCell<Vec<(String, RECT, u32, isize)>> = const { RefCell::new(Vec::new()) };
+    /// Icons as premultiplied pixels at a size: (handle, size) -> pixels.
+    static ICON_CACHE: RefCell<std::collections::HashMap<(isize, i32), std::rc::Rc<Vec<u32>>>> = RefCell::new(std::collections::HashMap::new());
     static SURF: RefCell<std::collections::HashMap<isize, (HDC, HBITMAP, i32, i32)>> = RefCell::new(std::collections::HashMap::new());
     static PENDING: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
 }
@@ -681,6 +697,151 @@ fn drop_surface(hwnd: HWND) {
             let _ = DeleteDC(dc);
             let _ = DeleteObject(bmp.into());
         }
+    }
+}
+
+/// The soft shadow of the item names drawn in this picture (0..255 a pixel; empty if there are none).
+fn label_shadow(w: i32, h: i32) -> Vec<u8> {
+    let jobs: Vec<(String, RECT, u32, isize)> = LABEL_JOBS.with(|j| std::mem::take(&mut *j.borrow_mut()));
+    if jobs.is_empty() || w <= 0 || h <= 0 {
+        return vec![];
+    }
+    let n = (w * h) as usize;
+    let mut mask = vec![0u8; n];
+    unsafe {
+        let screen = GetDC(None);
+        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+        let mut bits = std::ptr::null_mut::<c_void>();
+        let Ok(dib) = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            ReleaseDC(None, screen);
+            return vec![];
+        };
+        let dc = CreateCompatibleDC(Some(screen));
+        ReleaseDC(None, screen);
+        let old = SelectObject(dc, dib.into());
+        if !bits.is_null() {
+            std::ptr::write_bytes(bits as *mut u8, 0, n * 4);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, rgb(255, 255, 255));
+            for (text, r, fmt, font) in &jobs {
+                SelectObject(dc, HFONT(*font as *mut c_void).into());
+                let mut wv: Vec<u16> = text.encode_utf16().collect();
+                let mut rr = RECT { left: r.left + 1, top: r.top + 1, right: r.right + 1, bottom: r.bottom + 1 };
+                DrawTextW(dc, &mut wv, &mut rr, DRAW_TEXT_FORMAT(*fmt));
+            }
+            let _ = GdiFlush();
+            let px = std::slice::from_raw_parts(bits as *const u32, n);
+            for (m, p) in mask.iter_mut().zip(px.iter()) {
+                *m = (*p & 0xFF) as u8;
+            }
+        }
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(dib.into());
+    }
+    // Blur: two passes of a 3 x 3 average.
+    let (wu, hu) = (w as usize, h as usize);
+    for _ in 0..2 {
+        let src = mask.clone();
+        for y in 1..hu.saturating_sub(1) {
+            for x in 1..wu.saturating_sub(1) {
+                let mut sum = 0u32;
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        sum += src[(y + dy - 1) * wu + x + dx - 1] as u32;
+                    }
+                }
+                mask[y * wu + x] = (sum / 9) as u8;
+            }
+        }
+    }
+    mask
+}
+
+/// An icon as `size` x `size` premultiplied BGRA pixels (taken from the icon's own alpha, or its
+/// mask for an old icon; larger pictures are averaged down, which keeps edges smooth).
+fn icon_pm(icon: HICON, size: i32) -> Option<std::rc::Rc<Vec<u32>>> {
+    if size <= 0 || icon.is_invalid() {
+        return None;
+    }
+    let key = (icon.0 as isize, size);
+    if let Some(v) = ICON_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return Some(v);
+    }
+    unsafe {
+        let mut ii = ICONINFO::default();
+        GetIconInfo(icon, &mut ii).ok()?;
+        let mut bm = BITMAP::default();
+        let got = GetObjectW(ii.hbmColor.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut c_void));
+        let (sw, sh) = (bm.bmWidth, bm.bmHeight);
+        let done = |ii: &ICONINFO| {
+            if !ii.hbmColor.is_invalid() {
+                let _ = DeleteObject(ii.hbmColor.into());
+            }
+            if !ii.hbmMask.is_invalid() {
+                let _ = DeleteObject(ii.hbmMask.into());
+            }
+        };
+        if got == 0 || sw <= 0 || sh <= 0 {
+            done(&ii);
+            return None;
+        }
+        let screen = GetDC(None);
+        let fetch = |hb: HBITMAP, rows: i32| -> Vec<u32> {
+            let mut bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -rows, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+            let mut buf = vec![0u32; (sw * rows) as usize];
+            GetDIBits(screen, hb, 0, rows as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+            buf
+        };
+        let mut src = fetch(ii.hbmColor, sh);
+        if !src.iter().any(|p| p >> 24 != 0) {
+            // No alpha channel: the mask says what is see-through (black = the icon).
+            let mask = fetch(ii.hbmMask, sh);
+            for (p, m) in src.iter_mut().zip(mask.iter()) {
+                *p = (*p & 0x00FF_FFFF) | if m & 0xFF == 0 { 0xFF00_0000 } else { 0 };
+            }
+        }
+        ReleaseDC(None, screen);
+        done(&ii);
+        // Premultiply.
+        for p in src.iter_mut() {
+            let a = *p >> 24;
+            let pm = |sh: u32| ((((*p >> sh) & 0xFF) * a + 127) / 255) << sh;
+            *p = (a << 24) | pm(16) | pm(8) | pm(0);
+        }
+        // To the size wanted: average the source pixels each new pixel covers.
+        let mut out = vec![0u32; (size * size) as usize];
+        for dy in 0..size {
+            for dx in 0..size {
+                let (x0, x1) = ((dx * sw / size).min(sw - 1), (((dx + 1) * sw + size - 1) / size).clamp(1, sw));
+                let (y0, y1) = ((dy * sh / size).min(sh - 1), (((dy + 1) * sh + size - 1) / size).clamp(1, sh));
+                let (x1, y1) = (x1.max(x0 + 1), y1.max(y0 + 1));
+                let mut acc = [0u32; 4];
+                let mut n = 0u32;
+                for sy in y0..y1.min(sh) {
+                    for sx in x0..x1.min(sw) {
+                        let p = src[(sy * sw + sx) as usize];
+                        acc[0] += p >> 24;
+                        acc[1] += (p >> 16) & 0xFF;
+                        acc[2] += (p >> 8) & 0xFF;
+                        acc[3] += p & 0xFF;
+                        n += 1;
+                    }
+                }
+                if n > 0 {
+                    out[(dy * size + dx) as usize] = ((acc[0] / n) << 24) | ((acc[1] / n) << 16) | ((acc[2] / n) << 8) | (acc[3] / n);
+                }
+            }
+        }
+        let rc = std::rc::Rc::new(out);
+        ICON_CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.len() > 600 {
+                c.clear();
+            }
+            c.insert(key, rc.clone());
+        });
+        Some(rc)
     }
 }
 
@@ -759,6 +920,9 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
         ReleaseDC(None, screen);
         SelectObject(m1, d1.into());
         let o0 = SelectObject(m0, d0.into());
+        ICON_JOBS.with(|j| j.borrow_mut().clear());
+        LABEL_JOBS.with(|j| j.borrow_mut().clear());
+        HL_RECTS.with(|j| j.borrow_mut().clear());
         render(hwnd, m1, cr);
         BG_ONLY.with(|b| b.set(true));
         render(hwnd, m0, cr);
@@ -767,14 +931,60 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
         let n = (w * h) as usize;
         let p1 = std::slice::from_raw_parts_mut(b1 as *mut u32, n);
         let p0 = std::slice::from_raw_parts(b0 as *const u32, n);
+        // A light, soft, black shadow under the item names: their shapes, nudged down-right and blurred.
+        let shadow = label_shadow(w, h);
+        // Pixels of item highlights: solid like the icons, though they are the same in both pictures.
+        let mut hl = vec![false; n];
+        for r in HL_RECTS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
+            for y in r.top.max(0)..r.bottom.min(h) {
+                for x in r.left.max(0)..r.right.min(w) {
+                    hl[(y * w + x) as usize] = true;
+                }
+            }
+        }
         for y in 0..h as usize {
             let surf = if band && (y as i32) < title_h { a_band } else { a_body } as u32;
             for x in 0..w as usize {
                 let i = y * w as usize + x;
                 let c = p1[i];
-                let a = if (c ^ p0[i]) & 0x00FF_FFFF == 0 { surf } else { 255 };
-                let pm = |sh: u32| ((((c >> sh) & 0xFF) * a + 127) / 255) << sh;
+                let bg = (c ^ p0[i]) & 0x00FF_FFFF == 0;
+                let a0 = if bg && !hl[i] { surf } else { 255 };
+                let (mut a, mut keep) = (a0, 255u32);
+                if bg && !shadow.is_empty() && shadow[i] > 0 {
+                    // Thin strokes blur to a faint haze, so the blurred shape is boosted a little: about as
+                    // dark as Windows' own icon names have, fading out over a couple of pixels.
+                    let k = (shadow[i] as u32 * 5 / 2).min(200);
+                    keep = 255 - k;
+                    a = (a0 * keep + 255 * k) / 255;
+                }
+                let pm = |sh: u32| (((((c >> sh) & 0xFF) * a0 * keep / 255) + 127) / 255) << sh;
                 p1[i] = (a << 24) | pm(16) | pm(8) | pm(0);
+            }
+        }
+        // Icons last, with their own transparency (their soft edges blend with what is behind the bound).
+        let jobs: Vec<(isize, i32, i32, i32)> = ICON_JOBS.with(|j| std::mem::take(&mut *j.borrow_mut()));
+        for (hi, ix, iy, size) in jobs {
+            let Some(px) = icon_pm(HICON(hi as *mut c_void), size) else { continue };
+            for ry in 0..size {
+                let y = iy + ry;
+                if y < title_h || y >= h {
+                    continue;
+                }
+                for rx in 0..size {
+                    let x = ix + rx;
+                    if x < 0 || x >= w {
+                        continue;
+                    }
+                    let sp = px[(ry * size + rx) as usize];
+                    let a = sp >> 24;
+                    if a == 0 {
+                        continue;
+                    }
+                    let i = y as usize * w as usize + x as usize;
+                    let dp = p1[i];
+                    let mix = |sh: u32| ((((sp >> sh) & 0xFF) + ((dp >> sh) & 0xFF) * (255 - a) / 255).min(255)) << sh;
+                    p1[i] = mix(24) | mix(16) | mix(8) | mix(0);
+                }
             }
         }
         // The strip for a hidden title bar is empty: nothing there, not even the body's colour.
@@ -834,9 +1044,6 @@ fn present(hwnd: HWND) {
         let cr = client(hwnd);
         let (w, h) = (cr.right, cr.bottom);
         let Some((m1, d1, bits)) = compose(hwnd, &cr) else { return };
-        if native_on() {
-            native_layout(false);
-        }
         if use_comp() && comp::show(hwnd, std::slice::from_raw_parts(bits, (w * h) as usize), w, h) {
             let _ = DeleteDC(m1);
             let _ = DeleteObject(d1.into());
@@ -979,11 +1186,16 @@ fn cols_of(l: &Lay, cr: &RECT) -> i32 {
 
 /// A bound one row tall shows its row in the middle of the body (it looks best that way).
 fn row_shift(l: &Lay, cr: &RECT) -> i32 {
+    // The shift changes smoothly with the height (it fades out between one and two rows), so the
+    // icons glide instead of jumping while a bound is resized or opening.
     let inner = cr.bottom - l.title_h - 2 * l.pad;
-    if inner > 0 && inner < l.ch * 3 / 2 {
-        ((inner - l.ch) / 2).max(-l.pad)
-    } else {
+    let ch = l.ch.max(1);
+    if inner <= 0 || inner >= ch * 2 {
         0
+    } else if inner <= ch {
+        ((inner - ch) / 2).max(-l.pad)
+    } else {
+        (inner - ch) / 2 * (2 * ch - inner) / ch
     }
 }
 
@@ -1152,83 +1364,20 @@ fn reload_all() {
     }
 }
 
-// ---------------------------------------------------------------- Explorer draws the icons
-
-/// "Let Explorer draw the icons": normal bounds sit under Explorer's icon layer and the real
-/// desktop icons are placed in their grid, so Explorer draws them (its own names, sizes,
-/// selection, renaming and dragging). Folder links still draw their own.
-static NATIVE: AtomicBool = AtomicBool::new(false);
-
-/// Bounds drawn under the icons, for the mouse watcher: (window, screen rect, title bar height,
-/// edge grip, scrollbar width or 0).
-static NATIVE_RECTS: Mutex<Vec<(isize, RECT, i32, i32, i32)>> = Mutex::new(Vec::new());
+// ---------------------------------------------------------------- icons taken off the desktop
 
 thread_local! {
-    /// How Explorer's icon box sits relative to an icon's position (see native::box_offset),
-    /// measured once per icon spacing.
-    static BOX_OFFSET: Cell<Option<((i32, i32), (i32, i32, i32))>> = const { Cell::new(None) };
     /// The spots last given to Explorer (display name -> spot, or None = kept off-screen).
     static LAST_ASSIGN: RefCell<std::collections::HashMap<String, Option<(i32, i32)>>> = RefCell::new(std::collections::HashMap::new());
 }
 
-fn native_on() -> bool {
-    NATIVE.load(Ordering::Relaxed)
-}
-
-/// Is this window a bound whose icons Explorer draws (native mode, showing a normal bound)?
-fn native_win(a: &App, w: &Win) -> bool {
-    native_on() && a.data.iter().find(|d| d.id == w.active).is_some_and(|d| d.portal.is_empty())
-}
-
-/// For every icon that belongs to a bound: where Explorer should draw it, or None to keep it
-/// out of sight (scrolled away, rolled up, another tab, or Explorer not drawing icons).
+/// For every icon that belongs to a bound: None, to keep it out of sight (Bounds draws it itself).
 fn native_assign(a: &App) -> std::collections::HashMap<String, Option<(i32, i32)>> {
     let mut out = std::collections::HashMap::new();
     for d in a.data.iter().filter(|d| d.portal.is_empty()) {
         for p in &d.items {
             if let Some(it) = a.desk.iter().find(|x| x.parse.eq_ignore_ascii_case(p)) {
                 out.insert(it.name.clone(), None);
-            }
-        }
-    }
-    if !native_on() {
-        return out;
-    }
-    let Some(lv) = native::listview() else { return out };
-    let cell = native::spacing();
-    for w in a.wins.iter().filter(|w| native_win(a, w)) {
-        let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled);
-        if rolled && w.reveal < 1.0 {
-            continue;
-        }
-        let r = rect_in_parent(w.hwnd);
-        let cr = RECT { left: 0, top: 0, right: r.right - r.left, bottom: r.bottom - r.top };
-        let l = lay(w.hwnd, &cr, false, cell, a.icon_px);
-        let mut o = POINT { x: r.left, y: r.top };
-        unsafe {
-            let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
-            let _ = ScreenToClient(lv, &mut o);
-        }
-        // Centre Explorer's icon box in each slot, the way its own grid does.
-        let (bx, by, bw) = match BOX_OFFSET.with(|b| b.get()) {
-            Some((sp, m)) if sp == cell => m,
-            _ => match native::box_offset() {
-                Some(m) => {
-                    BOX_OFFSET.with(|b| b.set(Some((cell, m))));
-                    m
-                }
-                None => (0, 0, l.cw),
-            },
-        };
-        let (fx, fy) = ((l.cw - bw) / 2 - bx, l.s * 2 / 96 - by);
-        // The rows that show are the ones the scrollbar counts as visible; the rest wait off-screen.
-        let cols = cols_of(&l, &cr) as usize;
-        let rows = ((cr.bottom - l.title_h - l.pad) / l.ch.max(1)).max(1) as usize;
-        for (i, it) in w.items.iter().enumerate() {
-            let row = (i / cols.max(1)) as i32 - w.scroll;
-            if row >= 0 && (row as usize) < rows {
-                let ir = item_rect(&l, &cr, w.scroll, i);
-                out.insert(it.name.clone(), Some((o.x + ir.left + fx, o.y + disp_y(w.hwnd, ir.top) + fy)));
             }
         }
     }
@@ -1242,172 +1391,34 @@ fn native_layout(force: bool) {
     if !same || force {
         native::arrange(&assign);
         LAST_ASSIGN.with(|l| *l.borrow_mut() = assign);
-    }
-    native_rects();
-}
-
-/// Where the mouse watcher must step in: each bound drawn under the icons, as it shows now (a
-/// hidden title bar is not there to grab, so the top of the body is its edge).
-fn native_rects() {
-    let rects = app(|a| {
-        a.wins
-            .iter()
-            .filter(|w| native_win(a, w) && unsafe { IsWindowVisible(w.hwnd).as_bool() })
-            .map(|w| {
-                let mut r = RECT::default();
-                unsafe {
-                    let _ = GetWindowRect(w.hwnd, &mut r);
-                }
-                let cr = client(w.hwnd);
-                let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
-                let bt = body_top_a(a, w.hwnd, &cr);
-                r.top += bt;
-                let sb = if scrollbar(&l, &cr, w.scroll, w.items.len()).is_some() { l.sb + l.pad } else { 0 };
-                (w.hwnd.0 as isize, r, if bt > 0 { grab_h(&l) } else if is_flipped(w.hwnd) { -l.title_h } else { l.title_h }, l.grip, sb)
-            })
-            .collect::<Vec<_>>()
-    })
-    .unwrap_or_default();
-    if let Ok(mut n) = NATIVE_RECTS.lock() {
-        *n = rects;
+        start_glide_timer();
     }
 }
 
-/// The icon slot under a screen point in a bound (for icons Explorer dropped there).
-fn slot_at(a: &App, w: &Win, screen: POINT) -> usize {
-    let mut p = screen;
-    unsafe {
-        let _ = ScreenToClient(w.hwnd, &mut p);
-    }
-    p.y = int_y(w.hwnd, p.y);
-    let cr = client(w.hwnd);
-    let l = lay(w.hwnd, &cr, false, native::spacing(), a.icon_px);
-    let cols = cols_of(&l, &cr);
-    let col = ((p.x - l.pad) / l.cw.max(1)).clamp(0, cols - 1);
-    let row = ((p.y - l.title_h - l.pad) / l.ch.max(1)).max(0) + w.scroll;
-    ((row * cols + col) as usize).min(w.items.len())
-}
-
-/// Notice icons the user dragged with Explorer: into a bound (added at that spot), within one
-/// (moved there), or out of one (it leaves the bound and stays where it was dropped).
-fn native_watch() {
-    let Some(lv) = native::listview() else { return };
-    let assign = LAST_ASSIGN.with(|l| l.borrow().clone());
-    let cell = native::spacing();
-    let mut moves: Vec<(String, Option<(HWND, POINT)>)> = vec![];
-    let windows = app(|a| a.wins.iter().filter(|w| native_win(a, w)).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
-    for (name, x, y) in native::positions() {
-        if native::offscreen(x) {
-            continue;
-        }
-        if let Some(Some((ex, ey))) = assign.get(&name) {
-            if (x - ex).abs() <= 2 && (y - ey).abs() <= 2 {
-                continue; // where we put it
-            }
-        } else if let Some(None) = assign.get(&name) {
-            continue; // should be hidden: the guard deals with that
-        }
-        // Where the icon's picture is now, on screen (its visible box, not Explorer's stored point).
-        let (bx, by, bw) = BOX_OFFSET.with(|b| b.get()).map(|(_, m)| m).unwrap_or((0, 0, cell.0));
-        let mut c = POINT { x: x + bx + bw / 2, y: y + by + cell.1 / 4 };
-        unsafe {
-            let _ = ClientToScreen(lv, &mut c);
-        }
-        let target = windows.iter().copied().find(|h| {
-            let mut r = RECT::default();
-            unsafe {
-                let _ = GetWindowRect(*h, &mut r);
-            }
-            c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom
-        });
-        match (target, assign.contains_key(&name)) {
-            (Some(h), _) => moves.push((name, Some((h, c)))),
-            (None, true) => moves.push((name, None)),
-            (None, false) => {}
-        }
-    }
-    if moves.is_empty() {
-        return;
-    }
-    app(|a| {
-        for (name, to) in &moves {
-            let Some(parse) = a.desk.iter().find(|i| &i.name == name).map(|i| i.parse.clone()) else { continue };
-            // Out of whichever bound had it.
-            for d in a.data.iter_mut().filter(|d| d.portal.is_empty()) {
-                d.items.retain(|p| !p.eq_ignore_ascii_case(&parse));
-            }
-            if let Some((h, c)) = to {
-                let Some(wi) = win_index(a, *h) else { continue };
-                let at = slot_at(a, &a.wins[wi], *c);
-                // The slot counts shown items; find the bound's item at that place.
-                let before = a.wins[wi].items.iter().filter(|i| !i.parse.eq_ignore_ascii_case(&parse)).nth(at).map(|i| i.parse.clone());
-                let active = a.wins[wi].active;
-                if let Some(d) = a.data.iter_mut().find(|d| d.id == active) {
-                    let pos = before.and_then(|b| d.items.iter().position(|p| p.eq_ignore_ascii_case(&b))).unwrap_or(d.items.len());
-                    d.items.insert(pos, parse.clone());
-                }
-            }
-        }
-        for wi in 0..a.wins.len() {
-            rebuild_win_items(a, wi);
-        }
-    });
-    let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
-    for h in hs {
-        invalidate(h);
-    }
-    native_layout(true);
-    save_all();
-}
-
-/// Where every icon in a normal bound sits on screen (in the desktop list's coordinates), so
-/// Explorer can be told to keep it there when Bounds is not running.
-fn update_return_positions() {
-    let Some(lv) = native::listview() else { return };
-    let cell = native::spacing();
-    let targets = app(|a| {
-        let mut out = std::collections::HashMap::new();
-        for w in &a.wins {
-            let r = rect_in_parent(w.hwnd);
-            let full_h = if a.data.iter().any(|d| d.id == w.group && d.rolled) { w.full_h } else { r.bottom - r.top };
-            let cr = RECT { left: 0, top: 0, right: r.right - r.left, bottom: full_h.max(1) };
-            let l = lay(w.hwnd, &cr, false, cell, a.icon_px);
-            let mut o = POINT { x: r.left, y: r.top };
-            unsafe {
-                let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
-                let _ = ScreenToClient(lv, &mut o);
-            }
-            for m in members(a, w.group) {
-                let d = &a.data[m];
-                if !d.portal.is_empty() {
-                    continue;
-                }
-                let mut i = 0;
-                for p in &d.items {
-                    if let Some(it) = a.desk.iter().find(|x| x.parse.eq_ignore_ascii_case(p)) {
-                        let ir = item_rect(&l, &cr, 0, i);
-                        out.insert(it.name.clone(), (o.x + ir.left, o.y + ir.top));
-                        i += 1;
-                    }
-                }
-            }
-        }
-        out
-    })
-    .unwrap_or_default();
-    native::set_return_positions(&targets);
-}
+/// The bounds as they were when the display began to change. While it is set nothing is saved:
+/// Windows resizes and rescales things on the way, and saving that would overwrite the layout that
+/// belongs to the old resolution (and the way back to it).
+static DISPLAY_SNAP: Mutex<Option<Vec<BoundData>>> = Mutex::new(None);
 
 fn save_all() {
+    if DISPLAY_SNAP.lock().map(|s| s.is_some()).unwrap_or(false) {
+        return;
+    }
     app(|a| {
         for wi in 0..a.wins.len() {
             let r = rect_in_parent(a.wins[wi].hwnd);
             let rolled = a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| d.rolled).unwrap_or(false);
             let h = if rolled { a.wins[wi].full_h } else { r.bottom - r.top };
+            // A rolled-up bound that is open right now (under the pointer) is saved where its bar rests, not
+            // where the open window starts: one that pops up from the bottom would otherwise come back
+            // popping down after a restart.
+            let rest = a.wins[wi].rest;
+            let open_now = r.bottom - r.top > head_px(a.wins[wi].hwnd) + 2;
+            let (sx, sy) = if rolled && open_now && rest.right > rest.left { (rest.left, rest.top) } else { (r.left, r.top) };
             for mi in members(a, a.wins[wi].group) {
                 let d = &mut a.data[mi];
-                d.x = r.left;
-                d.y = r.top;
+                d.x = sx;
+                d.y = sy;
                 d.w = r.right - r.left;
                 d.h = h;
                 d.dpi = a.wins[wi].dpi;
@@ -1419,7 +1430,6 @@ fn save_all() {
             layouts::write_config(&sig, &a.data);
         }
     });
-    update_return_positions();
 }
 
 fn create_window(d: &BoundData, header: i32) -> HWND {
@@ -1900,24 +1910,10 @@ fn return_focus_to_desktop() {
     }
 }
 
-/// Explorer keeps its icon layer above sibling windows, so bounds are brought back to the top.
+/// Windows (and Explorer) reorder things now and then, so bounds are brought back to the top.
 fn raise_bounds() {
     let hwnds = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
-    let native: Vec<isize> = app(|a| a.wins.iter().filter(|w| native_win(a, w)).map(|w| w.hwnd.0 as isize).collect()).unwrap_or_default();
-    let dv = unsafe { FindWindowExW(Some(PARENT.with(|p| p.get())), None, w!("SHELLDLL_DefView"), PCWSTR::null()).unwrap_or_default() };
     for h in hwnds {
-        if native.contains(&(h.0 as isize)) && !dv.is_invalid() {
-            // Under Explorer's icon layer: Explorer draws the icons on top of the bound.
-            unsafe {
-                if GetWindow(dv, GW_HWNDNEXT).unwrap_or_default() != h {
-                    let _ = SetWindowPos(h, Some(dv), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-                if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(h.0 as isize)).copied()) {
-                    let _ = SetWindowPos(d, Some(h), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-            }
-            continue;
-        }
         unsafe {
             // Only reorder when something other than another bound is above this one.
             let above = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
@@ -1965,7 +1961,7 @@ fn ensure_window(a: &mut App, leader: u32) {
             log(&format!("bound window {:?} parent={:?} vis={} rect={},{} {}x{} dpi={}", hwnd.0, GetParent(hwnd).map(|p| p.0).unwrap_or(std::ptr::null_mut()), IsWindowVisible(hwnd).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top, dpi_of(hwnd)));
         }
     }
-    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, drop_at: None, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
+    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, hover_item: None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, drop_at: None, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
 }
 
 fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
@@ -2302,8 +2298,12 @@ fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
             a.wins[wi].full_h = if a.wins[wi].reveal > 0.0 { a.wins[wi].full_h } else { cr.bottom };
             a.wins[wi].no_reveal = true; // must leave and come back to reveal again
         }
-        a.wins[wi].reveal = 0.0;
+        // Rolling up plays the closing animation (the open picture folds into the title bar);
+        // opening is done at once, as it always was.
+        let animate = !rolled && unsafe { IsWindowVisible(hwnd).as_bool() } && cr.bottom > l.title_h + 4;
+        a.wins[wi].reveal = if animate { 1.0 } else { 0.0 };
         a.wins[wi].reveal_to = 0.0;
+        a.wins[wi].tick = now_ms();
         for m in &mem {
             a.data[*m].rolled = !rolled;
             // Opening it by double-click while it rests on the taskbar is remembered; rolling it up forgets it.
@@ -2326,13 +2326,20 @@ fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
             if GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96 {
                 top = r.bottom - h;
             }
-            let _ = SetWindowPos(hwnd, None, r.left, top, cr.right, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            let animating = app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].reveal > 0.0)).flatten().unwrap_or(false);
+            if !animating {
+                let _ = SetWindowPos(hwnd, None, r.left, top, cr.right, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
         app(|a| {
             if let Some(wi) = win_index(a, hwnd) {
                 a.wins[wi].rest = RECT { left: r.left, top, right: r.right, bottom: top + h };
             }
         });
+        unsafe {
+            // (If it is folding up, the frames come from here.)
+            SetTimer(Some(CTL.with(|c| c.get())), T_ANIM, 15, None);
+        }
         round_corners(hwnd);
         invalidate(hwnd);
         save_all();
@@ -2385,20 +2392,57 @@ fn ellipsize(dc: HDC, t: &str, avail: i32) -> String {
 
 /// An icon's name the way the desktop shows it: wrapped at spaces onto at most `max` lines; a word
 /// too long for a line (or text that runs past the last line) ends in an ellipsis.
+/// The icons selected in this bound are the ones whose names show in full now (and no other bound's).
+fn sync_expand(hwnd: HWND) {
+    let names: Vec<String> = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let w = &a.wins[wi];
+        Some(w.sel.iter().filter_map(|&i| w.items.get(i).map(|it| it.name.clone())).collect::<Vec<_>>())
+    })
+    .flatten()
+    .unwrap_or_default();
+    if names.is_empty() {
+        return;
+    }
+    let before = EXPAND.with(|e| e.borrow().iter().map(|(h, _)| *h).collect::<std::collections::HashSet<_>>());
+    EXPAND.with(|e| *e.borrow_mut() = names.into_iter().map(|n| (hwnd.0 as isize, n)).collect());
+    for h in before {
+        if h != hwnd.0 as isize {
+            invalidate(HWND(h as *mut c_void));
+        }
+    }
+}
+
 fn label_lines(dc: HDC, name: &str, avail: i32, max: usize) -> Vec<String> {
-    let words: Vec<&str> = name.split_whitespace().collect();
+    // More than two lines means the whole name is wanted (a selected icon): a word too long for
+    // the line is broken where it runs out of room, instead of cut short.
+    let full = max > 2;
+    let mut words: Vec<String> = name.split_whitespace().map(String::from).collect();
     let mut lines: Vec<String> = vec![];
     let mut cur = String::new();
     let mut i = 0;
     while i < words.len() {
-        let try_ = if cur.is_empty() { words[i].to_string() } else { format!("{cur} {}", words[i]) };
+        let try_ = if cur.is_empty() { words[i].clone() } else { format!("{cur} {}", words[i]) };
         if text_w(dc, &try_) <= avail {
             cur = try_;
             i += 1;
         } else if cur.is_empty() {
-            // One word wider than the line: show its start and an ellipsis, then go on to the next line.
-            lines.push(ellipsize(dc, words[i], avail));
-            i += 1;
+            if full {
+                let chars: Vec<char> = words[i].chars().collect();
+                let mut n = chars.len();
+                while n > 1 && text_w(dc, &chars[..n].iter().collect::<String>()) > avail {
+                    n -= 1;
+                }
+                lines.push(chars[..n].iter().collect());
+                words[i] = chars[n..].iter().collect();
+                if words[i].is_empty() {
+                    i += 1;
+                }
+            } else {
+                // One word wider than the line: show its start and an ellipsis, then go on to the next line.
+                lines.push(ellipsize(dc, &words[i], avail));
+                i += 1;
+            }
             if lines.len() == max {
                 return lines;
             }
@@ -2407,7 +2451,7 @@ fn label_lines(dc: HDC, name: &str, avail: i32, max: usize) -> Vec<String> {
             if lines.len() == max - 1 {
                 // Everything left goes on the last line.
                 let rest = words[i..].join(" ");
-                lines.push(ellipsize(dc, &rest, avail));
+                lines.push(if full { rest } else { ellipsize(dc, &rest, avail) });
                 return lines;
             }
         }
@@ -2483,11 +2527,18 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         // A theme can keep the pointer-over look all the time (readable over pictures).
         let hov = w.hover_win || st.keep_hover;
         let show_band = !st.band_on_hover || hov;
-        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled || is_flipped(hwnd));
+        // (A rolled-up bound that is open under the pointer keeps its title bar too: it is the way to roll it back.)
+        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled || leader.rolled || is_flipped(hwnd));
         if show_band && header_on {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
             if !rolled {
-                fill(mem, &RECT { left: 0, top: l.title_h - 1, right: cr.right, bottom: l.title_h }, st.rule);
+                // The line between the title bar and the body: on the body's side, so for a drop-down (its
+                // label at the bottom) it is the top of the label.
+                if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
+                    fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: 1 }, st.rule);
+                } else {
+                    fill(mem, &RECT { left: 0, top: l.title_h - 1, right: cr.right, bottom: l.title_h }, st.rule);
+                }
             }
         }
         // Pictures sit on the background. One picture used for both parts spreads across them.
@@ -2501,7 +2552,48 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 theme_image(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, &st.header_image, st.header_fit, st.header_opacity);
             }
         }
+        // Item highlights go in both pictures (so the shadow of the names shows on them too); the
+        // full picture draws them once more further down, over any decorative top.
+        let draw_highlights = |mem: HDC| {
+            if rolled {
+                return;
+            }
+            let clip = CreateRectRgn(0, l.title_h, cr.right, cr.bottom);
+            SelectClipRgn(mem, Some(clip));
+            SelectObject(mem, label_font.into());
+            let line_h = {
+                let mut tm = TEXTMETRICW::default();
+                let _ = GetTextMetricsW(mem, &mut tm);
+                tm.tmHeight
+            };
+            let expanded: Vec<String> = EXPAND.with(|e| e.borrow().iter().filter(|(h, _)| *h == hwnd.0 as isize).map(|(_, n)| n.clone()).collect());
+            for (i, it) in w.items.iter().enumerate() {
+                let r = item_rect(&l, &cr, w.scroll, i);
+                if r.bottom < l.title_h || r.top > cr.bottom {
+                    continue;
+                }
+                let mut rr = RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 };
+                if w.sel.contains(&i) {
+                    // A name shown in full reaches below the cell: the highlight goes round all of it.
+                    if expanded.contains(&it.name) && !matches!(w.edit, Some((_, EditKind::Item(k))) if k == i) {
+                        let lines = label_lines(mem, &it.name, (r.right - r.left - 4).max(10), 10);
+                        let bottom = r.top + (l.s * 4 / 96) + l.icon + 2 + lines.len() as i32 * line_h + 2;
+                        rr.bottom = rr.bottom.max(bottom);
+                    }
+                    round_fill(mem, &rr, st.sel, Some(st.sel_edge), 8);
+                    HL_RECTS.with(|j| j.borrow_mut().push(rr));
+                } else if w.hover_item == Some(i) && w.drag.is_none() && w.marquee.is_none() {
+                    // The pointer is over it: a lighter version of the selection.
+                    let hr = RECT { left: r.left + 3, top: r.top + 3, right: r.right - 3, bottom: r.bottom - 3 };
+                    icons::fill_alpha(mem, &hr, st.sel_edge, 46);
+                    HL_RECTS.with(|j| j.borrow_mut().push(hr));
+                }
+            }
+            SelectClipRgn(mem, None);
+            let _ = DeleteObject(clip.into());
+        };
         if BG_ONLY.with(|b| b.get()) {
+            draw_highlights(mem);
             return Some(());
         }
         // The part of the decorative top that lies on the bound, under the title and the icons.
@@ -2589,7 +2681,11 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                         if active {
                             fill(mem, &tr, st.tab);
                             let u = sc(2).max(2);
-                            fill(mem, &RECT { left: tr.left, top: tr.bottom - u, right: tr.right, bottom: tr.bottom }, st.sel_edge);
+                            if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
+                                fill(mem, &RECT { left: tr.left, top: tr.top, right: tr.right, bottom: tr.top + u }, st.sel_edge);
+                            } else {
+                                fill(mem, &RECT { left: tr.left, top: tr.bottom - u, right: tr.right, bottom: tr.bottom }, st.sel_edge);
+                            }
                         } else if hovered {
                             fill(mem, &tr, st.rule);
                         }
@@ -2699,30 +2795,60 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let _ = GetTextMetricsW(mem, &mut tm);
                 tm.tmHeight
             };
-            let explorer_draws = native_win(a, w);
+            let expanded: Vec<String> = EXPAND.with(|e| e.borrow().iter().filter(|(h, _)| *h == hwnd.0 as isize).map(|(_, n)| n.clone()).collect());
             for (i, it) in w.items.iter().enumerate() {
-                if explorer_draws {
-                    break; // Explorer draws these icons, on top of the bound
-                }
                 let r = item_rect(&l, &cr, w.scroll, i);
                 if r.bottom < l.title_h || r.top > cr.bottom {
                     continue;
                 }
                 if w.sel.contains(&i) {
                     round_fill(mem, &RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 }, st.sel, Some(st.sel_edge), 8);
+                } else if w.hover_item == Some(i) && w.drag.is_none() && w.marquee.is_none() {
+                    icons::fill_alpha(mem, &RECT { left: r.left + 3, top: r.top + 3, right: r.right - 3, bottom: r.bottom - 3 }, st.sel_edge, 46);
                 }
                 let ix = r.left + (l.cw - l.icon) / 2;
                 let iy = r.top + (l.s * 4 / 96);
-                let _ = DrawIconEx(mem, ix, iy, it.icon, l.icon, l.icon, 0, None, DI_NORMAL);
+                ICON_JOBS.with(|j| j.borrow_mut().push((it.icon.0 as isize, ix, iy, l.icon)));
                 let editing = matches!(w.edit, Some((_, EditKind::Item(k))) if k == i);
-                if !editing {
+                if !editing && !expanded.contains(&it.name) {
                     let avail = (r.right - r.left - 4).max(10);
                     let mut y = iy + l.icon + 2;
                     for ln in label_lines(mem, &it.name, avail, 2) {
                         let mut lr = RECT { left: r.left + 2, top: y, right: r.right - 2, bottom: y + line_h };
-                        text_at(mem, &ln, &mut lr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, st.text, st.shadow);
+                        let fmt = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+                        if st.shadow {
+                            LABEL_JOBS.with(|j| j.borrow_mut().push((ln.clone(), lr, fmt.0, label_font.0 as isize)));
+                        }
+                        text_at(mem, &ln, &mut lr, fmt, st.text, false);
                         y += line_h;
                     }
+                }
+            }
+            // Names shown in full go last, over whatever is below them.
+            for (i, it) in w.items.iter().enumerate() {
+                if !expanded.contains(&it.name) || matches!(w.edit, Some((_, EditKind::Item(k))) if k == i) {
+                    continue;
+                }
+                let r = item_rect(&l, &cr, w.scroll, i);
+                if r.bottom < l.title_h || r.top > cr.bottom {
+                    continue;
+                }
+                let avail = (r.right - r.left - 4).max(10);
+                let lines = label_lines(mem, &it.name, avail, 10);
+                let mut y = r.top + (l.s * 4 / 96) + l.icon + 2;
+                let bottom = y + lines.len() as i32 * line_h + 2;
+                if w.sel.contains(&i) && bottom > r.bottom - 2 {
+                    // The highlight goes round the whole name.
+                    round_fill(mem, &RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom }, st.sel, Some(st.sel_edge), 8);
+                }
+                for ln in lines {
+                    let mut lr = RECT { left: r.left + 2, top: y, right: r.right - 2, bottom: y + line_h };
+                    let fmt = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+                    if st.shadow {
+                        LABEL_JOBS.with(|j| j.borrow_mut().push((ln.clone(), lr, fmt.0, label_font.0 as isize)));
+                    }
+                    text_at(mem, &ln, &mut lr, fmt, st.text, false);
+                    y += line_h;
                 }
             }
             if let Some(at) = w.drop_at {
@@ -2849,11 +2975,11 @@ fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         let l = lay(hwnd, &cr, explore, cell, a.icon_px);
         let ntabs = members(a, w.group).len();
         let sbar = scrollbar(&l, &cr, w.scroll, w.items.len());
-        let mut zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled, x, y) };
-        if is_flipped(hwnd) && zone & 12 != 0 {
-            // The top of the layout is the bottom edge shown (and the other way round).
-            zone = (zone & 3) | if zone & 4 != 0 { 8 } else { 0 } | if zone & 8 != 0 { 4 } else { 0 };
-        }
+        // A rolled-up bound that is open (under the pointer) can be resized taller or shorter; only
+        // its bar, folded up, has no height to change.
+        // (The edges are where they are shown: for a drop-down with its label at the bottom, the pointer's
+        // height is turned back from the layout's to the window's own.)
+        let zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled && cr.bottom <= l.title_h + 4, x, disp_y(hwnd, y)) };
         let header_on = header_shown(w.hover_win, w.edit.is_some(), leader.rolled || cr.bottom <= l.title_h + 2 || is_flipped(hwnd));
         let buttons = style_of(a, &leader.theme).buttons && header_on;
         let hit = if zone != 0 {
@@ -3082,10 +3208,31 @@ fn apply_drag(hwnd: HWND, d: Drag) {
     let sr = snap_rect(hwnd, RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y }, d.mode);
     let mut r = RECT { left: sr.left - o.x, top: sr.top - o.y, right: sr.right - o.x, bottom: sr.bottom - o.y };
     if rolled && d.mode == 0 {
+        // A rolled-up bound that is open (under the pointer) has a snap point of its own: the bottom
+        // of the whole bound against the bottom of the screen. It then rests on the bottom, as the
+        // bar, and opens upwards from there.
+        let mut rest_top = r.top;
+        if SNAP.load(Ordering::Relaxed) && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0 && open_h > l.title_h + 4 {
+            let thr = 12 * l.s / 96;
+            let probe = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.top + o.y + open_h };
+            let work = unsafe {
+                let mon = MonitorFromRect(&probe, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                GetMonitorInfoW(mon, &mut mi).as_bool().then_some(mi.rcWork)
+            };
+            if let Some(work) = work {
+                let delta = work.bottom - probe.bottom;
+                let bar_bottom = probe.top + l.title_h;
+                if delta.abs() <= thr && bar_bottom < work.bottom - thr {
+                    r.top += delta;
+                    rest_top = r.top + open_h - l.title_h;
+                }
+            }
+        }
         // Remember where it rests, so closing it again does not send it back to the old spot.
         app(|a| {
             if let Some(wi) = win_index(a, hwnd) {
-                a.wins[wi].rest = RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + l.title_h };
+                a.wins[wi].rest = RECT { left: r.left, top: rest_top, right: r.right, bottom: rest_top + l.title_h };
             }
         });
         r.bottom = r.top + open_h;
@@ -3110,7 +3257,7 @@ fn apply_drag(hwnd: HWND, d: Drag) {
     unsafe {
         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    if d.mode != 0 && !rolled {
+    if d.mode != 0 {
         // The size in icon cells, next to the pointer: "w x h" from a corner, one number from a side.
         let cells = |v: f32| -> String {
             // One decimal ("2", "2.5"), except the shortest height, 0.75.
@@ -3130,9 +3277,6 @@ fn apply_drag(hwnd: HWND, d: Drag) {
     if d.mode != 0 {
         round_corners(hwnd);
         present(hwnd);
-    }
-    if native_on() {
-        native_layout(false);
     }
 }
 
@@ -3331,9 +3475,11 @@ fn set_hover(hwnd: HWND, in_win: bool, hit: Hit) {
         let wi = win_index(a, hwnd)?;
         let w = &mut a.wins[wi];
         let hv = if matches!(hit, Hit::Item(_) | Hit::Body | Hit::None) { Hit::None } else { hit };
-        let ch = w.hover_win != in_win || w.hover != hv;
+        let hi = if let (true, Hit::Item(i)) = (in_win, hit) { Some(i) } else { None };
+        let ch = w.hover_win != in_win || w.hover != hv || w.hover_item != hi;
         w.hover_win = in_win;
         w.hover = hv;
+        w.hover_item = hi;
         Some(ch)
     })
     .flatten()
@@ -3379,6 +3525,92 @@ fn rehost_if_needed() {
     replace_bounds(data);
 }
 
+const T_REHIDE: usize = 18;
+const T_GLIDE: usize = 19;
+
+/// Icons that Bounds moved a good way slide there; this runs the frames.
+fn start_glide_timer() {
+    if native::glides_active() {
+        unsafe {
+            SetTimer(Some(CTL.with(|c| c.get())), T_GLIDE, 15, None);
+        }
+    }
+}
+static REHIDE_STEP: AtomicU32 = AtomicU32::new(0);
+
+/// A few quick looks, right after a mouse button comes up on the desktop, at whether Explorer put
+/// hidden icons back in view; if it did they go straight out again (waiting for the twice-a-second
+/// guard would show them for as long as half a second, or restart Bounds if they all came back).
+fn rehide_tick(ctl: HWND) {
+    let step = REHIDE_STEP.fetch_add(1, Ordering::Relaxed);
+    unsafe {
+        let _ = KillTimer(Some(ctl), T_REHIDE);
+    }
+    if MODAL.with(|m| m.get()) == 0 && !QH_HIDDEN.load(Ordering::Relaxed) && !app(|a| a.wins.iter().any(|w| w.drag.is_some() || w.edit.is_some() || w.marquee.is_some())).unwrap_or(true) {
+        // An icon the person just moved snaps to the grid (Bounds keeps Explorer's own grid off so
+        // it can put icons off-screen); then whatever of Bounds' icons moved goes back to its place.
+        let managed: HashSet<String> = LAST_ASSIGN.with(|l| l.borrow().keys().cloned().collect());
+        native::snap_loose(&managed);
+        start_glide_timer();
+        if !managed.is_empty() {
+            OWN_CHANGE_UNTIL.store(now_ms() + 1500, Ordering::Relaxed);
+            native_layout(true);
+        }
+    }
+    if let Some(next) = [100u32, 200, 400, 700].get(step as usize) {
+        unsafe {
+            SetTimer(Some(ctl), T_REHIDE, *next, None);
+        }
+    }
+}
+
+/// A bound whose title bar is out of reach (rolled off the edge of the screen, or left there by a
+/// change of resolution) is moved back, as little as it takes, so it can be grabbed again.
+fn rescue_offscreen(hwnd: HWND) {
+    let r = rect_in_parent(hwnd);
+    unsafe {
+        let mut o = POINT { x: 0, y: 0 };
+        let _ = ClientToScreen(PARENT.with(|p| p.get()), &mut o);
+        let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
+        let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return;
+        }
+        // The work area: the bar must not hide behind the taskbar either.
+        let m = mi.rcWork;
+        let (w, h) = (sr.right - sr.left, sr.bottom - sr.top);
+        let th = head_px(hwnd).min(h);
+        // The bar is at the top, or at the bottom for a drop-down that rests on the top of the screen.
+        let (bar_top, bar_bottom) = if is_flipped(hwnd) { (sr.bottom - th, sr.bottom) } else { (sr.top, sr.top + th) };
+        let mut dy = 0;
+        if bar_top < m.top {
+            dy = m.top - bar_top;
+        } else if bar_bottom > m.bottom {
+            dy = m.bottom - bar_bottom;
+        }
+        let grab = (60 * dpi_of(hwnd) / 96).min(w);
+        let mut dx = 0;
+        if sr.right < m.left + grab {
+            dx = m.left + grab - sr.right;
+        } else if sr.left > m.right - grab {
+            dx = m.right - grab - sr.left;
+        }
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        log(&format!("bound {:?} was out of reach at {},{}: moving it back by {dx},{dy}", hwnd.0, sr.left, sr.top));
+        let _ = SetWindowPos(hwnd, None, r.left + dx, r.top + dy, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+    }
+    app(|a| {
+        if let Some(wi) = win_index(a, hwnd) {
+            let r = rect_in_parent(hwnd);
+            a.wins[wi].rest = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        }
+    });
+    save_all();
+}
+
 fn guard_tick() {
     rehost_if_needed();
     if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {
@@ -3386,6 +3618,13 @@ fn guard_tick() {
     }
     if app(|a| a.wins.iter().any(|w| w.drag.is_some() || w.edit.is_some() || w.marquee.is_some())).unwrap_or(true) {
         return;
+    }
+    // Bounds that rolled (or were left) out of reach.
+    let settled: Vec<HWND> = app(|a| a.wins.iter().filter(|w| w.reveal == 0.0 && w.reveal_to == 0.0).map(|w| w.hwnd).collect()).unwrap_or_default();
+    for h in settled {
+        if DISPLAY_SNAP.lock().map(|s| s.is_none()).unwrap_or(true) {
+            rescue_offscreen(h);
+        }
     }
     // Icon size: the desktop's icon spacing changes with it.
     let (cx, cy) = native::spacing_fresh();
@@ -3401,9 +3640,6 @@ fn guard_tick() {
         refresh_display_metrics();
         return;
     }
-    if native_on() {
-        native_watch();
-    }
     // Icons that should be out of sight.
     let names: HashSet<String> = LAST_ASSIGN.with(|l| l.borrow().iter().filter(|(_, v)| v.is_none()).map(|(k, _)| k.clone()).collect());
     if names.is_empty() {
@@ -3418,72 +3654,6 @@ fn guard_tick() {
         restart_self();
     } else {
         native_layout(true);
-    }
-}
-
-thread_local! {
-    /// The last press passed to a bound under the icons: (window, time, point), for double-clicks.
-    static FWD_LAST_DOWN: Cell<(isize, u64, POINT)> = const { Cell::new((0, 0, POINT { x: 0, y: 0 })) };
-    static FWD_PRESSED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Replay the mouse events the watcher took for bounds under the icons, as if they were the
-/// bound's own (a press, its moves and release, the wheel, hovering and leaving).
-fn forward_events() {
-    let evs: Vec<(isize, u32, POINT, u32)> = FWD.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
-    let n = evs.len();
-    for (k, (h, m, pt, data)) in evs.into_iter().enumerate() {
-        // Only the newest of a run of moves matters.
-        if m == WM_MOUSEMOVE && k + 1 < n {
-            continue;
-        }
-        let hwnd = HWND(h as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                continue;
-            }
-            let mut p = pt;
-            let _ = ScreenToClient(hwnd, &mut p);
-            let lp = Some(pack(p));
-            match m {
-                WM_LBUTTONDOWN => {
-                    let (lh, lt, lpnt) = FWD_LAST_DOWN.with(|c| c.get());
-                    let (dc, dx) = (GetDoubleClickTime() as u64, GetSystemMetrics(SM_CXDOUBLECLK));
-                    let now = now_ms();
-                    FWD_PRESSED.with(|c| c.set(true));
-                    if lh == h && now.saturating_sub(lt) <= dc && (pt.x - lpnt.x).abs() <= dx && (pt.y - lpnt.y).abs() <= dx {
-                        FWD_LAST_DOWN.with(|c| c.set((0, 0, pt)));
-                        SendMessageW(hwnd, WM_LBUTTONDBLCLK, Some(WPARAM(1)), lp);
-                    } else {
-                        FWD_LAST_DOWN.with(|c| c.set((h, now, pt)));
-                        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), lp);
-                    }
-                }
-                WM_LBUTTONUP => {
-                    FWD_PRESSED.with(|c| c.set(false));
-                    SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), lp);
-                }
-                WM_RBUTTONDOWN | WM_RBUTTONUP => {
-                    SendMessageW(hwnd, m, Some(WPARAM(0)), lp);
-                }
-                WM_MOUSEMOVE => {
-                    let wp = if FWD_PRESSED.with(|c| c.get()) { 1 } else { 0 };
-                    SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(wp)), lp);
-                    if wp == 0 {
-                        if let Some(cur) = cursor_for(hwnd, p.x, p.y) {
-                            set_cursor_over_explorer(cur);
-                        }
-                    }
-                }
-                0x020A => {
-                    SendMessageW(hwnd, 0x020A, Some(WPARAM((data & 0xFFFF_0000) as usize)), Some(pack(pt)));
-                }
-                0x02A3 => {
-                    SendMessageW(hwnd, 0x02A3, Some(WPARAM(0)), Some(LPARAM(0)));
-                }
-                _ => {}
-            }
-        }
     }
 }
 
@@ -3578,6 +3748,32 @@ fn merge_into(hwnd: HWND, target: HWND) {
         save_all();
         invalidate(target);
     }
+}
+
+/// Add an empty tab to this bound and switch to it.
+fn new_tab(hwnd: HWND) {
+    app(|a| {
+        let Some(wi) = win_index(a, hwnd) else { return };
+        let group = a.wins[wi].group;
+        let Some(leader) = a.data.iter().find(|d| d.id == group).cloned() else { return };
+        let id = a.next_id;
+        a.next_id += 1;
+        for m in members(a, group) {
+            a.data[m].tab = group;
+        }
+        let mut d = BoundData::new(id, "New tab", leader.x, leader.y);
+        d.w = leader.w;
+        d.h = leader.h;
+        d.theme = leader.theme.clone();
+        d.dpi = leader.dpi;
+        d.tab = group;
+        a.data.push(d);
+        a.wins[wi].active = id;
+        a.wins[wi].scroll = 0;
+    });
+    reload_all();
+    save_all();
+    invalidate(hwnd);
 }
 
 /// Shift-drag a tab out of its group into its own bound.
@@ -3680,15 +3876,25 @@ fn begin_edit(hwnd: HWND, kind: EditKind) {
         let portal = !d.portal.is_empty();
         let l = lay(hwnd, &cr, portal, native::spacing(), a.icon_px);
         match kind {
-            EditKind::Title(_) => {
+            EditKind::Title(tid) => {
+                let dt = a.data.iter().find(|x| x.id == tid).unwrap_or(d);
+                let mem = members(a, w.group);
                 let mut r = w.title_rect.get();
-                let min_w = l.s * 140 / 96;
-                if r.right - r.left < min_w {
-                    let mid = (r.left + r.right) / 2;
-                    r.left = mid - min_w / 2;
-                    r.right = mid + min_w / 2;
+                let tab = if mem.len() > 1 && tab_strip() { mem.iter().position(|&m| a.data[m].id == tid) } else { None };
+                if let Some(i) = tab {
+                    // Over the tab itself, not the middle of the title bar.
+                    let tr = tab_rect(&l, mem.len(), i);
+                    let inset = l.s * 2 / 96;
+                    r = RECT { left: tr.left + inset, top: tr.top + inset, right: tr.right - inset, bottom: tr.bottom - inset };
+                } else {
+                    let min_w = l.s * 140 / 96;
+                    if r.right - r.left < min_w {
+                        let mid = (r.left + r.right) / 2;
+                        r.left = mid - min_w / 2;
+                        r.right = mid + min_w / 2;
+                    }
                 }
-                Some((r, d.title.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).0, false))
+                Some((r, dt.title.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).0, false))
             }
             EditKind::Item(i) => {
                 let ir = item_rect(&l, &cr, w.scroll, i);
@@ -4054,9 +4260,20 @@ fn autosave_if_due() {
 
 /// Monitors were plugged, unplugged or rearranged: switch to the layout remembered for this set.
 fn on_display_change() {
-    refresh_display_metrics();
+    let snap = DISPLAY_SNAP.lock().ok().and_then(|mut s| s.take());
     let mons = layouts::monitors();
     let sig = layouts::signature(&mons);
+    let old_sig = CUR_SIG.with(|c| c.borrow().clone());
+    // The bounds as the person left them, before Windows touched anything.
+    if let Some(before) = snap {
+        app(|a| a.data = before.clone());
+        if sig != old_sig && !old_sig.is_empty() {
+            // Keep the layout of the old resolution exactly, so coming back puts every bound back where it was.
+            layouts::write_config(&old_sig, &before);
+        }
+    }
+    let known = if sig != old_sig { layouts::read_config(&sig) } else { None };
+    let before = app(|a| a.data.clone()).unwrap_or_default();
     let changed = CUR_SIG.with(|c| {
         let mut c = c.borrow_mut();
         if *c == sig {
@@ -4066,12 +4283,16 @@ fn on_display_change() {
             true
         }
     });
+    refresh_display_metrics();
     if !changed {
+        save_all();
         return;
     }
+    // (The rescaling above may have changed the data: go on from what it was.)
+    app(|a| a.data = before.clone());
     log(&format!("display change -> {sig}"));
     let old = PREV_MONS.with(|p| std::mem::replace(&mut *p.borrow_mut(), mons.clone()));
-    if let Some(bounds) = layouts::read_config(&sig) {
+    if let Some(bounds) = known {
         replace_bounds(bounds);
     } else {
         // Never seen this set-up: each bound keeps its place and proportion on its monitor
@@ -4094,6 +4315,7 @@ fn on_display_change() {
         });
         replace_bounds(app(|a| a.data.clone()).unwrap_or_default());
     }
+    save_all();
 }
 
 fn open_path(p: &std::path::Path) {
@@ -4644,7 +4866,7 @@ fn bound_menu(hwnd: HWND) {
             add(menu, 5, w!("Sort icons by name"), false);
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        add(menu, 6, w!("New bound here"), false);
+        add(menu, 6, w!("Create new tab"), false);
         add(menu, 7, w!("Delete bound"), false);
         let cmd = track(menu);
         let _ = DestroyMenu(menu);
@@ -4686,7 +4908,7 @@ fn bound_menu(hwnd: HWND) {
                 reload_all();
                 save_all();
             }
-            6 => create_default(false),
+            6 => new_tab(hwnd),
             7 => delete_bound(id),
             9 => {
                 if let Some(i) = tabs.iter().position(|t| t.0 == id) {
@@ -4997,8 +5219,8 @@ fn app_menu() {
         let Ok(menu) = CreatePopupMenu() else { return };
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        add(menu, 1, w!("New bound here"), false);
-        add(menu, 5, w!("New folder link here…"), false);
+        add(menu, 1, w!("Create Bound Here"), false);
+        add(menu, 5, w!("Create Folder Link Here…"), false);
         let Ok(btn) = CreatePopupMenu() else { return };
         let mode = BAND_MODE.load(Ordering::Relaxed);
         add(btn, 20, w!("Right mouse button"), mode == 2);
@@ -5209,12 +5431,8 @@ struct HookState {
     /// Right-button drawing: the right button was taken from Windows and is replayed as a left drag.
     right_pending: bool,
     synth: bool,
-    /// A press on a bound under the icons, being passed on until its release.
-    fwd: Option<isize>,
-    /// The bound under the icons the pointer is over (for its hover look).
-    hover_native: Option<isize>,
 }
-static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false, right_pending: false, synth: false, fwd: None, hover_native: None });
+static HOOK: Mutex<HookState> = Mutex::new(HookState { down: 0, armed: false, active: false, start: POINT { x: 0, y: 0 }, suppress_rup: false, last_down_ms: 0, last_down_pt: POINT { x: 0, y: 0 }, last_moved: false, last_valid: false, right_pending: false, synth: false });
 static DBLHIDE: AtomicBool = AtomicBool::new(true);
 static TEST_INPUT: AtomicBool = AtomicBool::new(false);
 static QH_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -5260,82 +5478,9 @@ fn inject(flags: MOUSE_EVENT_FLAGS, p: POINT) {
 
 /// Returns true to swallow the event. Everything here is quick and local: the watcher never calls
 /// into Explorer, so it cannot slow down or disturb the desktop's own mouse handling.
-/// Events for bounds under the icons, from the mouse watcher to the window thread.
-static FWD: Mutex<Vec<(isize, u32, POINT, u32)>> = Mutex::new(Vec::new());
-const WM_FWD: u32 = WM_APP + 61;
-
-fn fwd(h: isize, msg: u32, pt: POINT, data: u32) {
-    if let Ok(mut q) = FWD.lock() {
-        q.push((h, msg, pt, data));
-    }
-    post_ctl(WM_FWD, 0, LPARAM(0));
-}
-
-/// Over a bound that sits under the icons? (window, and whether it is its title bar, an edge or
-/// its scrollbar, which Bounds handles, rather than its body, which Explorer handles).
-fn native_zone(pt: POINT) -> Option<(isize, bool)> {
-    let rects = NATIVE_RECTS.lock().ok()?;
-    rects.iter().rev().find(|(_, r, ..)| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom).map(|(h, r, th, grip, sb)| {
-        let bar = (if *th < 0 { pt.y >= r.bottom + *th } else { pt.y < r.top + (*th).max(*grip) }) || pt.x < r.left + grip || pt.x >= r.right - grip || pt.y >= r.bottom - grip || (*sb > 0 && pt.x >= r.right - sb);
-        (*h, bar)
-    })
-}
-
 fn on_mouse(msg: u32, pt: POINT, data: u32) -> bool {
     let req = BAND_MODE.load(Ordering::Relaxed);
     let Ok(mut s) = HOOK.try_lock() else { return false };
-    // Bounds under Explorer's icons never see the mouse themselves: pass them what is theirs.
-    if NATIVE.load(Ordering::Relaxed) && !QH_HIDDEN.load(Ordering::Relaxed) && !over_popup(pt) {
-        if let Some(h) = s.fwd {
-            match msg {
-                WM_MOUSEMOVE => {
-                    fwd(h, msg, pt, 0);
-                    return false;
-                }
-                WM_LBUTTONUP | WM_RBUTTONUP => {
-                    fwd(h, msg, pt, 0);
-                    s.fwd = None;
-                    s.down = 0;
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        let zone = native_zone(pt);
-        match msg {
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
-                let alt = unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } < 0;
-                if let Some((h, bar)) = zone {
-                    if bar || alt {
-                        post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
-                        s.fwd = Some(h);
-                        fwd(h, msg, pt, 0);
-                        return true;
-                    }
-                }
-            }
-            0x020A => {
-                // WM_MOUSEWHEEL scrolls the bound, not the desktop.
-                if let Some((h, _)) = zone {
-                    fwd(h, msg, pt, data);
-                    return true;
-                }
-            }
-            WM_MOUSEMOVE => {
-                let now = zone.map(|z| z.0);
-                if now != s.hover_native {
-                    if let Some(o) = s.hover_native {
-                        fwd(o, 0x02A3, pt, 0); // WM_MOUSELEAVE
-                    }
-                    s.hover_native = now;
-                }
-                if let Some(h) = now {
-                    fwd(h, WM_MOUSEMOVE, pt, 0);
-                }
-            }
-            _ => {}
-        }
-    }
     if DIAG.load(Ordering::Relaxed) && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
         let name = match msg {
             WM_LBUTTONDOWN => "left-down",
@@ -5349,8 +5494,7 @@ fn on_mouse(msg: u32, pt: POINT, data: u32) -> bool {
         post_ctl(WM_OUTSIDE_CLICK, 0, pack(pt));
         let (l, r) = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0, GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0) };
         s.down = (if msg == WM_LBUTTONDOWN || l { 1 } else { 0 }) | (if msg == WM_RBUTTONDOWN || r { 2 } else { 0 });
-        // (Inside a bound under the icons is not empty desktop: no drawing a bound there.)
-        let desktop = over_desktop(pt) && !(NATIVE.load(Ordering::Relaxed) && native_zone(pt).is_some());
+        let desktop = over_desktop(pt);
         if desktop {
             // Clicking the desktop cancels a creation popup that is still showing.
             post_ctl(WM_BAND_CANCEL, 0, LPARAM(0));
@@ -5597,9 +5741,6 @@ fn sync_shape(hwnd: HWND) {
     let old = SHAPE_TOP.with(|m| m.borrow_mut().insert(hwnd.0 as isize, bt));
     if old.unwrap_or(0) != bt {
         round_corners(hwnd);
-        if native_on() {
-            native_rects();
-        }
     }
 }
 
@@ -5615,10 +5756,53 @@ static DIAG_SHOT_NOW: AtomicBool = AtomicBool::new(false);
 const T_DIAG: usize = 13;
 const T_HOVER: usize = 14;
 static AUTOSAVE: AtomicBool = AtomicBool::new(true);
+static MENU_LOOK_SET: AtomicBool = AtomicBool::new(false);
 
 /// Read settings.ini into the live switches (at start, and when the settings window changes it).
+/// How the right-click menus and the Create menu look: 0 follow Windows, 1 light, 2 dark.
+static MENU_MODE: AtomicU32 = AtomicU32::new(0);
+
+/// Are Windows' apps set to the dark look?
+fn windows_apps_dark() -> bool {
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let (mut data, mut size) = (1u32, 4u32);
+    let r = unsafe { SHRegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), SRRF_RT_REG_DWORD as i32, None, Some(&mut data as *mut u32 as *mut c_void), Some(&mut size)) };
+    r == ERROR_SUCCESS && data == 0
+}
+
+fn menus_dark() -> bool {
+    match MENU_MODE.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => windows_apps_dark(),
+    }
+}
+
+/// Tell Windows how this program's own menus should look. (Windows has no documented switch for
+/// it; this is the same pair of calls other programs with a dark mode use.)
+fn apply_menu_look() {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+        let set = GetProcAddress(ux, PCSTR(135 as *const u8));
+        let flush = GetProcAddress(ux, PCSTR(136 as *const u8));
+        if let Some(set) = set {
+            let set: extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            // 1 = follow the system's dark setting, 2 = always dark, 3 = always light.
+            set(match MENU_MODE.load(Ordering::Relaxed) { 1 => 3, 2 => 2, _ => 1 });
+        }
+        if let Some(flush) = flush {
+            let flush: extern "system" fn() = std::mem::transmute(flush);
+            flush();
+        }
+    }
+}
+
 fn apply_settings() {
     let st = settings::load();
+    if MENU_MODE.swap(st.menu_mode, Ordering::Relaxed) != st.menu_mode || !MENU_LOOK_SET.swap(true, Ordering::Relaxed) {
+        apply_menu_look();
+    }
     BAND_MODE.store(st.create_buttons, Ordering::Relaxed);
     MAX_AUTOSAVES.store(st.max_autosaves, Ordering::Relaxed);
     AUTO_UPDATE.store(st.auto_update, Ordering::Relaxed);
@@ -5633,19 +5817,6 @@ fn apply_settings() {
     DBL_ROLL.store(st.dblclick_roll, Ordering::Relaxed);
     TAB_HOVER.store(st.tab_hover, Ordering::Relaxed);
     SNAP_CELLS.store(st.snap_cells, Ordering::Relaxed);
-    // Explorer draws the icons in bounds (a test copy beside the real one leaves them alone).
-    let _ = st.native_icons;
-    // (Where the icon layer would hide the bounds, Bounds draws the icons itself, as it always did.)
-    let was = NATIVE.swap(std::env::var_os("BOUNDS_MULTI").is_none() && native::defview_layered(), Ordering::Relaxed);
-    if was != native_on() && !CTL.with(|c| c.get()).is_invalid() {
-        // Switched: redraw every bound, move it above or under the icons, and place the icons.
-        let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
-        raise_bounds();
-        for h in hs {
-            invalidate(h);
-        }
-        native_layout(true);
-    }
     if looks_changed && !CTL.with(|c| c.get()).is_invalid() {
         let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
         for h in hs {
@@ -5689,7 +5860,7 @@ fn hover_clear_poll() {
             let _ = GetWindowRect(h, &mut r);
         }
         let inside = c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom;
-        let over = virtual_pointer || under == h || unsafe { IsChild(h, under).as_bool() } || (native_on() && matches!(class_of(under).as_str(), "SysListView32" | "SHELLDLL_DefView"));
+        let over = virtual_pointer || under == h || unsafe { IsChild(h, under).as_bool() };
         if !inside || !over {
             set_hover(h, false, Hit::None);
         }
@@ -5729,7 +5900,7 @@ fn hover_poll() {
                 });
             }
             let strip = header96(h) * dpi_of(h) / 96;
-            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() } || (native_on() && matches!(class_of(under).as_str(), "SysListView32" | "SHELLDLL_DefView"))) {
+            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() }) {
                 reveal_set(h, 1.0);
             }
         } else if !inside && !busy {
@@ -5943,9 +6114,11 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let cr = client(hwnd);
                 let dpi = GetDpiForWindow(hwnd) as i32;
                 let sc = |v: i32| v * dpi / 96;
-                // A plain light menu, like the ones Windows draws.
-                fill(dc, &cr, rgb(160, 160, 160));
-                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, rgb(255, 255, 255));
+                // A plain menu, like the ones Windows draws: light, or dark when Windows (or the setting) says so.
+                let dark = menus_dark();
+                let (edge, face, hot, ink) = if dark { (rgb(84, 84, 84), rgb(43, 43, 43), rgb(72, 72, 76), rgb(255, 255, 255)) } else { (rgb(160, 160, 160), rgb(255, 255, 255), rgb(145, 201, 247), rgb(0, 0, 0)) };
+                fill(dc, &cr, edge);
+                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, face);
                 let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
                 SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);
@@ -5954,7 +6127,7 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 for (i, t) in pop_rows().iter().enumerate() {
                     let r = RECT { left: top, top: top + i as i32 * rh, right: cr.right - top, bottom: top + (i as i32 + 1) * rh };
                     if POP_HOVER.with(|h| h.get()) == i as i32 {
-                        fill(dc, &r, rgb(145, 201, 247));
+                        fill(dc, &r, hot);
                     }
                     // The row's picture: a small bound, or a yellow folder.
                     let ic = sc(16);
@@ -5966,11 +6139,11 @@ unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         let body = RECT { left: ir.left, top: ir.top + sc(4), right: ir.right, bottom: ir.bottom - sc(1) };
                         round_fill(dc, &body, rgb(248, 206, 88), Some(rgb(214, 160, 36)), sc(2));
                     } else {
-                        round_fill(dc, &ir, rgb(70, 70, 76), None, sc(3));
-                        fill(dc, &RECT { left: ir.left + sc(1), top: ir.top + sc(1), right: ir.right - sc(1), bottom: ir.top + sc(4) }, rgb(130, 130, 138));
+                        round_fill(dc, &ir, if dark { rgb(196, 198, 206) } else { rgb(70, 70, 76) }, None, sc(3));
+                        fill(dc, &RECT { left: ir.left + sc(1), top: ir.top + sc(1), right: ir.right - sc(1), bottom: ir.top + sc(4) }, if dark { rgb(110, 112, 122) } else { rgb(130, 130, 138) });
                     }
                     let mut tr = RECT { left: ir.right + sc(8), right: r.right - sc(8), ..r };
-                    text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, rgb(0, 0, 0), false);
+                    text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, ink, false);
                 }
                 let _ = EndPaint(hwnd, &ps);
             }
@@ -6896,6 +7069,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         }
                         Some(())
                     });
+                    sync_expand(hwnd);
                     invalidate(hwnd);
                 }
                 Hit::Body => {
@@ -6960,6 +7134,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 if msg == WM_LBUTTONUP {
                     unsafe { let _ = ReleaseCapture(); }
                 }
+                sync_expand(hwnd);
                 invalidate(hwnd);
                 return LRESULT(0);
             }
@@ -7053,6 +7228,7 @@ unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         a.wins[wi].sel = (0..n).collect();
                     }
                 });
+                sync_expand(hwnd);
                 invalidate(hwnd);
             } else if k == VK_ESCAPE.0 {
                 app(|a| {
@@ -7277,11 +7453,17 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         0x02E0 | 0x001A => {
-            // WM_DPICHANGED / WM_SETTINGCHANGE: display scaling may have changed.
+            // WM_DPICHANGED / WM_SETTINGCHANGE: display scaling (or Windows' light/dark setting) may have changed.
+            apply_menu_look();
             unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
+            if let Ok(mut s) = DISPLAY_SNAP.lock() {
+                if s.is_none() {
+                    *s = app(|a| a.data.clone());
+                }
+            }
             unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
             LRESULT(0)
         }
@@ -7331,16 +7513,28 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_RAISE => {
             // Let Explorer finish re-ordering itself first, then sit on top again.
             unsafe { SetTimer(Some(hwnd), T_RAISE, 40, None) };
+            // And check shortly that it did not pull the hidden icons back (a move can make it lay
+            // the whole desktop out again).
+            REHIDE_STEP.store(0, Ordering::Relaxed);
+            unsafe { SetTimer(Some(hwnd), T_REHIDE, 30, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_REHIDE => {
+            rehide_tick(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_GLIDE => {
+            if !native::glide_step() {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), T_GLIDE);
+                }
+            }
             LRESULT(0)
         }
         m if m == WM_DEMO_CURSOR && std::env::var_os("BOUNDS_DEMO").is_some() => {
             if let Ok(mut d) = DEMO_CURSOR.lock() {
                 *d = Some(unpack(lp));
             }
-            LRESULT(0)
-        }
-        m if m == WM_FWD => {
-            forward_events();
             LRESULT(0)
         }
         WM_OUTSIDE_CLICK => {
@@ -7363,6 +7557,15 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             .unwrap_or_default();
             for h in cleared {
                 invalidate(h);
+            }
+            // Clicking another icon (one out on the desktop) puts the full names back to short; clicking
+            // empty desktop leaves them as they are.
+            if !EXPAND.with(|e| e.borrow().is_empty()) && native::hit_icon(c) {
+                let hs: Vec<isize> = EXPAND.with(|e| e.borrow().iter().map(|(h, _)| *h).collect());
+                EXPAND.with(|e| e.borrow_mut().clear());
+                for h in hs {
+                    invalidate(HWND(h as *mut c_void));
+                }
             }
             LRESULT(0)
         }
@@ -7390,7 +7593,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_TIMER if wp.0 == T_RAISE => {
             unsafe { let _ = KillTimer(Some(hwnd), T_RAISE); }
             raise_bounds();
-            // A click on the bare desktop should select icons there, so give the icon list focus back.
+            // A click on the bare desktop should select icons there: hand focus back if a bound has it.
             return_focus_to_desktop();
             if !app(|a| a.wins.iter().any(|w| w.edit.is_some())).unwrap_or(false) && MODAL.with(|m| m.get()) == 0 {
                 native::focus_and_repaint();
@@ -7466,7 +7669,6 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION => {
-            update_return_positions();
             native::restore_all();
             LRESULT(0)
         }
@@ -7589,7 +7791,7 @@ fn main() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let items = native::list();
             let (ext, auto) = native::view_flags();
-            let mut out = format!("native icon count: {}\next style: {ext:#x} (snap to grid: {}) auto-arrange: {auto}\n", items.len(), ext & 0x80000 != 0);
+            let mut out = format!("native icon count: {}\next style: {ext:#x} (snap to grid: {}) auto-arrange: {auto}\nexplorer folder flags: {:?}\n", items.len(), ext & 0x80000 != 0, native::folder_flags());
             for (n, p) in items {
                 out.push_str(&format!("  {n} @ {},{}\n", p.x, p.y));
             }
@@ -7744,7 +7946,7 @@ fn main() {
         // Daily autosave: a first check shortly after start, then every hour.
         SetTimer(Some(ctl), T_AUTOSAVE_FIRST, 20_000, None);
         SetTimer(Some(ctl), T_AUTOSAVE, 3_600_000, None);
-        SetTimer(Some(ctl), T_UPDATE_FIRST, 90_000, None);
+        SetTimer(Some(ctl), T_UPDATE_FIRST, 6_000, None);
         SetTimer(Some(ctl), T_UPDATE, 86_400_000, None);
         let _ = RegisterHotKey(Some(ctl), HK_QUICKHIDE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'H' as u32);
         let _ = Shell_NotifyIconW(NIM_ADD, &tray_data(ctl));

@@ -29,7 +29,7 @@ export struct ColorSlot {
 }
 
 export struct ThemeCard {
-    // Where it is filed (0 Built-In, 1 Colour Slates, 2 Custom, 3 Imported) and its place in that group.
+    // Where it is filed (0 Built-In, 1 Custom, 2 Imported) and its place in that group.
     cat: int,
     slot: int,
     id: string,
@@ -703,7 +703,101 @@ component ThemePreview inherits Rectangle {
     }
 }
 
-// A colour: a swatch and a hex box, opening to hue, saturation and brightness sliders.
+// A hue strip and a square (saturation across, brightness down) to point at a colour. It only
+// reports where it was pointed; its owner keeps the numbers (h from 0 to 1).
+component PickerPad inherits Rectangle {
+    in property <float> h;
+    in property <float> s;
+    in property <float> v;
+    callback picked(float, float, float);
+    callback done();
+    height: 178px;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 150px;
+        border-radius: 8px;
+        clip: true;
+        background: hsv(root.h * 360, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.s * parent.width - 8px;
+            y: (1 - root.v) * parent.height - 8px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.h * 360, root.s, root.v);
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.picked(root.h, max(0, min(1, self.mouse-x / self.width)), 1 - max(0, min(1, self.mouse-y / self.height)));
+                } else if (e.kind == PointerEventKind.up) {
+                    root.done();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.picked(root.h, max(0, min(1, self.mouse-x / self.width)), 1 - max(0, min(1, self.mouse-y / self.height)));
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: 160px;
+        width: parent.width;
+        height: 16px;
+        border-radius: 8px;
+        clip: true;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+        Rectangle { x: root.h * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: hsv(root.h * 360, 1, 1); }
+        TouchArea {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.picked(max(0, min(0.999, self.mouse-x / self.width)), root.s, root.v);
+                } else if (e.kind == PointerEventKind.up) {
+                    root.done();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.picked(max(0, min(0.999, self.mouse-x / self.width)), root.s, root.v);
+                }
+            }
+        }
+    }
+}
+
+// One labelled slider of the simple colour picker (0 to 1, shown as its own text).
+component PickRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    callback edited(float);
+    callback released();
+    height: 30px;
+    Text { x: 0px; width: 84px; text: root.label; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+    Slider {
+        x: 90px;
+        width: parent.width - 90px - 64px;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        value: root.value;
+        changed(v) => { root.edited(v); }
+        released(v) => { root.released(); }
+    }
+    Text { x: parent.width - 56px; width: 56px; text: root.shown; color: Theme.dim; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+}
+
+// A colour: a swatch and a hex box, opening to hue, saturation and brightness sliders (and, if wanted, a graphical picker).
 component ColorField inherits Rectangle {
     in property <string> label;
     in property <color> value;
@@ -718,7 +812,17 @@ component ColorField inherits Rectangle {
     private property <float> h;
     private property <float> sat;
     private property <float> val;
-    height: root.open ? 190px : 38px;
+    in-out property <bool> pad;
+    // A colour typed in the box (or set from outside) moves the sliders to it. What the sliders
+    // themselves just made is left alone, so dragging never fights this.
+    changed value => {
+        if (root.open && hsv(root.h, root.sat, root.val) != root.value) {
+            root.h = root.value.to-hsv().hue;
+            root.sat = root.value.to-hsv().saturation;
+            root.val = root.value.to-hsv().value;
+        }
+    }
+    height: root.open ? (root.pad ? 434px : 226px) : 38px;
     clip: true;
     animate height { duration: 120ms; easing: ease-out; }
     Text { x: 0px; y: 0px; height: 38px; text: root.label; color: Theme.text; font-size: 13px; vertical-alignment: center; }
@@ -760,6 +864,27 @@ component ColorField inherits Rectangle {
         HorizontalLayout { spacing: 10px; Text { text: "Saturation"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 1; value: root.sat; changed(v) => { root.sat = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
         HorizontalLayout { spacing: 10px; Text { text: "Brightness"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 1; value: root.val; changed(v) => { root.val = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
         HorizontalLayout { spacing: 10px; Text { text: "Opacity"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 255; value: root.alpha-value; changed(v) => { root.opacity-changed(v); } } }
+    }
+    if root.open: Rectangle {
+        x: 0px;
+        y: 192px;
+        width: 150px;
+        height: 28px;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: root.pad ? Theme.accent : Theme.rule;
+        background: pad-area.has-hover ? Theme.field-hi : Theme.field;
+        Text { text: root.pad ? "Hide graphical picker" : "Graphical picker"; color: Theme.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+        pad-area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pad = !root.pad; } }
+    }
+    if root.open && root.pad: PickerPad {
+        x: 0px;
+        y: 230px;
+        width: min(parent.width, 360px);
+        h: root.h / 360;
+        s: root.sat;
+        v: root.val;
+        picked(nh, ns, nv) => { root.h = nh * 360; root.sat = ns; root.val = nv; root.changed(hsv(root.h, root.sat, root.val)); }
     }
 }
 
@@ -922,7 +1047,7 @@ component ThemeTile inherits Rectangle {
         }
     }
     Text { x: 14px; y: parent.height - 44px; width: parent.width - 28px; text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 1 ? "Colour slate" : (root.t.cat == 3 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author))); color: Theme.dim; font-size: 11px; overflow: elide; }
+    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 2 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author)); color: Theme.dim; font-size: 11px; overflow: elide; }
     area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } double-clicked => { root.edit(); } }
 }
 
@@ -939,6 +1064,8 @@ export component SettingsWindow inherits Window {
     in-out property <int> page: 0;
     // General
     in-out property <int> create-buttons: 1;
+    in-out property <int> menu-mode;
+    callback simple-open();
     in-out property <bool> start-with-windows;
     in-out property <bool> desktop-menu;
     in-out property <bool> snap: true;
@@ -1002,6 +1129,7 @@ export component SettingsWindow inherits Window {
     in-out property <float> pk-s: 0.6;
     in-out property <float> pk-v: 0.8;
     in-out property <float> pk-o: 1.0;
+    in-out property <bool> pk-pad;
     in-out property <color> pk-colour: #3d68cc;
     in-out property <color> pk-hue-colour: #0044ff;
     in-out property <string> pk-hex: "3D68CC";
@@ -1010,21 +1138,20 @@ export component SettingsWindow inherits Window {
     in property <string> toast;
     // Themes
     in property <[ThemeCard]> themes;
-    in property <[int]> cat-counts: [0, 0, 0, 0];
+    in property <[int]> cat-counts: [0, 0, 0];
     // Which theme groups are open (the dropdowns on the Personalization page).
     in-out property <bool> open0: true;
     in-out property <bool> open1: true;
     in-out property <bool> open2: true;
-    in-out property <bool> open3: true;
-    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : (c == 2 ? root.open2 : root.open3)); }
+    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : root.open2); }
     pure function cat-h(c: int) -> length {
         return 44px + (root.cat-open(c) ? (root.cat-counts[c] == 0 ? 36px : ceil(root.cat-counts[c] / 3) * 222px) : 0px);
     }
     pure function cat-y(c: int) -> length {
-        return 652px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px) + (c > 2 ? root.cat-h(2) : 0px);
+        return 28px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px);
     }
     function toggle-cat(c: int) {
-        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else if (c == 2) { root.open2 = !root.open2; } else { root.open3 = !root.open3; }
+        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else { root.open2 = !root.open2; }
     }
     in property <[string]> theme-names;
     in property <[string]> font-results;
@@ -1083,6 +1210,10 @@ export component SettingsWindow inherits Window {
 
     callback setting-bool(string, bool);
     callback setting-int(string, int);
+    // Start over: 0 nothing asked, 1 asking about the theme library, 2 asking about all settings.
+    in-out property <int> confirm-reset: 0;
+    callback reset-themes();
+    callback reset-settings();
     callback setting-text(string, string);
     callback new-bound();
     callback bound-title(int, string);
@@ -1129,6 +1260,8 @@ export component SettingsWindow inherits Window {
             NavItem { text: "Settings"; icon: @image-url("../assets/icons/settings.svg"); active: root.page == 12; clicked => { root.page = 12; } }
             NavItem { text: "Personalization"; icon: @image-url("../assets/icons/palette.svg"); active: root.page == 6; clicked => { root.page = 6; } }
             NavItem { text: "Theme editor"; sub: true; icon: @image-url("../assets/icons/edit.svg"); active: root.page == 7; clicked => { root.page = 7; } }
+            NavItem { text: "Simple Theme Editor"; sub: true; icon: @image-url("../assets/icons/palette.svg"); active: root.page == 15; clicked => { root.page = 15; root.simple-open(); } }
+            NavItem { text: "Tabs and titlebars"; sub: true; icon: @image-url("../assets/icons/tune.svg"); active: root.page == 16; clicked => { root.page = 16; } }
             NavItem { text: "Folder Links"; icon: @image-url("../assets/icons/folder.svg"); active: root.page == 8; clicked => { root.page = 8; } }
             NavItem { text: "Hide"; icon: @image-url("../assets/icons/visibility.svg"); active: root.page == 9; clicked => { root.page = 9; } }
             NavItem { text: "Rollup"; icon: @image-url("../assets/icons/arrow_upward.svg"); active: root.page == 10; clicked => { root.page = 10; } }
@@ -1221,6 +1354,21 @@ export component SettingsWindow inherits Window {
                     Text { x: 16px; y: 88px; width: parent.width - 32px; text: "Drag an empty part of the desktop, then pick Create Bound Here or Create Folder Link Here."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
                 }
                 Card {
+                    height: 118px;
+                    Caption { x: 16px; y: 14px; text: "MENUS"; }
+                    HorizontalLayout {
+                        x: 16px;
+                        y: 42px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: start;
+                        Chip { text: "Follow Windows"; active: root.menu-mode == 0; clicked => { root.menu-mode = 0; root.setting-int("menu_mode", 0); } }
+                        Chip { text: "Light"; active: root.menu-mode == 1; clicked => { root.menu-mode = 1; root.setting-int("menu_mode", 1); } }
+                        Chip { text: "Dark"; active: root.menu-mode == 2; clicked => { root.menu-mode = 2; root.setting-int("menu_mode", 2); } }
+                    }
+                    Text { x: 16px; y: 88px; width: parent.width - 32px; text: "How the right-click menus and the Create menu look. Follow Windows goes dark when Windows apps do."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                }
+                Card {
                     height: 2 * 60px + 1px;
                     VerticalLayout {
                         ToggleRow { label: "Start Bounds with Windows"; hint: "Runs quietly at sign-in."; checked <=> root.start-with-windows; toggled(v) => { root.setting-bool("start_with_windows", v); } }
@@ -1233,6 +1381,38 @@ export component SettingsWindow inherits Window {
                     Text { x: 16px; y: 14px; text: "Welcome and tutorial"; color: Theme.text; font-size: 14px; font-weight: 600; }
                     Text { x: 16px; y: 38px; text: "See the first-run tutorial again at any time."; color: Theme.dim; font-size: 12px; }
                     Chip { x: parent.width - self.width - 16px; y: 19px; width: 170px; text: "Start the tutorial"; clicked => { root.tutorial-step = 0; root.page = 13; } }
+                }
+                Card {
+                    height: 72px;
+                    Text { x: 16px; y: 14px; text: "Reset the theme library"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                    Text { x: 16px; y: 38px; width: parent.width - 280px; text: "Deletes the themes you made, imported or saved. Built-in ones stay."; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    if root.confirm-reset != 1: Chip { x: parent.width - self.width - 16px; y: 19px; width: 170px; text: "Reset theme library"; clicked => { root.confirm-reset = 1; } }
+                    if root.confirm-reset == 1: HorizontalLayout {
+                        x: parent.width - 232px - 16px;
+                        y: 19px;
+                        width: 232px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: end;
+                        Chip { text: "Yes, delete them"; tone: Theme.danger; clicked => { root.confirm-reset = 0; root.reset-themes(); } }
+                        Chip { text: "Cancel"; clicked => { root.confirm-reset = 0; } }
+                    }
+                }
+                Card {
+                    height: 72px;
+                    Text { x: 16px; y: 14px; text: "Reset all settings"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                    Text { x: 16px; y: 38px; width: parent.width - 280px; text: "Every option back to its usual value. Bounds, themes and layouts stay."; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    if root.confirm-reset != 2: Chip { x: parent.width - self.width - 16px; y: 19px; width: 170px; text: "Reset all settings"; clicked => { root.confirm-reset = 2; } }
+                    if root.confirm-reset == 2: HorizontalLayout {
+                        x: parent.width - 232px - 16px;
+                        y: 19px;
+                        width: 232px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: end;
+                        Chip { text: "Yes, reset"; tone: Theme.danger; clicked => { root.confirm-reset = 0; root.reset-settings(); } }
+                        Chip { text: "Cancel"; clicked => { root.confirm-reset = 0; } }
+                    }
                 }
             }
         }
@@ -1664,6 +1844,7 @@ export component SettingsWindow inherits Window {
                 Chip { text: "New theme"; active: true; clicked => { root.theme-new(); } }
                 Chip { text: "Duplicate"; clicked => { root.theme-duplicate(); } }
                 Chip { text: "Edit theme"; clicked => { root.page = 7; } }
+                Chip { text: "Simple editor"; clicked => { root.page = 15; root.simple-open(); } }
                 Chip { text: "Apply to all"; clicked => { root.theme-use-all(); } }
                 Chip { text: "Import"; clicked => { root.theme-import(); } }
                 Chip { text: "Export"; clicked => { root.theme-export(); } }
@@ -1674,152 +1855,9 @@ export component SettingsWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 114px;
                 content-width: self.width;
-                content-height: root.cat-y(3) + root.cat-h(3) + 8px;
-                Caption { x: 0px; y: 0px; text: "QUICK COLOUR"; }
-                for c[i] in root.palette: Rectangle {
-                    x: i * 44px;
-                    y: 24px;
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 18px;
-                    background: c;
-                    border-width: 2px;
-                    border-color: sw.has-hover ? Theme.text : Theme.rule;
-                    sw := TouchArea { clicked => { root.quick-colour(root.palette-hex[i], Math.round(root.pk-o * 100)); } }
-                }
-                // A visual picker: the square sets saturation (across) and brightness (down), then hue and opacity.
-                Rectangle {
-                    x: 0px;
-                    y: 76px;
-                    width: 260px;
-                    height: 150px;
-                    border-radius: 8px;
-                    clip: true;
-                    background: root.pk-hue-colour;
-                    Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
-                    Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
-                    Rectangle {
-                        x: root.pk-s * parent.width - 8px;
-                        y: (1 - root.pk-v) * parent.height - 8px;
-                        width: 16px;
-                        height: 16px;
-                        border-radius: 8px;
-                        border-width: 2px;
-                        border-color: #ffffff;
-                        background: root.pk-colour;
-                    }
-                    TouchArea {
-                        mouse-cursor: MouseCursor.crosshair;
-                        pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                root.pk-s = max(0, min(1, self.mouse-x / self.width));
-                                root.pk-v = 1 - max(0, min(1, self.mouse-y / self.height));
-                                root.pick-changed();
-                            } else if (e.kind == PointerEventKind.up) {
-                                root.pick-done();
-                            }
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                root.pk-s = max(0, min(1, self.mouse-x / self.width));
-                                root.pk-v = 1 - max(0, min(1, self.mouse-y / self.height));
-                                root.pick-changed();
-                            }
-                        }
-                    }
-                }
-                Rectangle {
-                    x: 0px;
-                    y: 236px;
-                    width: 260px;
-                    height: 16px;
-                    border-radius: 8px;
-                    clip: true;
-                    background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
-                    Rectangle { x: root.pk-h * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: root.pk-hue-colour; }
-                    TouchArea {
-                        pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                root.pk-h = max(0, min(1, self.mouse-x / self.width));
-                                root.pick-changed();
-                            } else if (e.kind == PointerEventKind.up) {
-                                root.pick-done();
-                            }
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                root.pk-h = max(0, min(1, self.mouse-x / self.width));
-                                root.pick-changed();
-                            }
-                        }
-                    }
-                }
-                Rectangle {
-                    x: 0px;
-                    y: 262px;
-                    width: 260px;
-                    height: 16px;
-                    border-radius: 8px;
-                    clip: true;
-                    background: #ffffff;
-                    for k in 52: Rectangle { x: mod(k, 26) * 10px; y: floor(k / 26) * 8px; width: 10px; height: 8px; background: mod(mod(k, 26) + floor(k / 26), 2) == 0 ? #c8c8c8 : #ffffff; }
-                    Rectangle { background: @linear-gradient(90deg, root.pk-colour.with-alpha(0), root.pk-colour); }
-                    Rectangle { x: root.pk-o * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: root.pk-colour; }
-                    TouchArea {
-                        pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                root.pk-o = max(0.05, min(1, self.mouse-x / self.width));
-                            } else if (e.kind == PointerEventKind.up) {
-                                root.pick-done();
-                            }
-                        }
-                        moved => {
-                            if (self.pressed) {
-                                root.pk-o = max(0.05, min(1, self.mouse-x / self.width));
-                            }
-                        }
-                    }
-                }
-                Text { x: 272px; y: 236px; height: 16px; text: "Hue"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
-                Text { x: 272px; y: 262px; height: 16px; text: "Opacity " + Math.round(root.pk-o * 100) + "%"; color: Theme.dim; font-size: 11px; vertical-alignment: center; }
-                // What it will look like (over a chequerboard, so see-through shows), and its code.
-                Rectangle {
-                    x: 296px;
-                    y: 76px;
-                    width: 96px;
-                    height: 96px;
-                    border-radius: 8px;
-                    clip: true;
-                    background: #ffffff;
-                    for k in 36: Rectangle { x: mod(k, 6) * 16px; y: floor(k / 6) * 16px; width: 16px; height: 16px; background: mod(mod(k, 6) + floor(k / 6), 2) == 0 ? #c8c8c8 : #ffffff; }
-                    Rectangle { background: root.pk-colour.with-alpha(root.pk-o); }
-                }
-                Caption { x: 296px; y: 184px; text: "COLOUR CODE"; }
-                LineEdit { x: 296px; y: 206px; width: 120px; text: root.pk-hex; placeholder-text: "#RRGGBB"; accepted(t) => { root.quick-colour(t, Math.round(root.pk-o * 100)); } }
-                Text { x: 428px; y: 76px; width: parent.width - 460px; text: "Pick a colour and its whole look (title bar, lines, tabs, selection) is made from it and applied to all your bounds when you let go. Lower the opacity to let the desktop show through; icons and names stay solid."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
-                Caption { x: 0px; y: 302px; text: "TAB STYLE"; }
-                for st[i] in ["Menu Only", "Flat", "Segmented", "Rounded"]: StyleChoice {
-                    x: i * ((parent.width - 32px) / 4);
-                    y: 326px;
-                    width: (parent.width - 32px) / 4 - 12px;
-                    text: st;
-                    active: root.tab-style == i;
-                    clicked => { root.tab-style = i; root.setting-int("tab_style", i); }
-                    MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: i; bar: 0; }
-                }
-                Caption { x: 0px; y: 442px; text: "TITLEBARS"; }
-                for st[i] in ["Always visible", "On mouseover", "Never"]: StyleChoice {
-                    x: i * ((parent.width - 32px) / 3);
-                    y: 466px;
-                    width: (parent.width - 32px) / 3 - 12px;
-                    text: st;
-                    active: root.titlebar == i;
-                    clicked => { root.titlebar = i; root.setting-int("titlebar", i); }
-                    MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: 0; bar: i; }
-                }
-                Text { x: 0px; y: 578px; width: parent.width - 32px; text: "A bound that is rolled up or being renamed always shows its title bar. With Never, hold Alt and drag to move a bound; right-click it for its menu."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
-                Caption { x: 0px; y: 624px; text: "THEMES"; }
-                for name[c] in ["Built-In", "Colour Slates", "Custom", "Imported"]: Rectangle {
+                content-height: root.cat-y(2) + root.cat-h(2) + 8px;
+                Caption { x: 0px; y: 0px; text: "THEMES"; }
+                for name[c] in ["Built-In", "Custom", "Imported"]: Rectangle {
                     x: 0px;
                     y: root.cat-y(c);
                     width: parent.width - 32px;
@@ -1848,7 +1886,7 @@ export component SettingsWindow inherits Window {
                     }
                     cat-head := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-cat(c); } }
                 }
-                for msg[c] in ["", "Pick a quick colour above and its look is added here.", "Themes you make (New theme, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
+                for msg[c] in ["", "Themes you make (New theme, the Simple Theme Editor, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
                     x: 32px;
                     y: root.cat-y(c) + 40px;
                     width: parent.width - 64px;
@@ -1870,6 +1908,169 @@ export component SettingsWindow inherits Window {
                     clicked => { root.theme-select(t.id); }
                     edit => { root.theme-select(t.id); root.page = 7; }
                 }
+            }
+        }
+
+        // Simple Theme Editor: a whole look from one colour. Nothing is kept until it is saved.
+        if root.page == 15: Rectangle {
+            x: 32px;
+            y: 28px;
+            width: parent.width - 32px;
+            height: parent.height - 56px;
+            Page { x: 0px; y: 0px; width: parent.width - 32px; height: 62px; title: "Simple Theme Editor"; subtitle: "Make a whole look from one colour. It stays an unsaved theme until you save it."; }
+            HorizontalLayout {
+                y: 66px;
+                height: 34px;
+                spacing: 8px;
+                alignment: start;
+                Chip { text: "Save"; active: !root.edit-builtin; enabled: !root.edit-builtin; clicked => { root.theme-save(); } }
+                Chip { text: "Save as new"; active: root.edit-builtin; clicked => { root.theme-save-as(); } }
+                Chip { text: "Apply to all"; clicked => { root.theme-use-all(); } }
+                Chip { text: "Open in Theme editor"; clicked => { root.page = 7; } }
+                Chip { text: "Back to themes"; clicked => { root.page = 6; } }
+            }
+            VerticalLayout {
+                x: 0px;
+                y: 116px;
+                width: 380px;
+                height: parent.height - 116px;
+                spacing: 10px;
+                alignment: start;
+                ThemePreview {
+                    c: root.edit-colors;
+                    alpha: Math.round(root.edit-alpha);
+                    radius: Math.round(root.edit-radius);
+                    outline: root.edit-outline;
+                    outline-w: Math.round(root.edit-outline-w);
+                    gradient: root.edit-gradient;
+                    grad-h: root.edit-grad-h;
+                    bg-image: root.edit-image-preview;
+                    has-image: root.edit-has-image;
+                    image-opacity: Math.round(root.edit-image-opacity);
+                    image-fit: root.edit-image-fit;
+                    title-font: root.edit-title-font;
+                    title-size: root.edit-title-size;
+                    title-bold: root.edit-title-bold;
+                    label-font: root.edit-label-font;
+                    label-size: root.edit-label-size;
+                    band-hover: root.edit-band-hover;
+                    title: root.edit-name;
+                    title-italic: root.edit-title-italic;
+                    label-italic: root.edit-label-italic;
+                    label-bold: root.edit-label-bold;
+                    header-h: Math.round(root.edit-header-h);
+                    header-image: root.edit-header-preview;
+                    has-header-image: root.edit-header-has;
+                    header-opacity: Math.round(root.edit-header-opacity);
+                    header-fit: root.edit-header-fit;
+                    top-image: root.edit-top-preview;
+                    has-top: root.edit-top-has;
+                    top-h: Math.round(root.edit-top-height);
+                    top-over: Math.round(min(root.edit-top-over, root.edit-top-height));
+                    top-mode: root.edit-top-mode;
+                    top-side: Math.round(root.edit-top-side);
+                }
+                Card {
+                    height: 84px;
+                    Caption { x: 16px; y: 12px; text: "NAME"; }
+                    LineEdit { x: 16px; y: 34px; width: parent.width - 32px; height: 36px; text <=> root.edit-name; placeholder-text: "Theme name"; edited(t) => { root.theme-edited(); } }
+                }
+            }
+            ScrollView {
+                x: 394px;
+                y: 116px;
+                width: parent.width - 394px;
+                height: parent.height - 116px;
+                VerticalLayout {
+                    padding-right: 32px;
+                    spacing: 8px;
+                    alignment: start;
+                    Caption { text: "QUICK COLOURS"; }
+                    Rectangle {
+                        height: 88px;
+                        for c[i] in root.palette: Rectangle {
+                            x: mod(i, 7) * 44px;
+                            y: floor(i / 7) * 44px;
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 18px;
+                            background: c;
+                            border-width: 2px;
+                            border-color: sw.has-hover ? Theme.text : Theme.rule;
+                            sw := TouchArea { clicked => { root.quick-colour(root.palette-hex[i], Math.round(root.pk-o * 100)); } }
+                        }
+                    }
+                    Caption { text: "COLOUR"; }
+                    PickRow { label: "Hue"; value: root.pk-h; maximum: 0.999; shown: Math.round(root.pk-h * 360) + "°"; edited(v) => { root.pk-h = v; root.pick-changed(); } released => { root.pick-done(); } }
+                    PickRow { label: "Saturation"; value: root.pk-s; shown: Math.round(root.pk-s * 100) + "%"; edited(v) => { root.pk-s = v; root.pick-changed(); } released => { root.pick-done(); } }
+                    PickRow { label: "Brightness"; value: root.pk-v; shown: Math.round(root.pk-v * 100) + "%"; edited(v) => { root.pk-v = v; root.pick-changed(); } released => { root.pick-done(); } }
+                    PickRow { label: "Opacity"; value: root.pk-o; minimum: 0.05; shown: Math.round(root.pk-o * 100) + "%"; edited(v) => { root.pk-o = v; root.pick-changed(); } released => { root.pick-done(); } }
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text { text: "Colour code"; color: Theme.text; font-size: 13px; width: 84px; vertical-alignment: center; }
+                        LineEdit { width: 110px; text: root.pk-hex; placeholder-text: "#RRGGBB"; accepted(t) => { root.quick-colour(t, Math.round(root.pk-o * 100)); } }
+                        Rectangle {
+                            width: 36px;
+                            height: 28px;
+                            border-radius: 7px;
+                            clip: true;
+                            background: #ffffff;
+                            for k in 6: Rectangle { x: mod(k, 3) * 12px; y: floor(k / 3) * 14px; width: 12px; height: 14px; background: mod(mod(k, 3) + floor(k / 3), 2) == 0 ? #c8c8c8 : #ffffff; }
+                            Rectangle { background: root.pk-colour.with-alpha(root.pk-o); }
+                        }
+                        Chip { text: root.pk-pad ? "Hide picker" : "Graphical picker"; active: root.pk-pad; clicked => { root.pk-pad = !root.pk-pad; } }
+                    }
+                    if root.pk-pad: PickerPad {
+                        width: 340px;
+                        h: root.pk-h;
+                        s: root.pk-s;
+                        v: root.pk-v;
+                        picked(nh, ns, nv) => { root.pk-h = nh; root.pk-s = ns; root.pk-v = nv; root.pick-changed(); }
+                        done => { root.pick-done(); }
+                    }
+                    Text { text: "The title bar, lines, tabs and selection are made from this one colour. Lower the opacity to let the desktop show through; icons and names stay solid. Use Save to keep it, Apply to all to use it on every bound, or Open in Theme editor to fine-tune it."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+
+        // Tab style and title bars (moved out of Personalization to keep it tidy).
+        if root.page == 16: ScrollView {
+            x: 32px;
+            y: 28px;
+            width: parent.width - 32px;
+            height: parent.height - 56px;
+            VerticalLayout {
+                padding-right: 32px;
+                spacing: 14px;
+                alignment: start;
+                Page { height: 62px; title: "Tabs and titlebars"; subtitle: "How tabs look and when a bound shows its title bar. Changes apply to every bound straight away."; }
+                Caption { text: "TAB STYLE"; }
+                Rectangle {
+                    height: 112px;
+                    for st[i] in ["Menu Only", "Flat", "Segmented", "Rounded"]: StyleChoice {
+                        x: i * ((parent.width) / 4);
+                        width: parent.width / 4 - 12px;
+                        text: st;
+                        active: root.tab-style == i;
+                        clicked => { root.tab-style = i; root.setting-int("tab_style", i); }
+                        MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: i; bar: 0; }
+                    }
+                }
+                Caption { text: "TITLEBARS"; }
+                Rectangle {
+                    height: 112px;
+                    for st[i] in ["Always visible", "On mouseover", "Never"]: StyleChoice {
+                        x: i * ((parent.width) / 3);
+                        width: parent.width / 3 - 12px;
+                        text: st;
+                        active: root.titlebar == i;
+                        clicked => { root.titlebar = i; root.setting-int("titlebar", i); }
+                        MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: 0; bar: i; }
+                    }
+                }
+                Text { text: "A bound that is rolled up or being renamed always shows its title bar. With Never, hold Alt and drag to move a bound; right-click it for its menu."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             }
         }
 

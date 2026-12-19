@@ -1,5 +1,5 @@
 //! Themes: how a bound looks. Several come with Bounds; you can make your own, keep them in a library
-//! (one `.theme` file each in `%APPDATA%\\Bounds\\themes`), and share them by sending the file.
+//! (one `.btheme` file each in `%APPDATA%\\Bounds\\themes`), and share them by sending the file.
 use std::path::{Path, PathBuf};
 
 use crate::model::data_dir;
@@ -132,6 +132,8 @@ impl Theme {
         let tex = sample_textures();
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: true, ..Theme::base("garden", "Garden") });
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: true, shadow: true, ..Theme::base("burnout", "Burnout") });
+        // Crystal 7: translucent blue glass with a thin dark edge.
+        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x004473, band: 0x2c6d9a, rule: 0x6c9bbc, text: 0xecf0f4, dim: 0xa7daff, sel: 0x1e86ce, sel_edge: 0x56b7fb, tab: 0x1a99f3, alpha: 165, shadow: true, band_on_hover: false, radius: 12, outline: true, outline_color: 0x0b3e61, outline_width: 1, gradient: false, body2: 0x00538d, ..Theme::base("crystal7", "Crystal 7") });
         // Every built-in skin writes its titles in the same face: Segoe UI Variable Display Semibold at
         // 12 pt (the semibold weight is part of the face, so the title is not also "bold"). Where that
         // face is missing (Windows 10) the title falls back to Segoe UI Semibold.
@@ -263,17 +265,15 @@ impl Theme {
     }
 }
 
-/// Where a theme is filed in the library: 0 Built-In, 1 Colour Slates (one-colour looks), 2 Custom
-/// (your own), 3 Imported (brought in from a file).
+/// Where a theme is filed in the library: 0 Built-In, 1 Custom (your own), 2 Imported (brought in
+/// from a file).
 pub fn category(t: &Theme) -> usize {
     if t.builtin {
         0
-    } else if t.id.starts_with("colour-") {
-        1
     } else if t.id.starts_with("import-") {
-        3
-    } else {
         2
+    } else {
+        1
     }
 }
 
@@ -298,6 +298,22 @@ pub fn themes_dir() -> PathBuf {
     let d = data_dir().join("themes");
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+/// Delete every theme of the person's own (made, imported, saved); built-ins stay.
+/// Returns how many files went.
+pub fn reset_user_themes() -> usize {
+    let mut n = 0;
+    if let Ok(rd) = std::fs::read_dir(themes_dir()) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let ext = p.extension().and_then(|x| x.to_str()).map(|x| x.to_ascii_lowercase());
+            if matches!(ext.as_deref(), Some("btheme") | Some("theme")) && std::fs::remove_file(&p).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 /// A fresh id for a new theme: the name made safe, plus the time.
@@ -415,9 +431,22 @@ pub fn load_all() -> Vec<Theme> {
     let mut mine: Vec<Theme> = vec![];
     if let Ok(rd) = std::fs::read_dir(themes_dir()) {
         for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) != Some("theme") {
-                continue;
+            let mut p = e.path();
+            let ext = p.extension().and_then(|x| x.to_str()).map(|x| x.to_ascii_lowercase());
+            match ext.as_deref() {
+                Some("btheme") => {}
+                // Older versions used ".theme", which Windows uses for its own themes: move the file.
+                Some("theme") => {
+                    let new = p.with_extension("btheme");
+                    if new.exists() {
+                        continue;
+                    }
+                    if std::fs::rename(&p, &new).is_err() {
+                        continue;
+                    }
+                    p = new;
+                }
+                _ => continue,
             }
             let id = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             if let (true, Ok(t)) = (safe_id(&id), std::fs::read_to_string(&p)) {
@@ -435,16 +464,17 @@ pub fn save_user(t: &Theme) -> Result<(), String> {
     if t.builtin || !safe_id(&t.id) {
         return Err("built-in themes cannot be changed; save a copy instead".into());
     }
-    std::fs::write(themes_dir().join(format!("{}.theme", t.id)), t.to_text()).map_err(|e| e.to_string())
+    std::fs::write(themes_dir().join(format!("{}.btheme", t.id)), t.to_text()).map_err(|e| e.to_string())
 }
 
 pub fn delete_user(id: &str) {
     if safe_id(id) && !BUILTIN_IDS.contains(&id) {
+        let _ = std::fs::remove_file(themes_dir().join(format!("{id}.btheme")));
         let _ = std::fs::remove_file(themes_dir().join(format!("{id}.theme")));
     }
 }
 
-/// Read a `.theme` file someone sent you and add it to the library (with a new id).
+/// Read a `.btheme` file someone sent you (a `.theme` from an older version works too) and add it to the library (with a new id).
 pub fn import(path: &Path) -> Result<Theme, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     if !text.contains("name=") {
@@ -504,7 +534,7 @@ mod tests {
         let Some(dir) = std::env::var_os("BOUNDS_DUMP_THEMES") else { return };
         for (_, c) in QUICK_COLOURS {
             let t = Theme::quick(c);
-            std::fs::write(std::path::Path::new(&dir).join(format!("{}.theme", t.id)), t.to_text()).unwrap();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{}.btheme", t.id)), t.to_text()).unwrap();
         }
     }
 
