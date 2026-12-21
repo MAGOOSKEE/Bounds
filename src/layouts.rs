@@ -23,6 +23,8 @@ pub enum Kind {
 pub struct Mon {
     pub device: String,
     pub rect: RECT,
+    /// The part of the monitor not taken by the taskbar (the whole monitor where it is not known).
+    pub work: RECT,
     pub primary: bool,
     pub dpi: u32,
 }
@@ -68,7 +70,7 @@ unsafe extern "system" fn mon_cb(h: HMONITOR, _dc: HDC, _r: *mut RECT, lp: LPARA
             let n = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(0);
             let (mut dx, mut dy) = (96u32, 96u32);
             let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            v.push(Mon { device: String::from_utf16_lossy(&mi.szDevice[..n]), rect: mi.monitorInfo.rcMonitor, primary: mi.monitorInfo.dwFlags & 1 != 0, dpi: dx.max(96) });
+            v.push(Mon { device: String::from_utf16_lossy(&mi.szDevice[..n]), rect: mi.monitorInfo.rcMonitor, work: mi.monitorInfo.rcWork, primary: mi.monitorInfo.dwFlags & 1 != 0, dpi: dx.max(96) });
         }
     }
     true.into()
@@ -103,19 +105,192 @@ pub fn virtual_origin(m: &[Mon]) -> (i32, i32) {
 
 // ---------------------------------------------------------------- per monitor-set layouts
 
-fn config_path(sig: &str) -> PathBuf {
+/// Names a monitor set by where its monitors are, not by what Windows calls them: Windows can number
+/// the same two monitors the other way round after a restart, and that is still the same set-up.
+/// Monitors are listed left to right; `*` marks the primary one, `@` is the display scale (a different
+/// scale is a different set-up: everything is sized differently).
+pub fn geom_key(m: &[Mon]) -> String {
+    let mut v: Vec<&Mon> = m.iter().collect();
+    v.sort_by_key(|x| (x.rect.left, x.rect.top, x.rect.right, x.rect.bottom));
+    v.iter().map(|x| format!("{},{},{},{}{}@{}", x.rect.left, x.rect.top, x.rect.right, x.rect.bottom, if x.primary { "*" } else { "" }, x.dpi)).collect::<Vec<_>>().join(";")
+}
+
+/// The same monitor set-up (by geometry)?
+pub fn same_geometry(a: &[Mon], b: &[Mon]) -> bool {
+    geom_key(a) == geom_key(b)
+}
+
+fn config_path_for(key_or_sig: &str) -> PathBuf {
     let d = data_dir().join("configs");
     let _ = std::fs::create_dir_all(&d);
-    d.join(format!("{}.ini", sig_hash(sig)))
+    d.join(format!("{}.ini", sig_hash(key_or_sig)))
 }
 
-/// The newest layout remembered for this exact monitor set (written on every save).
-pub fn write_config(sig: &str, bounds: &[BoundData]) {
-    let _ = std::fs::write(config_path(sig), model::to_text(bounds));
+fn mon_line(m: &Mon) -> String {
+    format!("mon={}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", m.device, m.rect.left, m.rect.top, m.rect.right, m.rect.bottom, m.primary as i32, m.dpi, m.work.left, m.work.top, m.work.right, m.work.bottom)
 }
 
-pub fn read_config(sig: &str) -> Option<Vec<BoundData>> {
-    std::fs::read_to_string(config_path(sig)).ok().map(|t| model::parse(&t))
+fn parse_mon_line(v: &str) -> Option<Mon> {
+    let p: Vec<&str> = v.split('|').collect();
+    if p.len() < 6 {
+        return None;
+    }
+    let n = |i: usize| p[i].parse::<i32>().unwrap_or(0);
+    let rect = RECT { left: n(1), top: n(2), right: n(3), bottom: n(4) };
+    let work = if p.len() >= 11 { RECT { left: n(7), top: n(8), right: n(9), bottom: n(10) } } else { rect };
+    Some(Mon { device: p[0].to_string(), rect, work, primary: p[5] == "1", dpi: p.get(6).and_then(|d| d.parse().ok()).unwrap_or(96) })
+}
+
+/// The monitors a saved bounds file was made for (its header lines), if it says.
+pub fn header_mons(text: &str) -> Vec<Mon> {
+    text.lines().take_while(|l| !l.starts_with("[bound ")).filter_map(|l| l.strip_prefix("mon=")).filter_map(parse_mon_line).collect()
+}
+
+/// Bounds all stacked on one spot: what an older version left when it started while the monitors were
+/// still being set up. Never worth remembering.
+pub fn degenerate(bounds: &[BoundData]) -> bool {
+    bounds.len() >= 2 && bounds.iter().all(|b| (b.x, b.y) == (bounds[0].x, bounds[0].y))
+}
+
+/// The text of a bounds file with the monitor set-up it belongs to at the top. `derived`: the layout
+/// was worked out from another set-up's and has not been touched since (a poorer starting point).
+pub fn with_header(mons: &[Mon], bounds: &[BoundData], derived: bool) -> String {
+    let mut s = String::new();
+    for m in mons {
+        s.push_str(&mon_line(m));
+        s.push('\n');
+    }
+    if derived {
+        s.push_str("derived=1\n");
+    }
+    s + &model::to_text(bounds)
+}
+
+/// The newest layout remembered for this monitor set-up (written on every save).
+pub fn write_config(mons: &[Mon], bounds: &[BoundData], derived: bool) {
+    if degenerate(bounds) {
+        return;
+    }
+    let _ = std::fs::write(config_path_for(&geom_key(mons)), with_header(mons, bounds, derived));
+}
+
+/// The layout remembered for exactly this monitor set-up. (Files an older version kept, named by Windows'
+/// device names, are not used: they were often left half-way through a display change, and the bounds
+/// file the older version wrote last is the better starting point.)
+pub fn read_config(mons: &[Mon]) -> Option<Vec<BoundData>> {
+    read_config_flagged(mons).map(|(b, _)| b)
+}
+
+/// The same, with whether the layout was only worked out from another set-up (and not placed by the person).
+pub fn read_config_flagged(mons: &[Mon]) -> Option<(Vec<BoundData>, bool)> {
+    let t = std::fs::read_to_string(config_path_for(&geom_key(mons))).ok()?;
+    let b = model::parse(&t);
+    let derived = t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1");
+    (!degenerate(&b)).then_some((b, derived))
+}
+
+/// Where the loose desktop icons were for this monitor set-up: Windows shuffles them when monitors
+/// come and go (and a profile switcher makes that happen at every sign-in), so they are kept here.
+pub fn read_icons(mons: &[Mon]) -> Vec<(String, i32, i32)> {
+    let p = config_path_for(&geom_key(mons)).with_extension("icons");
+    let Ok(t) = std::fs::read_to_string(p) else { return vec![] };
+    t.lines()
+        .filter_map(|l| {
+            let mut it = l.rsplitn(3, '\t');
+            let (y, x, n) = (it.next()?, it.next()?, it.next()?);
+            Some((n.to_string(), x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
+}
+
+pub fn write_icons(mons: &[Mon], icons: &[(String, i32, i32)]) {
+    let text: String = icons.iter().map(|(n, x, y)| format!("{}\t{x}\t{y}\n", n.replace(['\t', '\n', '\r'], " "))).collect();
+    let _ = std::fs::write(config_path_for(&geom_key(mons)).with_extension("icons"), text);
+}
+
+/// A remembered layout: its monitors, its bounds, and whether it was only worked out from another's.
+pub struct Config {
+    pub mons: Vec<Mon>,
+    pub bounds: Vec<BoundData>,
+    pub derived: bool,
+}
+
+/// Every remembered layout together with the monitors it was made for.
+pub fn configs() -> Vec<Config> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(data_dir().join("configs")) {
+        for e in rd.flatten() {
+            if let Ok(t) = std::fs::read_to_string(e.path()) {
+                let mons = header_mons(&t);
+                let bounds = model::parse(&t);
+                if !mons.is_empty() && !degenerate(&bounds) {
+                    let derived = t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1");
+                    out.push(Config { mons, bounds, derived });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Which part of a saved layout's picture goes on which monitor of the set-up in use now, for the
+/// preview: (the current monitor, the saved monitor shown on it). A single-screen layout (or the main
+/// screen of a dual one) goes on the main display; further monitors get the saved monitors that match
+/// them in order, and a monitor with nothing saved for it shows nothing.
+pub fn preview_pairs<'a>(saved: &'a [Mon], now: &'a [Mon]) -> Vec<(&'a Mon, &'a Mon)> {
+    let Some(sp) = saved.iter().find(|m| m.primary).or(saved.first()) else { return vec![] };
+    let mut others_saved: Vec<&Mon> = saved.iter().filter(|m| !std::ptr::eq(*m, sp)).collect();
+    others_saved.sort_by_key(|m| m.rect.left);
+    let mut others_now: Vec<&Mon> = now.iter().filter(|m| !m.primary).collect();
+    others_now.sort_by_key(|m| m.rect.left);
+    let mut out = vec![];
+    for m in now.iter().filter(|m| m.primary) {
+        out.push((m, sp));
+    }
+    for (n, m) in others_now.iter().enumerate() {
+        if let Some(s) = others_saved.get(n) {
+            out.push((*m, *s));
+        }
+    }
+    out
+}
+
+/// Does showing a saved layout on the monitors in use mean a different size or scale anywhere (so the
+/// preview can only be an approximation)?
+pub fn preview_differs(saved: &[Mon], now: &[Mon]) -> bool {
+    if saved.len() != now.len() {
+        return true;
+    }
+    preview_pairs(saved, now).iter().any(|(n, s)| (n.rect.right - n.rect.left, n.rect.bottom - n.rect.top, n.dpi) != (s.rect.right - s.rect.left, s.rect.bottom - s.rect.top, s.dpi))
+}
+
+/// How different two monitor set-ups are (0 = the same): the monitors are matched largest first.
+fn set_distance(a: &[Mon], b: &[Mon]) -> f64 {
+    let area = |m: &Mon| ((m.rect.right - m.rect.left).max(1) as f64) * ((m.rect.bottom - m.rect.top).max(1) as f64);
+    let mut xs: Vec<f64> = a.iter().map(area).collect();
+    let mut ys: Vec<f64> = b.iter().map(area).collect();
+    xs.sort_by(|p, q| q.partial_cmp(p).unwrap());
+    ys.sort_by(|p, q| q.partial_cmp(p).unwrap());
+    let mut d = (xs.len() as f64 - ys.len() as f64).abs() * 1.0;
+    // A different display scale counts a little (same pixels, but everything is sized differently).
+    let scale = |m: &[Mon]| m.iter().find(|x| x.primary).or(m.first()).map(|x| x.dpi).unwrap_or(96);
+    d += (scale(a) as f64 - scale(b) as f64).abs() / 400.0;
+    for i in 0..xs.len().max(ys.len()) {
+        let (x, y) = (xs.get(i).copied().unwrap_or(0.0), ys.get(i).copied().unwrap_or(0.0));
+        d += (x - y).abs() / x.max(y).max(1.0);
+    }
+    d
+}
+
+/// The remembered layout made for the monitor set-up most like `now` (to carry over to it when it has
+/// never been seen), with the monitors it was made for.
+pub fn closest_config(now: &[Mon], also: Option<Config>) -> Option<(Vec<Mon>, Vec<BoundData>)> {
+    let mut all = configs();
+    all.extend(also.filter(|c| !degenerate(&c.bounds)));
+    let usable: Vec<Config> = all.into_iter().filter(|c| !c.bounds.is_empty() && !c.mons.is_empty() && !same_geometry(&c.mons, now)).collect();
+    // Layouts somebody actually placed are the better starting point; derived ones only if nothing else is left.
+    let pool: Vec<&Config> = if usable.iter().any(|c| !c.derived) { usable.iter().filter(|c| !c.derived).collect() } else { usable.iter().collect() };
+    pool.into_iter().min_by(|x, y| set_distance(&x.mons, now).partial_cmp(&set_distance(&y.mons, now)).unwrap()).map(|c| (c.mons.clone(), c.bounds.clone()))
 }
 
 // ---------------------------------------------------------------- files
@@ -151,7 +326,8 @@ fn parse_meta(id: &str, t: &str) -> Meta {
                 let p: Vec<&str> = v.split('|').collect();
                 if p.len() == 6 {
                     let n = |i: usize| p[i].parse::<i32>().unwrap_or(0);
-                    m.mons.push(Mon { device: p[0].to_string(), rect: RECT { left: n(1), top: n(2), right: n(3), bottom: n(4) }, primary: p[5] == "1", dpi: 96 });
+                    let rect = RECT { left: n(1), top: n(2), right: n(3), bottom: n(4) };
+                    m.mons.push(Mon { device: p[0].to_string(), rect, work: rect, primary: p[5] == "1", dpi: 96 });
                 }
             }
             _ => {}
@@ -237,46 +413,297 @@ pub fn prune(keep: usize) -> usize {
 /// Move bounds saved on `saved` monitors so they land sensibly on the `now` monitors:
 /// each bound keeps its monitor (matched by device name, then by position in the list, else the
 /// primary) and its proportional position on it.
-pub fn remap(bounds: &mut [BoundData], meta: &Meta, now: &[Mon]) {
-    if now.is_empty() || meta.mons.is_empty() || meta.signature == signature(now) {
+pub fn remap(bounds: &mut [BoundData], meta: &Meta, now: &[Mon], uniform: bool, deco: Deco) {
+    if now.is_empty() || meta.mons.is_empty() || same_geometry(&meta.mons, now) {
         return;
     }
-    fit(bounds, &meta.mons, meta.origin, now);
+    fit(bounds, &meta.mons, meta.origin, now, uniform, deco);
 }
 
-/// Carry bounds from one monitor set-up to another. Each bound keeps its place on its monitor in
-/// proportion, and a new resolution changes its size the same way (the contents keep their size:
-/// only the display's scale setting changes that). A monitor whose scale setting also changed keeps
-/// the bound's size, which the scale change looks after.
-pub fn fit(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: &[Mon]) {
+/// How tall a bound is on the desktop: a rolled-up one shows only its bar.
+fn shown_h(d: &BoundData, bar: i32) -> i32 {
+    if d.rolled { bar.min(d.h).max(1) } else { d.h }
+}
+
+/// What a bound needs beyond its window: (decoration each side, decoration above, title bar height). A
+/// theme's decorative top sticks out; a rolled-up bound is only its title bar tall.
+pub type Deco<'a> = &'a dyn Fn(&BoundData) -> (i32, i32, i32);
+
+/// Make a set of bounds fit its monitors: each lies inside the monitor it is mostly on, and ones that
+/// overlap (decorations included) are pushed apart (down first, then up, then right), keeping the gap
+/// they had where they can. Bounds in one tab group share a place and are never counted against each other.
+pub fn tidy(bounds: &mut [BoundData], mons: &[Mon], deco: Deco) {
+    if mons.is_empty() {
+        return;
+    }
+    let origin = virtual_origin(mons);
+    let group = |d: &BoundData| if d.tab == 0 { d.id } else { d.tab };
+    // Inside a monitor.
+    for d in bounds.iter_mut() {
+        let (cx, cy) = (d.x + origin.0 + d.w / 2, d.y + origin.1 + 20);
+        let m = mons.iter().find(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or(&mons[0]);
+        // (Within the work area: not under the taskbar.)
+        let wk = m.work;
+        let (mw, mh) = (wk.right - wk.left, wk.bottom - wk.top);
+        d.w = d.w.min(mw - 20).max(80.min(mw));
+        if !d.rolled {
+            d.h = d.h.min(mh - 20).max(56.min(mh));
+        }
+        let sh = shown_h(d, deco(d).2);
+        d.x = (d.x + origin.0).clamp(wk.left, (wk.right - d.w).max(wk.left)) - origin.0;
+        d.y = (d.y + origin.1).clamp(wk.top, (wk.bottom - sh).max(wk.top)) - origin.1;
+    }
+    // Bounds resting on the bottom (or top) edge of a monitor are a row: they are set side by side, left to
+    // right, so each stays on the edge (they are never lifted off it to make room).
+    for m in mons {
+        for bottom in [true, false] {
+            let mut row: Vec<usize> = (0..bounds.len())
+                .filter(|&i| {
+                    let d = &bounds[i];
+                    let (cx, cy) = (d.x + origin.0 + d.w / 2, d.y + origin.1 + 20);
+                    let on = cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom;
+                    let (y0, y1) = (d.y + origin.1, d.y + origin.1 + shown_h(d, deco(d).2));
+                    on && if bottom { y1 >= m.work.bottom - 2 } else { y0 <= m.work.top + 2 }
+                })
+                .collect();
+            // (A tab group is one place.)
+            row.sort_by_key(|&i| (bounds[i].x, bounds[i].id));
+            let mut prev_right: Option<i32> = None;
+            let mut placed: Vec<usize> = vec![];
+            for &i in &row {
+                if placed.iter().any(|&k| group(&bounds[k]) == group(&bounds[i])) {
+                    continue;
+                }
+                let side = deco(&bounds[i]).0;
+                if let Some(pr) = prev_right {
+                    let min_x = pr + 8 + side;
+                    if bounds[i].x < min_x {
+                        bounds[i].x = min_x;
+                    }
+                }
+                prev_right = Some(bounds[i].x + bounds[i].w + side);
+                placed.push(i);
+            }
+            // Pushed past the right edge: pull the row back from its right end.
+            let limit = m.work.right - origin.0;
+            let mut next_left = limit;
+            for &i in placed.iter().rev() {
+                let side = deco(&bounds[i]).0;
+                if bounds[i].x + bounds[i].w + side > next_left {
+                    bounds[i].x = (next_left - side - bounds[i].w).max(m.work.left - origin.0);
+                }
+                next_left = bounds[i].x - 8 - side;
+            }
+        }
+    }
+    // What each bound covers: its window and the decoration around it.
+    let rect = |d: &BoundData| {
+        let (side, over, bar) = deco(d);
+        (d.x - side, d.y - over, d.x + d.w + side, d.y + shown_h(d, bar))
+    };
+    for _ in 0..(bounds.len() * 4).max(1) {
+        let mut order: Vec<usize> = (0..bounds.len()).collect();
+        order.sort_by_key(|&i| (bounds[i].y - deco(&bounds[i]).1, bounds[i].x));
+        let mut moved = false;
+        'scan: for oi in 0..order.len() {
+            for oj in oi + 1..order.len() {
+                let (i, j) = (order[oi], order[oj]);
+                if group(&bounds[i]) == group(&bounds[j]) {
+                    continue;
+                }
+                let (a, b) = (rect(&bounds[i]), rect(&bounds[j]));
+                if !(a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3) {
+                    continue;
+                }
+                let m = mons.iter().find(|m| b.0 + origin.0 >= m.rect.left && b.0 + origin.0 < m.rect.right && b.1 + origin.1 >= m.rect.top && b.1 + origin.1 < m.rect.bottom).unwrap_or(&mons[0]);
+                let (bh, ah) = (b.3 - b.1, a.3 - a.1);
+                // Would a bound covering this rectangle run into any other (not its own tab group)?
+                let free = |idx: usize, r: (i32, i32, i32, i32)| {
+                    !bounds.iter().enumerate().any(|(k, o)| {
+                        let q = rect(o);
+                        k != idx && group(o) != group(&bounds[idx]) && r.0 < q.2 && q.0 < r.2 && r.1 < q.3 && q.1 < r.3
+                    })
+                };
+                let down = (b.0, a.3 + 8, b.2, a.3 + 8 + bh);
+                let up = (a.0, b.1 - 8 - ah, a.2, b.1 - 8);
+                let right = (a.2 + 8, b.1, a.2 + 8 + (b.2 - b.0), b.3);
+                // (The window itself must stay inside the work area; its decoration may hang over the edge.)
+                let (oj_over, oi_over) = (deco(&bounds[j]).1, deco(&bounds[i]).1);
+                let left = (b.0 - 8 - (a.2 - a.0), a.1, b.0 - 8, a.3);
+                let down_fits = down.3 + origin.1 <= m.work.bottom;
+                let up_fits = up.1 + oi_over + origin.1 >= m.work.top;
+                let right_fits = right.2 + origin.0 <= m.work.right;
+                let left_fits = left.0 + origin.0 >= m.work.left;
+                let _ = oj_over;
+                // Two bounds resting on the bottom of the screen are set side by side, so both stay on it.
+                let on_bottom = |r: (i32, i32, i32, i32)| r.3 + origin.1 >= m.work.bottom - 2;
+                if on_bottom(a) && on_bottom(b) && right_fits && free(j, right) {
+                    bounds[j].x += right.0 - b.0;
+                } else if on_bottom(a) && on_bottom(b) && left_fits && free(i, left) {
+                    bounds[i].x += left.0 - a.0;
+                } else if on_bottom(b) && !on_bottom(a) && up_fits && free(i, up) {
+                    // The one on the edge stays; the one above it moves up.
+                    bounds[i].y += up.1 - a.1;
+                } else if down_fits && free(j, down) {
+                    bounds[j].y += down.1 - b.1;
+                } else if up_fits && free(i, up) {
+                    bounds[i].y += up.1 - a.1;
+                } else if right_fits && free(j, right) {
+                    bounds[j].x += right.0 - b.0;
+                } else if down_fits {
+                    bounds[j].y += down.1 - b.1;
+                } else if up_fits {
+                    bounds[i].y += up.1 - a.1;
+                } else if right_fits {
+                    bounds[j].x += right.0 - b.0;
+                } else {
+                    continue;
+                }
+                moved = true;
+                break 'scan;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+fn center_of(r: &RECT) -> (i32, i32) {
+    ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+}
+
+/// The monitor of the new set-up that stands for old monitor `sm` (number `si` of `old`): the same
+/// place if there is one, else one of the same size, else the same role (primary, or the same
+/// position in the row), else the nearest.
+fn counterpart<'a>(sm: &Mon, si: usize, old: &[Mon], now: &'a [Mon]) -> &'a Mon {
+    let size = |m: &Mon| (m.rect.right - m.rect.left, m.rect.bottom - m.rect.top);
+    if let Some(m) = now.iter().find(|m| m.rect.left == sm.rect.left && m.rect.top == sm.rect.top && size(m) == size(sm)) {
+        return m;
+    }
+    if let Some(m) = now.iter().find(|m| size(m) == size(sm) && m.primary == sm.primary) {
+        return m;
+    }
+    if sm.primary {
+        if let Some(m) = now.iter().find(|m| m.primary) {
+            return m;
+        }
+    } else {
+        // The n-th monitor of the old row (not counting the primary) is the n-th of the new one.
+        let mut order_old: Vec<usize> = (0..old.len()).filter(|&i| !old[i].primary).collect();
+        order_old.sort_by_key(|&i| old[i].rect.left);
+        let mut order_new: Vec<&Mon> = now.iter().filter(|m| !m.primary).collect();
+        order_new.sort_by_key(|m| m.rect.left);
+        if let Some(n) = order_old.iter().position(|&i| i == si) {
+            if let Some(m) = order_new.get(n) {
+                return m;
+            }
+        }
+    }
+    let (cx, cy) = center_of(&sm.rect);
+    now.iter().min_by_key(|m| {
+        let (mx, my) = center_of(&m.rect);
+        ((mx - cx) as i64).pow(2) + ((my - cy) as i64).pow(2)
+    }).unwrap_or(&now[0])
+}
+
+/// Carry bounds from one monitor set-up to another. A bound keeps its monitor (matched by place and
+/// size, never by Windows' name for it) and its edge: one against the bottom (on the taskbar), top,
+/// left or right stays against it; any other keeps its proportional place. Its size does not change
+/// (it is a number of icon cells; the contents keep their size) except to fit the monitor.
+pub fn fit(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: &[Mon], uniform: bool, deco: Deco) {
     if now.is_empty() || old.is_empty() {
         return;
     }
+    if uniform {
+        fit_uniform(bounds, old, old_origin, now);
+    } else {
+        fit_best(bounds, old, old_origin, now, deco);
+    }
+    tidy(bounds, now, deco);
+}
+
+/// Scale the whole arrangement with the resolution: every bound keeps its relative place on its
+/// monitor and is sized by the same factor as the monitor (one factor, so shapes are not stretched).
+fn fit_uniform(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: &[Mon]) {
     let cur_origin = virtual_origin(now);
-    let primary = now.iter().position(|m| m.primary).unwrap_or(0);
     for d in bounds.iter_mut() {
         let (sx, sy) = (d.x + old_origin.0, d.y + old_origin.1);
         let (cx, cy) = (sx + d.w / 2, sy + 20);
-        let si = old.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or(0);
+        let si = old.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or_else(|| {
+            old.iter().enumerate().min_by_key(|(_, m)| { let (mx, my) = center_of(&m.rect); ((mx - cx) as i64).pow(2) + ((my - cy) as i64).pow(2) }).map(|(i, _)| i).unwrap_or(0)
+        });
         let sm = &old[si];
-        let ci = now.iter().position(|m| m.device == sm.device).or(if si < now.len() { Some(si) } else { None }).unwrap_or(primary);
-        let cm = &now[ci];
+        let cm = counterpart(sm, si, old, now);
         let (sw, sh) = ((sm.rect.right - sm.rect.left).max(1), (sm.rect.bottom - sm.rect.top).max(1));
         let (cw, ch) = ((cm.rect.right - cm.rect.left).max(1), (cm.rect.bottom - cm.rect.top).max(1));
-        if sw == cw && sh == ch && sm.rect.left - old_origin.0 == cm.rect.left - cur_origin.0 && sm.rect.top - old_origin.1 == cm.rect.top - cur_origin.1 {
-            // Same monitor, same place: nothing to do.
+        let f = (cw as f64 / sw as f64).min(ch as f64 / sh as f64);
+        d.w = ((d.w as f64 * f).round() as i32).max(80);
+        d.h = ((d.h as f64 * f).round() as i32).max(56);
+        d.dpi = cm.dpi as i32; // (sized for this monitor already: no second scaling for its display scale)
+        d.x = cm.rect.left + ((sx - sm.rect.left) as i64 * cw as i64 / sw as i64) as i32 - cur_origin.0;
+        d.y = cm.rect.top + ((sy - sm.rect.top) as i64 * ch as i64 / sh as i64) as i32 - cur_origin.1;
+    }
+}
+
+fn fit_best(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: &[Mon], deco: Deco) {
+    let cur_origin = virtual_origin(now);
+    // "Against an edge of the screen" is judged on the work area (the taskbar is not part of it): a bound
+    // within a snap's reach of an edge is against it, and stays against it (at the same distance).
+    const NEAR: i32 = 24;
+    for d in bounds.iter_mut() {
+        let (sx, sy) = (d.x + old_origin.0, d.y + old_origin.1);
+        let (cx, cy) = (sx + d.w / 2, sy + 20);
+        let si = old.iter().position(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).unwrap_or_else(|| {
+            old.iter().enumerate().min_by_key(|(_, m)| { let (mx, my) = center_of(&m.rect); ((mx - cx) as i64).pow(2) + ((my - cy) as i64).pow(2) }).map(|(i, _)| i).unwrap_or(0)
+        });
+        let sm = &old[si];
+        let cm = counterpart(sm, si, old, now);
+        let (sw, sh) = ((sm.rect.right - sm.rect.left).max(1), (sm.rect.bottom - sm.rect.top).max(1));
+        let (cw, ch) = ((cm.rect.right - cm.rect.left).max(1), (cm.rect.bottom - cm.rect.top).max(1));
+        // A rolled-up bound shows only its title bar: that is where its bottom edge is (before and after).
+        let bar_old = deco(d).2;
+        let same_scale = sm.dpi == cm.dpi;
+        if sm.rect.left - old_origin.0 == cm.rect.left - cur_origin.0 && sm.rect.top - old_origin.1 == cm.rect.top - cur_origin.1 && sw == cw && sh == ch && same_scale {
+            // The same monitor in the same place at the same scale: nothing to do.
             continue;
         }
-        let mut nx = cm.rect.left + (sx - sm.rect.left) * cw / sw;
-        let mut ny = cm.rect.top + (sy - sm.rect.top) * ch / sh;
-        if sm.dpi == cm.dpi {
-            d.w = d.w * cw / sw;
-            d.h = d.h * ch / sh;
+        // Size: it is a number of icon cells, and a cell is as many pixels as the display scale makes it.
+        if !same_scale {
+            d.w = d.w * cm.dpi as i32 / sm.dpi.max(1) as i32;
+            d.h = d.h * cm.dpi as i32 / sm.dpi.max(1) as i32;
         }
-        d.w = d.w.min(cw - 20).max(120);
-        d.h = d.h.min(ch - 20).max(60);
-        nx = nx.clamp(cm.rect.left, (cm.rect.right - d.w).max(cm.rect.left));
-        ny = ny.clamp(cm.rect.top, (cm.rect.bottom - 40).max(cm.rect.top));
+        d.dpi = cm.dpi as i32;
+        d.w = d.w.min(cm.work.right - cm.work.left - 20).max(80);
+        d.h = d.h.min(cm.work.bottom - cm.work.top - 20).max(56);
+        let eff_h_old = shown_h(&BoundData { dpi: sm.dpi as i32, ..d.clone() }, bar_old);
+        let eff_h = if same_scale { eff_h_old } else { shown_h(d, bar_old * cm.dpi as i32 / sm.dpi.max(1) as i32) };
+        // Edges of the old and new work areas (the whole monitor where the work area is not known).
+        let (ow, nw) = (sm.work, cm.work);
+        let legacy = ow.left == sm.rect.left && ow.top == sm.rect.top && ow.right == sm.rect.right && ow.bottom == sm.rect.bottom;
+        let near_bottom = if legacy { 96 } else { NEAR };
+        // Horizontal: against the left or right edge, else in proportion by the middle.
+        let (lg, rg) = (sx - ow.left, ow.right - (sx + d.w));
+        let mut nx = if rg < lg && rg <= NEAR {
+            nw.right - rg.max(0) - d.w
+        } else if lg <= NEAR {
+            nw.left + lg.max(0)
+        } else {
+            let mid = (sx + d.w / 2 - sm.rect.left) as i64 * cw as i64 / sw as i64;
+            cm.rect.left + mid as i32 - d.w / 2
+        };
+        // Vertical: the same, with the bar's height for a rolled-up bound.
+        let (tg, bg) = (sy - ow.top, ow.bottom - (sy + eff_h_old));
+        let mut ny = if bg < tg && bg <= near_bottom {
+            nw.bottom - bg.max(0) - eff_h
+        } else if tg <= NEAR {
+            nw.top + tg.max(0)
+        } else {
+            let mid = (sy + eff_h / 2 - sm.rect.top) as i64 * ch as i64 / sh as i64;
+            cm.rect.top + mid as i32 - eff_h / 2
+        };
+        nx = nx.clamp(nw.left, (nw.right - d.w).max(nw.left));
+        ny = ny.clamp(nw.top, (nw.bottom - eff_h).max(nw.top));
         d.x = nx - cur_origin.0;
         d.y = ny - cur_origin.1;
     }
@@ -431,25 +858,268 @@ fn load_with(path: &Path, format: &windows::core::GUID) -> Option<(HBITMAP, i32,
 mod fit_tests {
     use super::*;
 
-    fn mon(w: i32, h: i32, dpi: u32) -> Mon {
-        Mon { device: "\\\\.\\DISPLAY1".into(), rect: RECT { left: 0, top: 0, right: w, bottom: h }, primary: true, dpi }
+    fn mon_at(dev: &str, l: i32, w: i32, h: i32, primary: bool) -> Mon {
+        let rect = RECT { left: l, top: 0, right: l + w, bottom: h };
+        Mon { device: dev.into(), rect, work: rect, primary, dpi: 96 }
+    }
+    fn mon(w: i32, h: i32) -> Mon {
+        mon_at("\\\\.\\DISPLAY1", 0, w, h, true)
+    }
+    /// Bars are 34 px tall at 96 dpi, in proportion at other scales; nothing hangs over the edge.
+    fn bar34(d: &BoundData) -> (i32, i32, i32) {
+        (0, 0, 34 * if d.dpi > 0 { d.dpi } else { 96 } / 96)
+    }
+    fn bound(x: i32, y: i32, w: i32, h: i32, rolled: bool) -> BoundData {
+        let mut b = BoundData::new(1, "A", x, y);
+        b.w = w;
+        b.h = h;
+        b.rolled = rolled;
+        b
     }
 
     #[test]
-    fn new_resolution_resizes_bounds_in_proportion() {
-        let mut b = vec![BoundData::new(1, "A", 1000, 400)];
-        b[0].w = 400;
-        b[0].h = 300;
-        fit(&mut b, &[mon(2560, 1440, 96)], (0, 0), &[mon(1280, 720, 96)]);
+    fn a_new_resolution_keeps_the_size_and_the_proportional_place() {
+        let mut b = vec![bound(1000, 400, 400, 300, false)];
+        fit(&mut b, &[mon(2560, 1440)], (0, 0), &[mon(1280, 720)], false, &bar34);
+        // The middle of the bound stays at the same fraction of the screen; its size stays.
+        assert_eq!((b[0].w, b[0].h), (400, 300));
+        assert_eq!((b[0].x + b[0].w / 2, b[0].y + b[0].h / 2), ((1200 * 1280 / 2560), (550 * 720 / 1440)));
+    }
+
+    #[test]
+    fn a_bound_on_the_bottom_stays_on_the_bottom() {
+        // A rolled-up bar resting on the taskbar of a 1440 high screen is on the taskbar of a 1080 one.
+        let mut b = vec![bound(1109, 1366, 312, 121, true)];
+        fit(&mut b, &[mon(2560, 1440)], (0, 0), &[mon(1920, 1080)], false, &bar34);
+        assert_eq!(1440 - (1366 + 34), 1080 - (b[0].y + 34));
+    }
+
+    #[test]
+    fn the_same_monitors_with_swapped_names_change_nothing() {
+        let a = [mon_at("\\\\.\\DISPLAY1", 2560, 2560, 1440, false), mon_at("\\\\.\\DISPLAY2", 0, 2560, 1440, true)];
+        let b = [mon_at("\\\\.\\DISPLAY2", 2560, 2560, 1440, false), mon_at("\\\\.\\DISPLAY1", 0, 2560, 1440, true)];
+        assert_eq!(geom_key(&a), geom_key(&b));
+        let mut bs = vec![bound(100, 100, 300, 200, false), bound(3000, 500, 300, 200, false)];
+        let before: Vec<(i32, i32)> = bs.iter().map(|d| (d.x, d.y)).collect();
+        fit(&mut bs, &a, (0, 0), &b, false, &bar34);
+        assert_eq!(before, bs.iter().map(|d| (d.x, d.y)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn losing_a_monitor_brings_its_bounds_onto_the_one_left() {
+        let two = [mon_at("a", 0, 2560, 1440, true), mon_at("b", 2560, 2560, 1440, false)];
+        let one = [mon(2560, 1440)];
+        let mut bs = vec![bound(3000, 500, 300, 200, false)];
+        fit(&mut bs, &two, (0, 0), &one, false, &bar34);
+        assert!(bs[0].x >= 0 && bs[0].x + bs[0].w <= 2560, "{}", bs[0].x);
+    }
+
+    #[test]
+    fn the_closest_remembered_set_up_is_picked() {
+        let big = [mon(3840, 2160)];
+        let mid = [mon(2560, 1440)];
+        let want = [mon(2560, 1400)];
+        assert!(set_distance(&mid, &want) < set_distance(&big, &want));
+    }
+
+    #[test]
+    fn a_saved_file_remembers_its_monitors() {
+        let mons = [mon_at("a", 0, 2560, 1440, true), mon_at("b", 2560, 1920, 1080, false)];
+        let text = with_header(&mons, &[bound(5, 6, 300, 200, false)], false);
+        let back = header_mons(&text);
+        assert_eq!(geom_key(&back), geom_key(&mons));
+        assert_eq!(model::parse(&text).len(), 1);
+    }
+
+    #[test]
+    fn scaling_uniformly_keeps_the_relative_place_and_scales_the_size() {
+        let mut b = vec![bound(1000, 400, 400, 300, false)];
+        fit(&mut b, &[mon(2560, 1440)], (0, 0), &[mon(1280, 720)], true, &bar34);
         assert_eq!((b[0].x, b[0].y, b[0].w, b[0].h), (500, 200, 200, 150));
     }
 
     #[test]
-    fn scale_change_keeps_the_size_for_the_scale_handler() {
-        let mut b = vec![BoundData::new(1, "A", 1000, 400)];
-        b[0].w = 400;
-        b[0].h = 300;
-        fit(&mut b, &[mon(2560, 1440, 96)], (0, 0), &[mon(1280, 720, 192)]);
-        assert_eq!((b[0].x, b[0].y, b[0].w, b[0].h), (500, 200, 400, 300));
+    fn overlapping_bounds_are_pushed_apart_and_kept_on_screen() {
+        let mut bs = vec![bound(100, 100, 300, 200, false), bound(150, 150, 300, 200, false)];
+        bs[1].id = 2;
+        tidy(&mut bs, &[mon(1920, 1080)], &bar34);
+        assert!(bs[1].y >= bs[0].y + bs[0].h, "{} {}", bs[1].y, bs[0].y);
+        // Bounds of one tab group are on one spot on purpose.
+        let mut tabs = vec![bound(100, 100, 300, 200, false), bound(100, 100, 300, 200, false)];
+        tabs[0].tab = 1;
+        tabs[1].id = 2;
+        tabs[1].tab = 1;
+        tidy(&mut tabs, &[mon(1920, 1080)], &bar34);
+        assert_eq!((tabs[1].x, tabs[1].y), (100, 100));
+    }
+
+    #[test]
+    fn a_crowded_column_against_the_taskbar_ends_up_with_no_overlaps() {
+        // What a 2560x1440 arrangement became on a 1280x720 screen with a 48 px taskbar.
+        let mut m = mon(1280, 720);
+        m.work.bottom = 672;
+        let mut bs = vec![bound(476, 399, 312, 128, false), bound(476, 502, 312, 128, false), bound(476, 638, 312, 121, true), bound(668, 638, 612, 700, true)];
+        for (i, b) in bs.iter_mut().enumerate() {
+            b.id = i as u32 + 1;
+        }
+        tidy(&mut bs, &[m], &bar34);
+        let r: Vec<(i32, i32, i32, i32)> = bs.iter().map(|d| (d.x, d.y, d.x + d.w, d.y + if d.rolled { 34 } else { d.h })).collect();
+        eprintln!("{r:?}");
+        for i in 0..r.len() {
+            assert!(r[i].3 <= 672, "{i}: {:?}", r[i]);
+            for j in i + 1..r.len() {
+                let (a, b) = (r[i], r[j]);
+                assert!(!(a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3), "{i} and {j} overlap: {a:?} {b:?}");
+            }
+        }
+    }
+
+    fn mon_dpi(w: i32, h: i32, dpi: u32, taskbar: i32) -> Mon {
+        let rect = RECT { left: 0, top: 0, right: w, bottom: h };
+        Mon { device: "d".into(), rect, work: RECT { left: 0, top: 0, right: w, bottom: h - taskbar }, primary: true, dpi }
+    }
+
+    #[test]
+    fn a_bound_against_the_right_edge_stays_against_it_on_a_smaller_screen() {
+        // 1440p to 1080p, 100% scale: a bound touching the right edge and one touching the left edge.
+        let old = mon_dpi(2560, 1440, 96, 40);
+        let new = mon_dpi(1920, 1080, 96, 40);
+        let mut bs = vec![bound(2560 - 312 - 10, 400, 312, 128, false), bound(8, 700, 312, 128, false)];
+        bs[1].id = 2;
+        fit(&mut bs, &[old], (0, 0), &[new], false, &bar34);
+        assert_eq!(1920 - (bs[0].x + bs[0].w), 10, "right gap kept");
+        assert_eq!(bs[1].x, 8, "left gap kept");
+    }
+
+    #[test]
+    fn a_bound_resting_on_the_taskbar_stays_on_it_from_2160_to_1080() {
+        // 4K at 200% (taskbar 80 px) to 1080p at 100% (taskbar 40 px): sizes halve with the display scale.
+        let old = mon_dpi(3840, 2160, 192, 80);
+        let new = mon_dpi(1920, 1080, 96, 40);
+        let mut b = vec![bound(1800, 2160 - 80 - 68, 624, 242, true)];
+        b[0].dpi = 192;
+        fit(&mut b, &[old], (0, 0), &[new], false, &bar34);
+        assert_eq!(b[0].dpi, 96);
+        assert_eq!(b[0].w, 312, "the width follows the display scale");
+        assert_eq!(b[0].y + 34, 1080 - 40, "still resting on the taskbar");
+    }
+
+    #[test]
+    fn best_fit_never_leaves_overlaps_from_1440_to_1080() {
+        let old = mon_dpi(2560, 1440, 96, 40);
+        let new = mon_dpi(1920, 1080, 96, 40);
+        let mut bs = vec![bound(1109, 863, 312, 128, false), bound(1109, 1001, 312, 128, false), bound(1109, 1373, 312, 121, true), bound(1672, 1366, 612, 1370, true)];
+        for (i, b) in bs.iter_mut().enumerate() {
+            b.id = i as u32 + 1;
+        }
+        fit(&mut bs, &[old], (0, 0), &[new], false, &bar34);
+        let r: Vec<(i32, i32, i32, i32)> = bs.iter().map(|d| (d.x, d.y, d.x + d.w, d.y + if d.rolled { 34 } else { d.h })).collect();
+        for i in 0..r.len() {
+            assert!(r[i].3 <= 1040, "{i} under the taskbar {:?}", r[i]);
+            for j in i + 1..r.len() {
+                let (a, b) = (r[i], r[j]);
+                assert!(!(a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3), "{i} and {j} overlap {a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_decorative_top_counts_when_looking_for_overlaps() {
+        // The lower bound hangs a 40 px decoration above itself: it may not cover the one above.
+        let mut bs = vec![bound(100, 100, 300, 120, false), bound(100, 240, 300, 120, false)];
+        bs[1].id = 2;
+        tidy(&mut bs, &[mon(1920, 1080)], &|d: &BoundData| if d.id == 2 { (0, 40, 34) } else { (0, 0, 34) });
+        assert!(bs[1].y - 40 >= bs[0].y + bs[0].h, "{} vs {}", bs[1].y, bs[0].y + bs[0].h);
+    }
+
+    #[test]
+    fn a_single_screen_layout_previews_on_the_main_display_only() {
+        let saved = [mon_at("a", 0, 1920, 1080, true)];
+        let now = [mon_at("x", 0, 2560, 1440, true), mon_at("y", 2560, 2560, 1440, false)];
+        let pairs = preview_pairs(&saved, &now);
+        assert_eq!(pairs.len(), 1);
+        assert!(pairs[0].0.primary);
+        assert!(preview_differs(&saved, &now));
+    }
+
+    #[test]
+    fn a_dual_layout_on_one_monitor_previews_the_main_screen_only() {
+        let saved = [mon_at("a", 0, 2560, 1440, true), mon_at("b", 2560, 2560, 1440, false)];
+        let now = [mon_at("x", 0, 1920, 1080, true)];
+        let pairs = preview_pairs(&saved, &now);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].1.rect.left, 0, "the saved main screen");
+        assert!(preview_differs(&saved, &now));
+    }
+
+    #[test]
+    fn the_same_set_up_previews_without_a_disclaimer() {
+        let m = [mon_at("a", 0, 2560, 1440, true), mon_at("b", 2560, 2560, 1440, false)];
+        assert!(!preview_differs(&m, &m));
+        assert!(preview_differs(&m[..1], &[Mon { dpi: 144, ..m[0].clone() }]), "another scale is a difference too");
+    }
+
+    #[test]
+    fn two_bars_on_the_bottom_stay_on_it_side_by_side_at_150_percent() {
+        // Two rolled-up bars resting on the taskbar that grew into each other with the display scale.
+        let mut m = mon_dpi(1920, 1080, 144, 72);
+        m.work.bottom = 1008;
+        let mut bs = vec![bound(792, 957, 462, 193, true), bound(990, 957, 906, 200, true)];
+        bs[1].id = 2;
+        bs[0].dpi = 144;
+        bs[1].dpi = 144;
+        tidy(&mut bs, &[m], &bar34);
+        for b in &bs {
+            assert_eq!(b.y + 34 * 144 / 96, 1008 - 0, "{} {}", b.x, b.y);
+        }
+        let (a, b) = (&bs[0], &bs[1]);
+        assert!(a.x + a.w <= b.x || b.x + b.w <= a.x, "side by side: {} {} / {} {}", a.x, a.w, b.x, b.w);
+    }
+
+    #[test]
+    fn the_host_layout_at_4k_200_percent_keeps_both_bars_on_the_bottom() {
+        let mk = |dpi: u32, taskbar: i32| {
+            let rect = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+            Mon { device: "d".into(), rect, work: RECT { left: 0, top: 0, right: 3840, bottom: 2160 - taskbar }, primary: true, dpi }
+        };
+        let (old, new) = (mk(96, 48), mk(192, 96));
+        let bar = |d: &BoundData| {
+            let k = if d.dpi > 0 { d.dpi as i32 } else { 96 };
+            // The fourth bound has the hedge theme: a decoration hangs over its top and sides.
+            if d.id == 4 { (14 * k / 96, 34 * k / 96, 27 * k / 96) } else { (0, 0, 27 * k / 96) }
+        };
+        let mut bs = vec![bound(1741, 1326, 312, 128, false), bound(1741, 1533, 312, 128, false), bound(1741, 2085, 312, 121, true), bound(2661, 2085, 612, 1370, true)];
+        for (i, b) in bs.iter_mut().enumerate() {
+            b.id = i as u32 + 1;
+            b.dpi = 96;
+        }
+        fit(&mut bs, &[old], (0, 0), &[new], false, &bar);
+        eprintln!("{:?}", bs.iter().map(|d| (d.x, d.y, d.w, d.h, d.rolled)).collect::<Vec<_>>());
+        for b in bs.iter().filter(|b| b.rolled) {
+            assert_eq!(b.y + 54, 2064, "bar at {},{} is not on the bottom", b.x, b.y);
+        }
+        let (a, b) = (&bs[2], &bs[3]);
+        assert!(a.x + a.w <= b.x || b.x + b.w <= a.x, "the two bars overlap");
+    }
+
+    #[test]
+    fn the_host_dual_layout_on_a_4k_200_percent_single_screen_keeps_both_bars_on_the_bottom() {
+        let m = |l, t, r, b, wb, primary, dpi| Mon { device: "d".into(), rect: RECT { left: l, top: t, right: r, bottom: b }, work: RECT { left: l, top: t, right: r, bottom: wb }, primary, dpi };
+        let old = [m(0, 0, 2560, 1440, 1392, true, 96), m(2560, 0, 5120, 1375, 1375, false, 96)];
+        let new = [m(0, 0, 3840, 2160, 2064, true, 192)];
+        let bar = |d: &BoundData| {
+            let k = if d.dpi > 0 { d.dpi as i32 } else { 96 };
+            if d.id == 4 { (14 * k / 96, 34 * k / 96, 27 * k / 96) } else { (0, 0, 27 * k / 96) }
+        };
+        let mut bs = vec![bound(1109, 863, 312, 128, false), bound(1109, 1001, 312, 128, false), bound(1109, 1365, 312, 27, true), bound(1672, 1365, 612, 27, true)];
+        for (i, b) in bs.iter_mut().enumerate() {
+            b.id = i as u32 + 1;
+            b.dpi = 96;
+        }
+        fit(&mut bs, &old, (0, 0), &new, false, &bar);
+        eprintln!("{:?}", bs.iter().map(|d| (d.x, d.y, d.w, d.h, d.rolled)).collect::<Vec<_>>());
+        for b in bs.iter().filter(|b| b.rolled) {
+            assert_eq!(b.y + 54, 2064, "bar at {},{} is not on the bottom", b.x, b.y);
+        }
     }
 }

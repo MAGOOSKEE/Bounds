@@ -128,6 +128,14 @@ fn send(lv: HWND, msg: u32, wp: usize, lp: isize) -> isize {
 }
 
 /// Every native icon as (display name, position), in list order.
+/// How many icons the desktop's list has right now (0 when there is no list yet).
+pub fn item_count() -> i32 {
+    match listview() {
+        Some(lv) => send(lv, LVM_GETITEMCOUNT, 0, 0).max(0) as i32,
+        None => 0,
+    }
+}
+
 pub fn list() -> Vec<(String, POINT)> {
     let mut out = vec![];
     let Some(lv) = listview() else { return out };
@@ -675,6 +683,28 @@ pub fn selected_count() -> i32 {
 /// Positions of every icon that is currently on the desktop surface (not held in a bound).
 pub fn visible_positions() -> Vec<(String, i32, i32)> {
     list().into_iter().filter(|(_, p)| !is_off(p)).map(|(n, p)| (n, p.x, p.y)).collect()
+}
+
+/// Put the loose icons back where they were for this monitor set-up: only icons that are on the
+/// desktop now (not ones Bounds keeps off-screen, `managed`) and not already in place. Returns how many moved.
+pub fn restore_positions(items: &[(String, i32, i32)], managed: &HashSet<String>) -> usize {
+    if test_copy() {
+        return 0;
+    }
+    let Some(lv) = listview() else { return 0 };
+    let mut moved = 0;
+    for (i, (n, p)) in list().into_iter().enumerate() {
+        if managed.contains(&n) || is_off(&p) {
+            continue;
+        }
+        if let Some((_, x, y)) = items.iter().find(|(m, _, _)| *m == n) {
+            if (p.x - x).abs() > 1 || (p.y - y).abs() > 1 {
+                set_pos(lv, i, *x, *y);
+                moved += 1;
+            }
+        }
+    }
+    moved
 }
 
 /// Put several icons (by display name) at desktop positions in one pass.

@@ -438,6 +438,22 @@ const WM_EDIT_COMMIT: u32 = WM_APP + 10;
 const WM_EDIT_CANCEL: u32 = WM_APP + 11;
 const T_RELOAD: usize = 1;
 const T_ANIM: usize = 77;
+const T_TABANIM: usize = 21;
+/// How long the lit tab takes to slide to the one you chose (a test can stretch it with BOUNDS_TAB_ANIM_MS).
+static TAB_ANIM_LEN: AtomicU64 = AtomicU64::new(170);
+thread_local! {
+    /// Per bound window: the lit tab's id, where its highlight started and is going (left and right), and when.
+    static TAB_ANIM: RefCell<std::collections::HashMap<isize, (u32, (i32, i32), (i32, i32), u64)>> = RefCell::new(std::collections::HashMap::new());
+    /// The time one picture is made at (both of its renderings use the same, so the highlight matches).
+    static TAB_NOW: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The colour of the segmented tab control's body: the bar's colour, darkened.
+fn seg_back(st: &Style) -> COLORREF {
+    let c = st.band.0;
+    let k = |sh: u32| (((c >> sh) & 0xFF) * 12 / 25) as u8;
+    rgb(k(0), k(8), k(16))
+}
 static ROLL_MS: AtomicU32 = AtomicU32::new(400);
 const HK_QUICKHIDE: i32 = 1;
 
@@ -574,6 +590,37 @@ fn probe_host(parent: HWND) -> Probe {
 
 /// The window the bounds should live in: the first candidate where a test window can be made, drawn
 /// and is above the icons. (Program Manager on newer Windows; a WorkerW on older Windows 10.)
+/// Wait (up to three minutes) until Explorer's desktop and its icon list exist and neither the
+/// monitors nor the number of icons have changed for a moment.
+fn wait_for_desktop() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let uptime_s = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+    // Right after the computer started everything is still arriving; later it is only a short pause.
+    let settle = if uptime_s < 600 { Duration::from_millis(2000) } else { Duration::from_millis(300) };
+    let mut last: (String, i32) = (String::new(), -1);
+    let mut since = Instant::now();
+    loop {
+        let ready = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()).is_ok() } && native::listview().is_some();
+        if ready {
+            let state = (layouts::signature(&layouts::monitors()), native::item_count());
+            if state != last {
+                last = state;
+                since = Instant::now();
+            } else if since.elapsed() >= settle && last.1 > 0 {
+                break;
+            } else if since.elapsed() >= Duration::from_secs(6) {
+                break; // a desktop with no icons at all
+            }
+        }
+        if start.elapsed() > Duration::from_secs(180) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    log(&format!("desktop ready after {} ms (uptime {} s): {} icons, {}", start.elapsed().as_millis(), uptime_s, last.1, last.0));
+}
+
 fn pick_host(progman: HWND) -> HWND {
     let mut candidates: Vec<HWND> = vec![];
     for h in [native::desktop_host().unwrap_or_default(), progman, native::listview().and_then(|lv| unsafe { GetParent(lv).ok() }).unwrap_or_default()] {
@@ -758,6 +805,47 @@ fn label_shadow(w: i32, h: i32) -> Vec<u8> {
     mask
 }
 
+/// Give see-through edge pixels that are much darker than the solid pixels beside them (a rim blended with black) the
+/// colour of those solid neighbours. `px` is straight (not multiplied) BGRA, `a` = top byte.
+fn defringe(px: &mut [u32], w: i32, h: i32) {
+    let lum = |p: u32| (((p >> 16) & 0xFF) * 3 + ((p >> 8) & 0xFF) * 6 + (p & 0xFF)) / 10;
+    let src = px.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let p = src[(y * w + x) as usize];
+            let a = p >> 24;
+            if a == 0 {
+                continue;
+            }
+            // Only a partly see-through pixel can be a blended rim (a solid dark outline is the artist's, and stays).
+            let edge = a < 250;
+            if !edge || lum(p) > 70 {
+                continue;
+            }
+            // The solid, brighter pixels around it.
+            let (mut n, mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32, 0u32);
+            for dy in -2..=2 {
+                for dx in -2..=2 {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                        continue;
+                    }
+                    let q = src[(ny * w + nx) as usize];
+                    if q >> 24 >= 250 && lum(q) > lum(p) + 60 {
+                        n += 1;
+                        sr += (q >> 16) & 0xFF;
+                        sg += (q >> 8) & 0xFF;
+                        sb += q & 0xFF;
+                    }
+                }
+            }
+            if n >= 2 {
+                px[(y * w + x) as usize] = (a << 24) | ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
+            }
+        }
+    }
+}
+
 /// An icon as `size` x `size` premultiplied BGRA pixels (taken from the icon's own alpha, or its
 /// mask for an old icon; larger pictures are averaged down, which keeps edges smooth).
 fn icon_pm(icon: HICON, size: i32) -> Option<std::rc::Rc<Vec<u32>>> {
@@ -803,14 +891,77 @@ fn icon_pm(icon: HICON, size: i32) -> Option<std::rc::Rc<Vec<u32>>> {
         }
         ReleaseDC(None, screen);
         done(&ii);
+        // A dark rim: the shell enlarges small pictures and blends their edge with the black behind it, so the
+        // outermost pixels of a bright shape come out dark (a "black halo" once drawn). Where an edge pixel is
+        // far darker than the solid pixels next to it, it takes their colour (its own transparency is kept).
+        defringe(&mut src, sw, sh);
         // Premultiply.
         for p in src.iter_mut() {
             let a = *p >> 24;
             let pm = |sh: u32| ((((*p >> sh) & 0xFF) * a + 127) / 255) << sh;
             *p = (a << 24) | pm(16) | pm(8) | pm(0);
         }
-        // To the size wanted: average the source pixels each new pixel covers.
+        // Some icons only come small: the shell hands them over centred in a big, mostly empty picture,
+        // and they would draw tiny. Where what is drawn fills well under two thirds of the picture, the
+        // empty margin is cut away (the picture is then enlarged to the size wanted, as Explorer does).
+        let (mut bx0, mut by0, mut bx1, mut by1) = (sw, sh, -1, -1);
+        for y in 0..sh {
+            for x in 0..sw {
+                if src[(y * sw + x) as usize] >> 24 > 12 {
+                    bx0 = bx0.min(x);
+                    bx1 = bx1.max(x);
+                    by0 = by0.min(y);
+                    by1 = by1.max(y);
+                }
+            }
+        }
+        let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+        let (src, sw, sh) = if bx1 >= 0 && bw >= 4 && bh >= 4 && bw * 100 < sw * 66 && bh * 100 < sh * 66 {
+            // A square around the drawn part, with a little room.
+            let side = (bw.max(bh) * 108 / 100).max(bw.max(bh) + 2);
+            let (cx, cy) = ((bx0 + bx1 + 1) / 2, (by0 + by1 + 1) / 2);
+            let (x0, y0) = (cx - side / 2, cy - side / 2);
+            let mut v = vec![0u32; (side * side) as usize];
+            for y in 0..side {
+                for x in 0..side {
+                    let (sx, sy) = (x0 + x, y0 + y);
+                    if sx >= 0 && sy >= 0 && sx < sw && sy < sh {
+                        v[(y * side + x) as usize] = src[(sy * sw + sx) as usize];
+                    }
+                }
+            }
+            (v, side, side)
+        } else {
+            (src, sw, sh)
+        };
+        // To the size wanted: smaller pictures are enlarged by pixels, with smoothed seams; larger ones are shrunk by
+        // averaging the source pixels each new pixel covers.
         let mut out = vec![0u32; (size * size) as usize];
+        if sw < size || sh < size {
+            let at = |x: i32, y: i32| src[(y.clamp(0, sh - 1) * sw + x.clamp(0, sw - 1)) as usize];
+            for dy in 0..size {
+                for dx in 0..size {
+                    let fx = ((dx as f32 + 0.5) * sw as f32 / size as f32 - 0.5).max(0.0);
+                    let fy = ((dy as f32 + 0.5) * sh as f32 / size as f32 - 0.5).max(0.0);
+                    let (x0, y0) = (fx.floor() as i32, fy.floor() as i32);
+                    // Pixel scaling: every source pixel stays a solid block, and only the one-pixel seam between two
+                    // blocks is smoothed (the blend is squeezed to one new pixel wide), so the picture stays crisp.
+                    let (kx, ky) = (size as f32 / sw as f32, size as f32 / sh as f32);
+                    let sharp = |t: f32, k: f32| ((t - 0.5) * k + 0.5).clamp(0.0, 1.0);
+                    let (tx, ty) = (sharp(fx - x0 as f32, kx), sharp(fy - y0 as f32, ky));
+                    let mut c = [0f32; 4];
+                    for (ox, oy, wgt) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
+                        let p = at(x0 + ox, y0 + oy);
+                        c[0] += (p >> 24) as f32 * wgt;
+                        c[1] += ((p >> 16) & 0xFF) as f32 * wgt;
+                        c[2] += ((p >> 8) & 0xFF) as f32 * wgt;
+                        c[3] += (p & 0xFF) as f32 * wgt;
+                    }
+                    let q = |v: f32| v.round().clamp(0.0, 255.0) as u32;
+                    out[(dy * size + dx) as usize] = (q(c[0]) << 24) | (q(c[1]) << 16) | (q(c[2]) << 8) | q(c[3]);
+                }
+            }
+        } else {
         for dy in 0..size {
             for dx in 0..size {
                 let (x0, x1) = ((dx * sw / size).min(sw - 1), (((dx + 1) * sw + size - 1) / size).clamp(1, sw));
@@ -832,6 +983,7 @@ fn icon_pm(icon: HICON, size: i32) -> Option<std::rc::Rc<Vec<u32>>> {
                     out[(dy * size + dx) as usize] = ((acc[0] / n) << 24) | ((acc[1] / n) << 16) | ((acc[2] / n) << 8) | (acc[3] / n);
                 }
             }
+        }
         }
         let rc = std::rc::Rc::new(out);
         ICON_CACHE.with(|c| {
@@ -923,6 +1075,7 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
         ICON_JOBS.with(|j| j.borrow_mut().clear());
         LABEL_JOBS.with(|j| j.borrow_mut().clear());
         HL_RECTS.with(|j| j.borrow_mut().clear());
+        TAB_NOW.with(|c| c.set(now_ms()));
         render(hwnd, m1, cr);
         BG_ONLY.with(|b| b.set(true));
         render(hwnd, m0, cr);
@@ -1248,13 +1401,15 @@ fn text_w(dc: HDC, t: &str) -> i32 {
 fn tab_rect(l: &Lay, n: usize, i: usize) -> RECT {
     let sc = |v: i32| v * l.s / 96;
     let style = TAB_STYLE.load(Ordering::Relaxed);
-    let gap = if style == 3 { sc(4) } else { 0 };
+    let gap = if style == 3 { sc(6) } else { 0 };
     let n_i = n.max(1) as i32;
     let avail = (l.strip.right - l.strip.left).max(1);
     let w = ((avail - gap * (n_i - 1)) / n_i).min(sc(170)).max(1);
     let total = w * n_i + gap * (n_i - 1);
     let left0 = l.strip.left + ((avail - total) / 2).max(0);
-    let (top, bottom) = if style == 1 { (0, l.title_h - 1) } else { (sc(4), l.title_h - sc(4) - 1) };
+    // The pictured proportions of the settings page: tabs are about three quarters of the bar's height.
+    let m = (l.title_h * 3 / 22).max(2);
+    let (top, bottom) = if style == 1 { (0, l.title_h - 1) } else { (m, l.title_h - m - 1) };
     let x0 = left0 + i as i32 * (w + gap);
     RECT { left: x0, top, right: x0 + w, bottom }
 }
@@ -1401,9 +1556,10 @@ fn native_layout(force: bool) {
 static DISPLAY_SNAP: Mutex<Option<Vec<BoundData>>> = Mutex::new(None);
 
 fn save_all() {
-    if DISPLAY_SNAP.lock().map(|s| s.is_some()).unwrap_or(false) {
+    if DISPLAY_SNAP.lock().map(|s| s.is_some()).unwrap_or(false) || SAVE_PAUSED.load(Ordering::Relaxed) {
         return;
     }
+    let cell = cell96();
     app(|a| {
         for wi in 0..a.wins.len() {
             let r = rect_in_parent(a.wins[wi].hwnd);
@@ -1422,12 +1578,26 @@ fn save_all() {
                 d.w = r.right - r.left;
                 d.h = h;
                 d.dpi = a.wins[wi].dpi;
+                d.cell_w = cell.0;
+                d.cell_h = cell.1;
             }
         }
-        model::save(&a.data);
-        let sig = CUR_SIG.with(|c| c.borrow().clone());
-        if !sig.is_empty() {
-            layouts::write_config(&sig, &a.data);
+        // (The monitors the bounds were placed for are written with them.)
+        let mons = PREV_MONS.with(|p| p.borrow().clone());
+        if mons.is_empty() {
+            model::save(&a.data);
+        } else {
+            // Still exactly what was worked out from another set-up? Then say so (it is a poorer thing to start from).
+            let derived = DERIVED_BASE.with(|d| {
+                let mut d = d.borrow_mut();
+                let same = d.as_ref().is_some_and(|b| same_fingerprint(b, &layout_fingerprint(&a.data)));
+                if !same {
+                    *d = None;
+                }
+                same
+            });
+            model::save_text(&layouts::with_header(&mons, &a.data, derived));
+            layouts::write_config(&mons, &a.data, derived);
         }
     });
 }
@@ -1446,8 +1616,8 @@ fn create_window(d: &BoundData, header: i32) -> HWND {
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
             d.x,
             d.y,
-            d.w.max(200),
-            if d.rolled { 40 } else { d.h.max(120) },
+            d.w.max(80),
+            if d.rolled { 40 } else { d.h.max(56) },
             Some(parent),
             None,
             Some(hinst),
@@ -1458,7 +1628,7 @@ fn create_window(d: &BoundData, header: i32) -> HWND {
             HEADER_H.with(|m| m.borrow_mut().insert(hwnd.0 as isize, header));
             if d.rolled {
                 let h = header * dpi_of(hwnd) / 96;
-                let _ = SetWindowPos(hwnd, None, 0, 0, d.w.max(200), h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(hwnd, None, 0, 0, d.w.max(80), h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             let target: IDropTarget = BoundDrop { hwnd }.into();
             let _ = RegisterDragDrop(hwnd, &target);
@@ -1546,6 +1716,7 @@ fn custom_font(base: HFONT, family: &str, size_pt: i32, bold: bool, italic: bool
         lf.lfWeight = if bold { 700 } else { 400 };
         lf.lfItalic = italic as u8;
         lf.lfUnderline = underline as u8;
+        lf.lfQuality = ANTIALIASED_QUALITY; // smooth grey edges: no coloured fringes on a see-through bound
         let f = CreateFontIndirectW(&lf);
         FONT_CACHE.with(|c| c.borrow_mut().insert(key, f));
         f
@@ -1949,6 +2120,16 @@ fn ensure_window(a: &mut App, leader: u32) {
         d.w = d.w * cur_dpi / d.dpi;
         d.h = d.h * cur_dpi / d.dpi;
     }
+    // Saved at another icon size: the same number of icons across and down at this one.
+    let cell = cell96();
+    let (fw0, fh0) = (cell.0 as f32 / d.cell_w.max(1) as f32, cell.1 as f32 / d.cell_h.max(1) as f32);
+    if d.cell_w > 0 && d.cell_h > 0 && ((fw0 - 1.0).abs() > 0.03 || (fh0 - 1.0).abs() > 0.03) {
+        let (pad, th) = (6 * cur_dpi / 96, style_of(a, &d.theme).header * cur_dpi / 96);
+        let (fw, fh) = (fw0, fh0);
+        d.w = scale_cells(d.w, 2 * pad, fw);
+        d.h = scale_cells(d.h, th + 2 * pad, fh);
+        log(&format!("bound {} was saved at icon cell {}x{}; now {}x{}: size {}x{}", d.id, d.cell_w, d.cell_h, cell.0, cell.1, d.w, d.h));
+    }
     let hwnd = create_window(&d, style_of(a, &d.theme).header);
     if hwnd.is_invalid() {
         log(&format!("create_window FAILED for bound {leader}: {:?}", windows::core::Error::from_thread()));
@@ -1961,7 +2142,7 @@ fn ensure_window(a: &mut App, leader: u32) {
             log(&format!("bound window {:?} parent={:?} vis={} rect={},{} {}x{} dpi={}", hwnd.0, GetParent(hwnd).map(|p| p.0).unwrap_or(std::ptr::null_mut()), IsWindowVisible(hwnd).as_bool(), r.left, r.top, r.right - r.left, r.bottom - r.top, dpi_of(hwnd)));
         }
     }
-    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, hover_item: None, drag: None, pending_item: None, edit: None, full_h: d.h.max(120), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, drop_at: None, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
+    a.wins.push(Win { hwnd, group: leader, active: leader, sel: vec![], anchor: None, marquee: None, marquee_base: vec![], click_collapse: None, scroll: 0, items: vec![], nav: vec![], hover_win: false, hover: Hit::None, hover_item: None, drag: None, pending_item: None, edit: None, full_h: d.h.max(56), title_rect: Cell::new(RECT::default()), reveal: 0.0, reveal_to: 0.0, tick: 0, rest: RECT::default(), no_reveal: false, drop_at: None, seg_rects: RefCell::new(vec![]), sb_drag: None, dpi: cur_dpi });
 }
 
 fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
@@ -2356,8 +2537,71 @@ fn fill(dc: HDC, r: &RECT, c: COLORREF) {
     }
 }
 
+/// The pixels behind a device context whose bitmap is a 32-bit top-down DIB section: (first pixel,
+/// width, height, pixels per row). None for any other kind of bitmap.
+unsafe fn dib_pixels(dc: HDC) -> Option<(*mut u32, i32, i32, i32)> {
+    unsafe {
+        let hb = GetCurrentObject(dc, OBJ_BITMAP);
+        if hb.is_invalid() {
+            return None;
+        }
+        let mut bm = BITMAP::default();
+        if GetObjectW(hb.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void)) == 0 || bm.bmBits.is_null() || bm.bmBitsPixel != 32 {
+            return None;
+        }
+        Some((bm.bmBits as *mut u32, bm.bmWidth, bm.bmHeight, bm.bmWidthBytes / 4))
+    }
+}
+
+/// How much of the pixel centred at (px, py) lies inside a rounded rectangle (0..1, smooth at the edge).
+fn rr_coverage(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, rad: f32) -> f32 {
+    let (qx, qy) = ((px - cx).abs() - (hw - rad), (py - cy).abs() - (hh - rad));
+    let d = (qx.max(0.0) * qx.max(0.0) + qy.max(0.0) * qy.max(0.0)).sqrt() + qx.max(qy).min(0.0) - rad;
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// A rounded rectangle with smooth (anti-aliased) edges, drawn straight into the picture. `radius`
+/// is the corner diameter, as for `RoundRect`. Falls back to GDI where the picture is not a DIB.
 fn round_fill(dc: HDC, r: &RECT, fillc: COLORREF, edge: Option<COLORREF>, radius: i32) {
     unsafe {
+        if let Some((bits, w, h, stride)) = dib_pixels(dc) {
+            let mut clip = RECT::default();
+            if GetClipBox(dc, &mut clip) == NULLREGION {
+                return;
+            }
+            let (x0, y0) = (r.left.max(clip.left).max(0), r.top.max(clip.top).max(0));
+            let (x1, y1) = (r.right.min(clip.right).min(w), r.bottom.min(clip.bottom).min(h));
+            if x1 <= x0 || y1 <= y0 {
+                return;
+            }
+            let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+            let (hw, hh) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
+            let rad = (radius as f32 / 2.0).clamp(0.0, hw.min(hh));
+            let ch = |c: COLORREF| (c.0 & 0xFF, (c.0 >> 8) & 0xFF, (c.0 >> 16) & 0xFF);
+            let (fr, fg, fb) = ch(fillc);
+            let (er, eg, eb) = edge.map(ch).unwrap_or((0, 0, 0));
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let outer = rr_coverage(px, py, cx, cy, hw, hh, rad);
+                    if outer <= 0.0 {
+                        continue;
+                    }
+                    // Inside the one-pixel line (if any): the fill; on the line: the edge colour.
+                    let inner = if edge.is_some() { rr_coverage(px, py, cx, cy, hw - 1.0, hh - 1.0, (rad - 1.0).max(0.0)) } else { outer };
+                    let ring = outer - inner;
+                    let p = bits.add((y * stride + x) as usize);
+                    let bg = *p;
+                    let mix = |sh: u32, f: u32, e: u32| -> u32 {
+                        let b = ((bg >> sh) & 0xFF) as f32;
+                        let v = b * (1.0 - outer) + f as f32 * inner + e as f32 * ring;
+                        (v.round().clamp(0.0, 255.0)) as u32
+                    };
+                    *p = (bg & 0xFF00_0000) | (mix(16, fr, er) << 16) | (mix(8, fg, eg) << 8) | mix(0, fb, eb);
+                }
+            }
+            return;
+        }
         let b = CreateSolidBrush(fillc);
         let pen = match edge {
             Some(e) => CreatePen(PS_SOLID, 1, e),
@@ -2665,10 +2909,43 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             let n = mem_ids.len();
             let style = TAB_STYLE.load(Ordering::Relaxed);
             let sc = |v: i32| v * l.s / 96;
+            // The lit tab slides to a newly chosen one.
+            let now = TAB_NOW.with(|c| c.get());
+            let now = if now == 0 { now_ms() } else { now };
+            let act_idx = mem_ids.iter().position(|mi| a.data[*mi].id == w.active).unwrap_or(0);
+            let ar = tab_rect(&l, n, act_idx);
+            let (hl_l, hl_r, busy) = TAB_ANIM.with(|m| {
+                let mut m = m.borrow_mut();
+                let e = m.entry(hwnd.0 as isize).or_insert((w.active, (ar.left, ar.right), (ar.left, ar.right), 0));
+                let at = |e: &(u32, (i32, i32), (i32, i32), u64)| -> (i32, i32, bool) {
+                    if e.3 == 0 {
+                        return (e.2 .0, e.2 .1, false);
+                    }
+                    let t = (now.saturating_sub(e.3) as f32 / TAB_ANIM_LEN.load(Ordering::Relaxed) as f32).clamp(0.0, 1.0);
+                    let k = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+                    ((e.1 .0 as f32 + (e.2 .0 - e.1 .0) as f32 * k).round() as i32, (e.1 .1 as f32 + (e.2 .1 - e.1 .1) as f32 * k).round() as i32, t < 1.0)
+                };
+                if e.0 != w.active {
+                    let cur = at(e);
+                    e.0 = w.active;
+                    e.1 = (cur.0, cur.1);
+                    e.2 = (ar.left, ar.right);
+                    e.3 = now;
+                } else if e.3 == 0 || now.saturating_sub(e.3) >= TAB_ANIM_LEN.load(Ordering::Relaxed) {
+                    e.2 = (ar.left, ar.right);
+                }
+                at(e)
+            });
+            if busy {
+                unsafe {
+                    SetTimer(Some(CTL.with(|c| c.get())), T_TABANIM, 15, None);
+                }
+            }
+            let lit_rect = |tr: &RECT| RECT { left: hl_l, right: hl_r, ..*tr };
             if style == 2 {
-                // Segmented: one joined control with a thin edge.
+                // Segmented: one joined control, darker than the bar, with a thin edge.
                 let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
-                round_fill(mem, &RECT { left: first.left, top: first.top, right: last.right, bottom: first.bottom }, st.body, Some(st.rule), sc(10));
+                round_fill(mem, &RECT { left: first.left, top: first.top, right: last.right, bottom: first.bottom }, seg_back(&st), Some(st.rule), first.bottom - first.top);
             }
             for (i, mi) in mem_ids.iter().enumerate() {
                 let td = &a.data[*mi];
@@ -2679,12 +2956,13 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                     1 => {
                         // Flat: square tabs the full height of the bar, the active one lit with an underline.
                         if active {
-                            fill(mem, &tr, st.tab);
+                            let lr = lit_rect(&tr);
+                            fill(mem, &lr, st.tab);
                             let u = sc(2).max(2);
                             if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
-                                fill(mem, &RECT { left: tr.left, top: tr.top, right: tr.right, bottom: tr.top + u }, st.sel_edge);
+                                fill(mem, &RECT { left: lr.left, top: lr.top, right: lr.right, bottom: lr.top + u }, st.sel_edge);
                             } else {
-                                fill(mem, &RECT { left: tr.left, top: tr.bottom - u, right: tr.right, bottom: tr.bottom }, st.sel_edge);
+                                fill(mem, &RECT { left: lr.left, top: lr.bottom - u, right: lr.right, bottom: lr.bottom }, st.sel_edge);
                             }
                         } else if hovered {
                             fill(mem, &tr, st.rule);
@@ -2694,30 +2972,37 @@ unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                         }
                     }
                     2 => {
-                        // Segmented: the active segment is raised inside the control.
-                        let seg = RECT { left: tr.left + sc(2), top: tr.top + sc(2), right: tr.right - sc(2), bottom: tr.bottom - sc(2) };
+                        // Segmented: the lit segment is raised inside the control.
+                        let inset = |r: RECT| RECT { left: r.left + sc(2), top: r.top + sc(2), right: r.right - sc(2), bottom: r.bottom - sc(2) };
+                        let seg = inset(tr);
+                        let pill = seg.bottom - seg.top;
                         if active {
-                            round_fill(mem, &seg, st.tab, None, sc(8));
+                            round_fill(mem, &inset(lit_rect(&tr)), st.tab, None, pill);
                         } else if hovered {
-                            round_fill(mem, &seg, st.rule, None, sc(8));
+                            round_fill(mem, &seg, st.rule, None, pill);
                         }
                         let prev_active = i > 0 && a.data[mem_ids[i - 1]].id == w.active;
                         if i > 0 && !active && !prev_active {
-                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(6), right: tr.left + 1, bottom: tr.bottom - sc(6) }, st.rule);
+                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(5), right: tr.left + 1, bottom: tr.bottom - sc(5) }, st.rule);
                         }
                     }
                     _ => {
                         // Rounded: separate rounded tabs.
+                        let pill = tr.bottom - tr.top;
                         if active {
-                            round_fill(mem, &tr, st.tab, None, sc(12));
+                            round_fill(mem, &lit_rect(&tr), st.tab, None, pill);
                         } else if hovered {
-                            round_fill(mem, &tr, st.rule, None, sc(12));
+                            round_fill(mem, &tr, st.rule, None, pill);
                         }
                     }
                 }
-                let mut t = RECT { left: tr.left + sc(8), right: tr.right - sc(8), ..tr };
+                // Names sit a little in from the ends (more in a pill, whose ends curve away), centred on
+                // the whole bar so a short tab never cuts them off.
+                let room = ((tr.right - tr.left) - text_w(mem, &td.title)) / 2;
+                let inset = if style == 1 { sc(8) } else { room.clamp(sc(4), sc(12)) };
+                let mut t = RECT { left: tr.left + inset, right: tr.right - inset, top: 0, bottom: l.title_h };
                 let lit = active || hovered;
-                text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if lit { st.text } else { st.dim }, false);
+                text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_NOCLIP, if lit { st.text } else { st.dim }, false);
             }
         } else {
             // Title: [folder icon for portals] name [> subfolder > subfolder]. It uses all the room
@@ -3502,6 +3787,91 @@ fn bound_under(p: POINT, except: HWND) -> Option<HWND> {
 const T_TWEEN: usize = 16;
 const T_GUARD: usize = 17;
 static LAST_SPACING: AtomicU64 = AtomicU64::new(0);
+static LAST_ND: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The desktop's icon cell at 96 dpi: what a bound's size is counted in.
+fn cell96() -> (i32, i32) {
+    let (cx, cy) = native::spacing();
+    let nd = native::dpi().max(1);
+    (cx * 96 / nd, cy * 96 / nd)
+}
+
+/// A size made of `n` icon cells and a fixed part (padding, title bar) when a cell changes by `f`.
+fn scale_cells(len: i32, fixed: i32, f: f32) -> i32 {
+    (fixed as f32 + (len - fixed).max(0) as f32 * f).round() as i32
+}
+
+/// The desktop's icon size changed: every bound keeps showing the same number of icons across and
+/// down, and a bound that grew pushes the ones beside and below it along, keeping the gaps between them.
+fn rescale_windows(fw: f32, fh: f32) {
+    let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    // (window, rectangle before, rectangle after, rolled up, the height it opens to)
+    let mut items: Vec<(HWND, RECT, RECT, bool, i32)> = vec![];
+    for h in hs {
+        let r = rect_in_parent(h);
+        let (pad, th) = (6 * dpi_of(h) / 96, head_px(h));
+        let open = r.bottom - r.top > th + 2;
+        let rolled = app(|a| win_index(a, h).and_then(|wi| a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| d.rolled))).flatten().unwrap_or(false);
+        let nw = scale_cells(r.right - r.left, 2 * pad, fw);
+        let full = app(|a| win_index(a, h).map(|wi| a.wins[wi].full_h)).flatten().unwrap_or(r.bottom - r.top);
+        let nfull = scale_cells(full, th + 2 * pad, fh);
+        let nh = if rolled && !open { r.bottom - r.top } else { scale_cells(r.bottom - r.top, th + 2 * pad, fh) };
+        items.push((h, r, RECT { left: r.left, top: r.top, right: r.left + nw, bottom: r.top + nh }, rolled && !open, nfull));
+    }
+    // Push along: a bound that was beside or below another keeps its gap to it.
+    let overlap = |a0: i32, a1: i32, b0: i32, b1: i32| a0 < b1 && b0 < a1;
+    for _ in 0..items.len().max(1) {
+        let mut moved = false;
+        for i in 0..items.len() {
+            for j in 0..items.len() {
+                if i == j || items[j].3 {
+                    continue;
+                }
+                let (oi, oj) = (items[i].1, items[j].1);
+                let ni = items[i].2;
+                // j below i
+                if oj.top >= oi.bottom - 2 && overlap(oi.left, oi.right, oj.left, oj.right) {
+                    let need = ni.bottom + (oj.top - oi.bottom).clamp(0, 24);
+                    if items[j].2.top < need {
+                        let d = need - items[j].2.top;
+                        items[j].2.top += d;
+                        items[j].2.bottom += d;
+                        moved = true;
+                    }
+                }
+                // j to the right of i
+                if oj.left >= oi.right - 2 && overlap(oi.top, oi.bottom, oj.top, oj.bottom) {
+                    let need = ni.right + (oj.left - oi.right).clamp(0, 24);
+                    if items[j].2.left < need {
+                        let d = need - items[j].2.left;
+                        items[j].2.left += d;
+                        items[j].2.right += d;
+                        moved = true;
+                    }
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    for (h, _, n, _, nfull) in items {
+        app(|a| {
+            if let Some(wi) = win_index(a, h) {
+                a.wins[wi].full_h = nfull;
+                let rest = a.wins[wi].rest;
+                if rest.right > rest.left {
+                    a.wins[wi].rest = RECT { left: n.left, top: n.top, right: n.right, bottom: n.top + (rest.bottom - rest.top) };
+                }
+            }
+        });
+        unsafe {
+            let _ = SetWindowPos(h, None, n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        round_corners(h);
+        invalidate(h);
+    }
+}
 /// Until when changes are Bounds' own doing (a rename from a bound), so they are mended, not restarted.
 static OWN_CHANGE_UNTIL: AtomicU64 = AtomicU64::new(0);
 
@@ -3515,7 +3885,7 @@ fn rehost_if_needed() {
     }
     let Some(host) = native::desktop_host() else { return };
     let cur = PARENT.with(|p| p.get());
-    if host == cur || cur.is_invalid() {
+    if host == cur {
         return;
     }
     log(&format!("desktop: the icons moved to {} ({:?}); moving the bounds there", class_of(host), host.0));
@@ -3611,6 +3981,69 @@ fn rescue_offscreen(hwnd: HWND) {
     save_all();
 }
 
+/// Loose icons as they were last seen for the current monitor set-up (what is written to its file).
+thread_local! { static LAST_ICONS: RefCell<Vec<(String, i32, i32)>> = const { RefCell::new(Vec::new()) }; }
+/// No remembering of icon places before this time (right after a start or a display change Explorer is still moving them).
+static ICONS_QUIET_UNTIL: AtomicU64 = AtomicU64::new(0);
+static ICON_TICK: AtomicU32 = AtomicU32::new(0);
+
+/// Every few seconds, while all is calm, remember where the loose icons are for these monitors.
+fn snapshot_loose_icons() {
+    if ICON_TICK.fetch_add(1, Ordering::Relaxed) % 10 != 0 || now_ms() < ICONS_QUIET_UNTIL.load(Ordering::Relaxed) || SAVE_PAUSED.load(Ordering::Relaxed) {
+        return;
+    }
+    if std::env::var_os("BOUNDS_TEST").is_some() || std::env::var_os("BOUNDS_MULTI").is_some() {
+        return;
+    }
+    let mons = PREV_MONS.with(|p| p.borrow().clone());
+    if mons.is_empty() || !layouts::same_geometry(&mons, &layouts::monitors()) {
+        return;
+    }
+    let mut now = native::visible_positions();
+    now.sort();
+    if now.is_empty() {
+        return;
+    }
+    if LAST_ICONS.with(|l| *l.borrow() != now) {
+        layouts::write_icons(&mons, &now);
+        LAST_ICONS.with(|l| *l.borrow_mut() = now);
+    }
+}
+
+/// Put the loose icons back where they were for the monitors that are here now (Windows moves them
+/// about when monitors come and go). Tried again a little later, as Explorer takes a while to settle.
+fn restore_loose_icons() {
+    let mons = PREV_MONS.with(|p| p.borrow().clone());
+    if mons.is_empty() || std::env::var_os("BOUNDS_TEST").is_some() || std::env::var_os("BOUNDS_MULTI").is_some() {
+        return;
+    }
+    let saved = layouts::read_icons(&mons);
+    if saved.is_empty() {
+        return;
+    }
+    let managed: HashSet<String> = LAST_ASSIGN.with(|l| l.borrow().keys().cloned().collect());
+    let n = native::restore_positions(&saved, &managed);
+    if n > 0 {
+        log(&format!("loose icons: {n} put back where they were for these monitors"));
+        OWN_CHANGE_UNTIL.store(now_ms() + 1500, Ordering::Relaxed);
+    }
+    // What is there now is what to remember (and wait a moment before remembering anything else).
+    LAST_ICONS.with(|l| *l.borrow_mut() = saved);
+    ICONS_QUIET_UNTIL.store(now_ms() + 8000, Ordering::Relaxed);
+}
+
+const T_ICONS: usize = 20;
+static ICONS_STEP: AtomicU32 = AtomicU32::new(0);
+
+/// Schedule putting the loose icons back: soon, and again once Explorer has finished.
+fn schedule_icon_restore() {
+    ICONS_QUIET_UNTIL.store(now_ms() + 10_000, Ordering::Relaxed);
+    ICONS_STEP.store(0, Ordering::Relaxed);
+    unsafe {
+        SetTimer(Some(CTL.with(|c| c.get())), T_ICONS, 2500, None);
+    }
+}
+
 fn guard_tick() {
     rehost_if_needed();
     if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {
@@ -3619,6 +4052,7 @@ fn guard_tick() {
     if app(|a| a.wins.iter().any(|w| w.drag.is_some() || w.edit.is_some() || w.marquee.is_some())).unwrap_or(true) {
         return;
     }
+    snapshot_loose_icons();
     // Bounds that rolled (or were left) out of reach.
     let settled: Vec<HWND> = app(|a| a.wins.iter().filter(|w| w.reveal == 0.0 && w.reveal_to == 0.0).map(|w| w.hwnd).collect()).unwrap_or_default();
     for h in settled {
@@ -3630,14 +4064,26 @@ fn guard_tick() {
     let (cx, cy) = native::spacing_fresh();
     let key = ((cx as u64) << 32) | cy as u64;
     let prev = LAST_SPACING.swap(key, Ordering::Relaxed);
+    let nd = native::dpi().max(1);
+    let prev_nd = LAST_ND.swap(nd, Ordering::Relaxed);
     if prev != 0 && prev != key {
         let px = desktop_icon_px();
-        let old_cy = (prev & 0xFFFF_FFFF) as i32;
+        let (old_cx, old_cy) = ((prev >> 32) as i32, (prev & 0xFFFF_FFFF) as i32);
         app(|a| {
             // The saved setting may lag behind; follow the spacing's change if it did not move.
             a.icon_px = if px != a.icon_px { px } else { (a.icon_px * cy / old_cy.max(1)).clamp(16, 256) };
         });
+        // A bound is a number of icon cells: it grows and shrinks with the cell. (Measured at 96 dpi, so a
+        // change of display scale, which the bounds follow on their own, is not counted twice.)
+        let prev_nd = if prev_nd > 0 { prev_nd } else { nd };
+        let fw = (cx as f32 * 96.0 / nd as f32) / (old_cx.max(1) as f32 * 96.0 / prev_nd as f32);
+        let fh = (cy as f32 * 96.0 / nd as f32) / (old_cy.max(1) as f32 * 96.0 / prev_nd as f32);
+        if (fw - 1.0).abs() > 0.025 || (fh - 1.0).abs() > 0.025 {
+            log(&format!("icon size changed: cell {old_cx}x{old_cy} -> {cx}x{cy}; bounds scale by {fw:.2} x {fh:.2}"));
+            rescale_windows(fw, fh);
+        }
         refresh_display_metrics();
+        save_all();
         return;
     }
     // Icons that should be out of sight.
@@ -4234,8 +4680,8 @@ fn replace_bounds(new: Vec<BoundData>) {
 fn restore_layout(id: &str) -> bool {
     let Some(mut l) = layouts::read(id) else { return false };
     let mons = layouts::monitors();
-    let same = l.meta.signature == layouts::signature(&mons);
-    layouts::remap(&mut l.bounds, &l.meta, &mons);
+    let same = l.meta.mons.is_empty() && l.meta.signature == layouts::signature(&mons) || layouts::same_geometry(&l.meta.mons, &mons);
+    layouts::remap(&mut l.bounds, &l.meta, &mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
     replace_bounds(l.bounds);
     if same {
         native::place_many(&l.icons); // loose icons only line up when the monitors are the same
@@ -4259,63 +4705,154 @@ fn autosave_if_due() {
 }
 
 /// Monitors were plugged, unplugged or rearranged: switch to the layout remembered for this set.
+/// While set, nothing is saved: the monitors are changing and what Windows does on the way must not
+/// overwrite the layout that belongs to the old (or the new) set-up.
+static SAVE_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Bounds that no longer touch any monitor are put on the primary one; the rest are left alone.
+fn keep_on_monitors(data: &mut [BoundData], mons: &[layouts::Mon]) {
+    let (ox, oy) = layouts::virtual_origin(mons);
+    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()).cloned() else { return };
+    let mut n = 0;
+    for d in data.iter_mut() {
+        let (cx, cy) = (d.x + ox + d.w / 2, d.y + oy + 20);
+        let on = mons.iter().any(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom);
+        if !on {
+            d.x = primary.rect.left + 60 + n * 30 - ox;
+            d.y = primary.rect.top + 60 + n * 30 - oy;
+            n += 1;
+        }
+    }
+}
+
+thread_local! {
+    /// Where every bound was when the layout was worked out from another monitor set-up (until the person changes one).
+    static DERIVED_BASE: RefCell<Option<Vec<(u32, i32, i32, i32, i32, bool)>>> = const { RefCell::new(None) };
+}
+
+fn layout_fingerprint(data: &[BoundData]) -> Vec<(u32, i32, i32, i32, i32, bool)> {
+    data.iter().map(|d| (d.id, d.x, d.y, d.w, d.h, d.rolled)).collect()
+}
+
+/// The same layout, give or take the pixel or two a window gets rounded by.
+fn same_fingerprint(a: &[(u32, i32, i32, i32, i32, bool)], b: &[(u32, i32, i32, i32, i32, bool)]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(p, q)| p.0 == q.0 && p.5 == q.5 && (p.1 - q.1).abs() <= 3 && (p.2 - q.2).abs() <= 3 && (p.3 - q.3).abs() <= 3 && (p.4 - q.4).abs() <= 3)
+}
+
+/// What each bound needs beyond its window, in pixels: (decoration each side, decoration above, title bar height).
+fn deco_of() -> impl Fn(&BoundData) -> (i32, i32, i32) {
+    let themes = theme::load_all();
+    move |d: &BoundData| {
+        let dpi = if d.dpi > 0 { d.dpi } else { 96 };
+        match themes.iter().find(|t| t.id == d.theme) {
+            Some(t) => {
+                let hang = !t.top_image.is_empty() || !t.top_image_alt.is_empty();
+                (if hang { t.top_side * dpi / 96 } else { 0 }, if hang { t.top_over.min(t.top_height) * dpi / 96 } else { 0 }, t.header_h * dpi / 96)
+            }
+            None => (0, 0, theme::DEFAULT_HEADER_H * dpi / 96),
+        }
+    }
+}
+
+/// The bounds for a monitor set-up: the layout remembered for exactly it; else the remembered one
+/// for the most similar set-up, carried over (and the bounds file's own, if it says what it was for).
+fn layout_for(mons: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
+    let (mut d, how) = layout_for_raw(mons, current);
+    adapt_to_icon_cell(&mut d, mons);
+    (d, how)
+}
+
+/// Bounds saved at another desktop icon size: the same number of icons across and down at this one, and
+/// the arrangement tidied if that made them overlap.
+fn adapt_to_icon_cell(data: &mut [BoundData], mons: &[layouts::Mon]) {
+    let cell = cell96();
+    let themes = theme::load_all();
+    let mut any = false;
+    for d in data.iter_mut() {
+        if d.cell_w > 0 && d.cell_h > 0 && (d.cell_w, d.cell_h) != cell {
+            let dpi = if d.dpi > 0 { d.dpi } else { 96 };
+            let (fw, fh) = (cell.0 as f32 / d.cell_w as f32, cell.1 as f32 / d.cell_h as f32);
+            // (Explorer's icon spacing differs by a pixel or two from one resolution to another: that is not a new icon size.)
+            if (fw - 1.0).abs() > 0.03 || (fh - 1.0).abs() > 0.03 {
+                let (pad, th) = (6 * dpi / 96, themes.iter().find(|t| t.id == d.theme).map(|t| t.header_h).unwrap_or(theme::DEFAULT_HEADER_H) * dpi / 96);
+                d.w = scale_cells(d.w, 2 * pad, fw);
+                d.h = scale_cells(d.h, th + 2 * pad, fh);
+                any = true;
+            }
+            d.cell_w = cell.0;
+            d.cell_h = cell.1;
+        }
+    }
+    if any && !RES_UNIFORM.load(Ordering::Relaxed) {
+        layouts::tidy(data, mons, &deco_of());
+    }
+}
+
+fn layout_for_raw(mons: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
+    if let Some((d, derived)) = layouts::read_config_flagged(mons) {
+        // (A layout that was only ever worked out from another set-up stays marked so until the person changes it.)
+        DERIVED_BASE.with(|b| *b.borrow_mut() = derived.then(|| layout_fingerprint(&d)));
+        return (d, "remembered for these monitors");
+    }
+    let text = model::load_text().unwrap_or_default();
+    let header = layouts::header_mons(&text);
+    let also = (!header.is_empty()).then(|| layouts::Config { mons: header, bounds: current.clone(), derived: text.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1") });
+    if let Some((om, mut od)) = layouts::closest_config(mons, also) {
+        layouts::fit(&mut od, &om, layouts::virtual_origin(&om), mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
+        keep_on_monitors(&mut od, mons);
+        DERIVED_BASE.with(|b| *b.borrow_mut() = Some(layout_fingerprint(&od)));
+        return (od, "carried over from a similar set-up");
+    }
+    DERIVED_BASE.with(|b| *b.borrow_mut() = None);
+    (current, "as saved")
+}
+
 fn on_display_change() {
+    SAVE_PAUSED.store(true, Ordering::Relaxed);
+    on_display_change_inner();
+    SAVE_PAUSED.store(false, Ordering::Relaxed);
+    save_all();
+}
+
+fn on_display_change_inner() {
     let snap = DISPLAY_SNAP.lock().ok().and_then(|mut s| s.take());
     let mons = layouts::monitors();
-    let sig = layouts::signature(&mons);
-    let old_sig = CUR_SIG.with(|c| c.borrow().clone());
+    let key = layouts::geom_key(&mons);
+    let old_key = CUR_SIG.with(|c| c.borrow().clone());
+    let old_mons = PREV_MONS.with(|p| p.borrow().clone());
     // The bounds as the person left them, before Windows touched anything.
     if let Some(before) = snap {
         app(|a| a.data = before.clone());
-        if sig != old_sig && !old_sig.is_empty() {
-            // Keep the layout of the old resolution exactly, so coming back puts every bound back where it was.
-            layouts::write_config(&old_sig, &before);
+        if key != old_key && !old_mons.is_empty() {
+            // Keep the layout of the old set-up exactly, so coming back puts every bound back where it was.
+            let derived = DERIVED_BASE.with(|d| d.borrow().as_ref().is_some_and(|b| same_fingerprint(b, &layout_fingerprint(&before))));
+            layouts::write_config(&old_mons, &before, derived);
         }
     }
-    let known = if sig != old_sig { layouts::read_config(&sig) } else { None };
+    let changed = key != old_key;
     let before = app(|a| a.data.clone()).unwrap_or_default();
-    let changed = CUR_SIG.with(|c| {
-        let mut c = c.borrow_mut();
-        if *c == sig {
-            false
-        } else {
-            *c = sig.clone();
-            true
-        }
-    });
+    if changed {
+        CUR_SIG.with(|c| *c.borrow_mut() = key.clone());
+        PREV_MONS.with(|p| *p.borrow_mut() = mons.clone());
+    }
     refresh_display_metrics();
     if !changed {
-        save_all();
         return;
     }
     // (The rescaling above may have changed the data: go on from what it was.)
     app(|a| a.data = before.clone());
-    log(&format!("display change -> {sig}"));
-    let old = PREV_MONS.with(|p| std::mem::replace(&mut *p.borrow_mut(), mons.clone()));
-    if let Some(bounds) = known {
-        replace_bounds(bounds);
-    } else {
-        // Never seen this set-up: each bound keeps its place and proportion on its monitor
-        // (a new resolution resizes the bound, not what is in it), and stays on a monitor.
-        let (ox, oy) = layouts::virtual_origin(&mons);
-        let old_origin = layouts::virtual_origin(&old);
-        let primary = mons.iter().find(|m| m.primary).cloned();
-        app(|a| {
-            layouts::fit(&mut a.data, &old, old_origin, &mons);
-            for d in a.data.iter_mut() {
-                let (cx, cy) = (d.x + ox + d.w / 2, d.y + oy + 20);
-                let on = mons.iter().any(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom);
-                if !on {
-                    if let Some(p) = &primary {
-                        d.x = p.rect.left + 60 - ox;
-                        d.y = p.rect.top + 60 - oy;
-                    }
-                }
-            }
-        });
-        replace_bounds(app(|a| a.data.clone()).unwrap_or_default());
-    }
-    save_all();
+    let (mut data, how) = layout_for(&mons, before);
+    keep_on_monitors(&mut data, &mons);
+    log(&format!("display change -> {key}: {how}"));
+    // (A layout worked out from another set-up stays "derived" only if it is left as it was: note it as it is now.)
+    DERIVED_BASE.with(|d| {
+        let mut d = d.borrow_mut();
+        if d.is_some() {
+            *d = Some(layout_fingerprint(&data));
+        }
+    });
+    replace_bounds(data);
+    schedule_icon_restore();
 }
 
 fn open_path(p: &std::path::Path) {
@@ -4595,7 +5132,14 @@ fn run_commands() {
 
 // ---------------------------------------------------------------- layout preview (all displays)
 
-thread_local! { static PREVIEW: RefCell<Option<(HWND, HBITMAP, i32, i32)>> = const { RefCell::new(None) }; static PREVIEW_T0: Cell<u64> = const { Cell::new(0) }; }
+thread_local! {
+    static PREVIEW: RefCell<Option<(HWND, HBITMAP, i32, i32)>> = const { RefCell::new(None) };
+    static PREVIEW_T0: Cell<u64> = const { Cell::new(0) };
+    /// Where each part of the picture goes (in the preview window): (destination, source in the picture).
+    static PREVIEW_MAP: RefCell<Vec<(RECT, RECT)>> = const { RefCell::new(Vec::new()) };
+    /// A line about the preview being only an approximation, if it is.
+    static PREVIEW_NOTE: RefCell<String> = const { RefCell::new(String::new()) };
+}
 const T_PREVIEW: usize = 12;
 
 unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -4607,13 +5151,16 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let cr = client(hwnd);
                 fill(dc, &cr, rgb(0, 0, 0));
                 PREVIEW.with(|p| {
-                    if let Some((_, bmp, bw, bh)) = *p.borrow() {
-                        // The picture is the whole desktop, so stretching it over the whole
-                        // virtual screen puts each monitor's part on that monitor.
+                    if let Some((_, bmp, _, _)) = *p.borrow() {
+                        // Each monitor shows the part of the picture that was its own (a single-screen layout, or
+                        // the main screen of a dual one, goes on the main display); a monitor with nothing saved
+                        // for it stays black.
                         let mem = CreateCompatibleDC(Some(dc));
                         let old = SelectObject(mem, bmp.into());
                         SetStretchBltMode(dc, HALFTONE);
-                        let _ = StretchBlt(dc, 0, 0, cr.right, cr.bottom, Some(mem), 0, 0, bw, bh, SRCCOPY);
+                        for (d, s) in PREVIEW_MAP.with(|m| m.borrow().clone()) {
+                            let _ = StretchBlt(dc, d.left, d.top, d.right - d.left, d.bottom - d.top, Some(mem), s.left, s.top, s.right - s.left, s.bottom - s.top, SRCCOPY);
+                        }
                         SelectObject(mem, old);
                         let _ = DeleteDC(mem);
                     }
@@ -4633,6 +5180,17 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     SelectObject(dc, tf.into());
                     let mut tr = hr;
                     text_at(dc, "Click or press Esc to close", &mut tr, DT_SINGLELINE | DT_VCENTER | DT_CENTER, rgb(255, 255, 255), false);
+                    // A layout for another resolution or scale: say that Bounds will have to fit it.
+                    let note = PREVIEW_NOTE.with(|n| n.borrow().clone());
+                    if !note.is_empty() {
+                        let nh = 64 * dpi / 96;
+                        let nw = (pm.rect.right - pm.rect.left).min(760 * dpi / 96);
+                        let nx = pm.rect.left - ox + ((pm.rect.right - pm.rect.left) - nw) / 2;
+                        let nr = RECT { left: nx, top: y - nh - 14 * dpi / 96, right: nx + nw, bottom: y - 14 * dpi / 96 };
+                        icons::fill_alpha(dc, &nr, rgb(40, 30, 0), 215);
+                        let mut nt = RECT { left: nr.left + 14 * dpi / 96, top: nr.top, right: nr.right - 14 * dpi / 96, bottom: nr.bottom };
+                        text_at(dc, &note, &mut nt, DT_WORDBREAK | DT_VCENTER | DT_CENTER | DT_NOPREFIX, rgb(255, 224, 140), false);
+                    }
                 }
                 let _ = EndPaint(hwnd, &ps);
             }
@@ -4671,6 +5229,37 @@ fn show_preview(id: &str) {
     let mons = layouts::monitors();
     let (ox, oy) = layouts::virtual_origin(&mons);
     let (vw, vh) = (mons.iter().map(|m| m.rect.right).max().unwrap_or(0) - ox, mons.iter().map(|m| m.rect.bottom).max().unwrap_or(0) - oy);
+    // Which part of the picture goes where.
+    let meta = layouts::list().into_iter().find(|m| m.id == id);
+    let mut map: Vec<(RECT, RECT)> = vec![];
+    let mut note = String::new();
+    match meta.as_ref().filter(|m| !m.mons.is_empty()) {
+        Some(m) => {
+            let (sox, soy) = m.origin;
+            for (n, s) in layouts::preview_pairs(&m.mons, &mons) {
+                // The saved monitor's part of the picture, fitted into this monitor (nothing is stretched out of shape).
+                let src = RECT { left: s.rect.left - sox, top: s.rect.top - soy, right: s.rect.right - sox, bottom: s.rect.bottom - soy };
+                let (sw, sh) = ((src.right - src.left).max(1) as f32, (src.bottom - src.top).max(1) as f32);
+                let (dw, dh) = ((n.rect.right - n.rect.left) as f32, (n.rect.bottom - n.rect.top) as f32);
+                let k = (dw / sw).min(dh / sh);
+                let (w_, h_) = ((sw * k) as i32, (sh * k) as i32);
+                let dl = n.rect.left - ox + ((dw as i32) - w_) / 2;
+                let dt = n.rect.top - oy + ((dh as i32) - h_) / 2;
+                map.push((RECT { left: dl, top: dt, right: dl + w_, bottom: dt + h_ }, src));
+            }
+            if layouts::preview_differs(&m.mons, &mons) {
+                let desc = |v: &[layouts::Mon]| v.iter().map(|x| format!("{} × {} at {}%", x.rect.right - x.rect.left, x.rect.bottom - x.rect.top, x.dpi * 100 / 96)).collect::<Vec<_>>().join(" + ");
+                note = format!("This layout was saved for {}. Yours is {}, so Bounds fits it to your display: it can look different from this picture.", desc(&m.mons), desc(&mons));
+            }
+        }
+        None => {
+            // An older layout that does not say what it was for: the whole picture over the whole desktop, as before.
+            map.push((RECT { left: 0, top: 0, right: vw, bottom: vh }, RECT { left: 0, top: 0, right: bw, bottom: bh }));
+        }
+    }
+    log(&format!("preview {id}: {} monitor(s) shown: {}; {}", map.len(), map.iter().map(|(d, s)| format!("picture {},{} {}x{} -> screen {},{} {}x{}", s.left, s.top, s.right - s.left, s.bottom - s.top, d.left + ox, d.top + oy, d.right - d.left, d.bottom - d.top)).collect::<Vec<_>>().join(" | "), if note.is_empty() { "no disclaimer".to_string() } else { format!("disclaimer: {note}") }));
+    PREVIEW_MAP.with(|p| *p.borrow_mut() = map);
+    PREVIEW_NOTE.with(|p| *p.borrow_mut() = note);
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("BoundsPreview"), w!("Layout preview"), WS_POPUP | WS_VISIBLE, ox, oy, vw, vh, None, None, Some(hinst), None).unwrap_or_default();
@@ -5761,6 +6350,9 @@ static MENU_LOOK_SET: AtomicBool = AtomicBool::new(false);
 /// Read settings.ini into the live switches (at start, and when the settings window changes it).
 /// How the right-click menus and the Create menu look: 0 follow Windows, 1 light, 2 dark.
 static MENU_MODE: AtomicU32 = AtomicU32::new(0);
+/// A new resolution: false = best fit (sizes kept in icon cells, edges kept, no overlaps); true = scale
+/// the whole arrangement with the resolution.
+static RES_UNIFORM: AtomicBool = AtomicBool::new(false);
 
 /// Are Windows' apps set to the dark look?
 fn windows_apps_dark() -> bool {
@@ -5804,6 +6396,7 @@ fn apply_settings() {
         apply_menu_look();
     }
     BAND_MODE.store(st.create_buttons, Ordering::Relaxed);
+    RES_UNIFORM.store(st.resolution_scale == 1, Ordering::Relaxed);
     MAX_AUTOSAVES.store(st.max_autosaves, Ordering::Relaxed);
     AUTO_UPDATE.store(st.auto_update, Ordering::Relaxed);
     AUTOSAVE.store(st.autosave, Ordering::Relaxed);
@@ -7573,6 +8166,27 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             guard_tick();
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == T_TABANIM => {
+            let now = now_ms();
+            let running: Vec<isize> = TAB_ANIM.with(|m| m.borrow().iter().filter(|(_, e)| e.3 != 0 && now.saturating_sub(e.3) < TAB_ANIM_LEN.load(Ordering::Relaxed) + 30).map(|(h, _)| *h).collect());
+            for h in &running {
+                invalidate(HWND(*h as *mut c_void));
+            }
+            if running.is_empty() {
+                unsafe { let _ = KillTimer(Some(hwnd), T_TABANIM); }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_ICONS => {
+            restore_loose_icons();
+            let step = ICONS_STEP.fetch_add(1, Ordering::Relaxed);
+            if step >= 2 {
+                unsafe { let _ = KillTimer(Some(hwnd), T_ICONS); }
+            } else {
+                unsafe { SetTimer(Some(hwnd), T_ICONS, 5000, None) };
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == T_TWEEN => {
             tween_tick();
             LRESULT(0)
@@ -7580,6 +8194,8 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_TIMER if wp.0 == T_FIRSTRUN => {
             unsafe { let _ = KillTimer(Some(hwnd), T_FIRSTRUN); }
             first_run_checks();
+            // At sign-in Windows may still be putting the icons where the monitors were before.
+            schedule_icon_restore();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_DIAG => {
@@ -7722,9 +8338,11 @@ fn system_fonts(dpi: u32) -> (HFONT, HFONT) {
         }
         let mut icon = LOGFONTW::default();
         let got = SystemParametersInfoForDpi(SPI_GETICONTITLELOGFONT.0, std::mem::size_of::<LOGFONTW>() as u32, Some(&mut icon as *mut _ as *mut c_void), 0, dpi).is_ok();
-        let label = if got { icon } else { ncm.lfMessageFont };
+        let mut label = if got { icon } else { ncm.lfMessageFont };
         let mut title = ncm.lfCaptionFont;
         title.lfWeight = 600;
+        title.lfQuality = ANTIALIASED_QUALITY;
+        label.lfQuality = ANTIALIASED_QUALITY;
         (CreateFontIndirectW(&title), CreateFontIndirectW(&label))
     }
 }
@@ -7860,6 +8478,10 @@ fn main() {
         }));
         let mut watchdog = std::env::current_exe().ok().and_then(|exe| std::process::Command::new(exe).args(["--watchdog", &std::process::id().to_string()]).creation_flags(0x0800_0008).spawn().ok());
 
+        // Started at sign-in, Bounds can be up before Explorer has made the desktop (then there is no
+        // window to put the bounds in) or while the displays are still being set up: wait for the
+        // desktop and its icons to exist and settle.
+        wait_for_desktop();
         let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
         let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
         // The bounds live in the window that holds the icons (Program Manager, or on older Windows
@@ -7892,6 +8514,9 @@ fn main() {
         CTL.with(|c| c.set(ctl));
         CTL_RAW.store(ctl.0 as isize, Ordering::Relaxed);
         apply_settings();
+        if let Some(ms) = std::env::var("BOUNDS_TAB_ANIM_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+            TAB_ANIM_LEN.store(ms, Ordering::Relaxed);
+        }
         TEST_INPUT.store(std::env::var_os("BOUNDS_TEST").is_some(), Ordering::Relaxed);
         SetTimer(Some(ctl), T_HOVER, 70, None);
         SetTimer(Some(ctl), T_FIRSTRUN, 2500, None);
@@ -7900,20 +8525,15 @@ fn main() {
 
         let (title_font, label_font) = system_fonts(dpi_of(ctl).max(96) as u32);
         let mons = layouts::monitors();
-        let sig = layouts::signature(&mons);
-        CUR_SIG.with(|c| *c.borrow_mut() = sig.clone());
+        CUR_SIG.with(|c| *c.borrow_mut() = layouts::geom_key(&mons));
         PREV_MONS.with(|p| *p.borrow_mut() = mons.clone());
-        let mut data = layouts::read_config(&sig).unwrap_or_else(model::load);
+        // The layout for the monitors that are here now: the one remembered for them, or the nearest
+        // remembered one carried over. (Never a reset to the corner: that destroyed layouts when the
+        // monitors were still being set up.)
+        let (mut data, how) = layout_for(&mons, model::load());
+        log(&format!("start: monitors {} -> bounds layout {how}", layouts::geom_key(&mons)));
         let next_id = data.iter().map(|d| d.id).max().unwrap_or(0) + 1;
-        // Keep saved positions on the desktop surface.
-        let mut pr = RECT::default();
-        let _ = GetClientRect(progman, &mut pr);
-        for d in data.iter_mut() {
-            if d.x > pr.right - 80 || d.x < -d.w + 80 || d.y < 0 || d.y > pr.bottom - 40 {
-                d.x = 60;
-                d.y = 60;
-            }
-        }
+        keep_on_monitors(&mut data, &mons);
         let leaders: Vec<u32> = data.iter().filter(|d| d.tab == 0 || !data.iter().any(|o| o.id == d.tab)).map(|d| d.id).collect();
         let mut data2 = data;
         for d in data2.iter_mut() {
@@ -7921,6 +8541,12 @@ fn main() {
                 d.tab = 0;
             }
         }
+        DERIVED_BASE.with(|d| {
+            let mut d = d.borrow_mut();
+            if d.is_some() {
+                *d = Some(layout_fingerprint(&data2));
+            }
+        });
         APP.with(|a| {
             *a.borrow_mut() = Some(App { data: data2, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], themes: theme::load_all(), max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
         });
@@ -7975,6 +8601,146 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 256 x 256 icon picture with only a 20 x 20 glyph in the middle (what the shell hands over for an
+    /// icon that only comes small), made into an icon.
+    fn small_glyph_icon() -> HICON {
+        unsafe {
+            let n = 256;
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut::<c_void>();
+            let screen = GetDC(None);
+            let color = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (n * n) as usize);
+            for y in 118..138 {
+                for x in 118..138 {
+                    px[(y * n + x) as usize] = 0xFF30_90E0;
+                }
+            }
+            let mask = CreateBitmap(n, n, 1, 1, None);
+            let ii = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+            let icon = CreateIconIndirect(&ii).unwrap();
+            let _ = DeleteObject(color.into());
+            let _ = DeleteObject(mask.into());
+            ReleaseDC(None, screen);
+            icon
+        }
+    }
+
+    /// Probe: are the pixels the shell's image list icons hand over already multiplied by their alpha?
+    #[test]
+    #[ignore]
+    fn probe_shell_icon_alpha() {
+        unsafe {
+            for path in ["C:\\Windows\\System32\\notepad.exe", "C:\\Windows\\explorer.exe", "C:\\Windows"] {
+                let wp = wide(path);
+                let mut sfi = SHFILEINFOW::default();
+                SHGetFileInfoW(PCWSTR(wp.as_ptr()), windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut sfi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX);
+                let il = SHGetImageList::<IImageList>(SHIL_EXTRALARGE as i32).unwrap();
+                let icon = il.GetIcon(sfi.iIcon, ILD_TRANSPARENT.0).unwrap();
+                let mut ii = ICONINFO::default();
+                GetIconInfo(icon, &mut ii).unwrap();
+                let mut bm = BITMAP::default();
+                GetObjectW(ii.hbmColor.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut BITMAP as *mut c_void));
+                let (sw, sh) = (bm.bmWidth, bm.bmHeight);
+                let screen = GetDC(None);
+                let mut bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -sh, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+                let mut buf = vec![0u32; (sw * sh) as usize];
+                GetDIBits(screen, ii.hbmColor, 0, sh as u32, Some(buf.as_mut_ptr() as *mut c_void), &mut bi, DIB_RGB_COLORS);
+                let (mut semi, mut over, mut zero_rgb_semi) = (0, 0, 0);
+                for p in &buf {
+                    let a = p >> 24;
+                    if a > 0 && a < 255 {
+                        semi += 1;
+                        let m = ((p >> 16) & 0xFF).max((p >> 8) & 0xFF).max(p & 0xFF);
+                        if m > a + 1 {
+                            over += 1;
+                        }
+                        if m == 0 {
+                            zero_rgb_semi += 1;
+                        }
+                    }
+                }
+                eprintln!("{path}: {sw}x{sh} semi-transparent {semi}, with a colour above its alpha (so NOT premultiplied) {over}, black {zero_rgb_semi}");
+            }
+        }
+    }
+
+    /// A 24 x 24 icon: a bright red disc whose outer ring is half see-through and blended with black, as the
+    /// shell leaves it after enlarging a small picture.
+    fn dark_rimmed_disc() -> HICON {
+        unsafe {
+            let n = 24;
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut::<c_void>();
+            let screen = GetDC(None);
+            let color = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (n * n) as usize);
+            let mut mask = vec![0xFFu8; (n * 4) as usize]; // 1 bit a pixel, rows padded to 16 bits: 24 px = 4 bytes
+            for y in 0..n {
+                for x in 0..n {
+                    let (dx, dy) = (x as f32 + 0.5 - 12.0, y as f32 + 0.5 - 12.0);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d <= 9.5 {
+                        px[(y * n + x) as usize] = if d > 8.5 { 0x8C30_0000 } else { 0xFFE0_2020 };
+                        mask[(y * 4 + x / 8) as usize] &= !(0x80 >> (x % 8)) as u8;
+                    }
+                }
+            }
+            let hm = CreateBitmap(n, n, 1, 1, Some(mask.as_ptr() as *const c_void));
+            let ii = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: hm, hbmColor: color };
+            let icon = CreateIconIndirect(&ii).unwrap();
+            let _ = DeleteObject(color.into());
+            let _ = DeleteObject(hm.into());
+            ReleaseDC(None, screen);
+            icon
+        }
+    }
+
+    #[test]
+    fn a_dark_rim_on_a_bright_icon_is_not_drawn() {
+        let out = icon_pm(dark_rimmed_disc(), 48).expect("icon pixels");
+        let mut worst = 255u32;
+        let mut seen = 0;
+        for p in out.iter() {
+            let a = p >> 24;
+            if a > 60 {
+                seen += 1;
+                // Back to straight colour: the red channel of a red disc must stay red all the way to the edge.
+                let r = (((p >> 16) & 0xFF) * 255 / a).min(255);
+                worst = worst.min(r);
+            }
+        }
+        assert!(seen > 500, "nothing drawn");
+        assert!(worst > 150, "an edge pixel is dark (red {worst} of 255)");
+    }
+
+    /// How much of a square picture the drawn (visible) part fills: its width.
+    fn drawn_width(px: &[u32], size: i32) -> i32 {
+        let (mut lo, mut hi) = (size, -1);
+        for y in 0..size {
+            for x in 0..size {
+                if px[(y * size + x) as usize] >> 24 > 100 {
+                    lo = lo.min(x);
+                    hi = hi.max(x);
+                }
+            }
+        }
+        if hi < 0 { 0 } else { hi - lo + 1 }
+    }
+
+    #[test]
+    fn an_icon_that_only_comes_small_is_enlarged_to_fill_its_place() {
+        let icon = small_glyph_icon();
+        let out = icon_pm(icon, 51).expect("icon pixels");
+        let w = drawn_width(&out, 51);
+        // 20 of 256 would be 4 pixels wide; enlarged, it fills most of the 51.
+        assert!(w >= 40, "the glyph is {w} px wide in 51");
+        if let Some(dir) = std::env::var_os("BOUNDS_DUMP_ICON") {
+            let bytes: Vec<u8> = out.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
+            let _ = std::fs::write(std::path::Path::new(&dir).join("icon_51.rgba"), bytes);
+        }
+    }
 
     fn r(l: i32, t: i32, rr: i32, b: i32) -> RECT {
         RECT { left: l, top: t, right: rr, bottom: b }

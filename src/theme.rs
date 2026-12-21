@@ -88,10 +88,10 @@ impl Theme {
         Theme {
             id: id.into(), name: name.into(), author: String::new(), builtin: false,
             body: 0x15171b, band: 0x1f2229, rule: 0x2f343d, text: 0xeceef1, dim: 0x8a909b, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x2f3540,
-            alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, outline_width: 1,
+            alpha: 228, shadow: true, band_on_hover: false, radius: DEFAULT_RADIUS, outline: false, outline_color: 0x2f343d, outline_width: 1,
             gradient: false, body2: 0x0b0c0e, gradient_horizontal: false,
             title_font: String::new(), title_size: 0, title_bold: true, label_font: String::new(), label_size: 0,
-            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: 28, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
+            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: DEFAULT_HEADER_H, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
             image: String::new(), image_fit: 0, image_opacity: 255, opac: [255; 10],
         }
     }
@@ -141,8 +141,10 @@ impl Theme {
             t.title_font = DEFAULT_TITLE_FONT.into();
             t.title_size = DEFAULT_TITLE_SIZE;
             t.title_bold = false;
-            // The larger title text needs a little more room in the bar.
-            t.header_h = t.header_h.max(DEFAULT_HEADER_H);
+            // Every skin shares one bar height and one corner roundness (the ones of the custom dark theme
+            // this was tuned on), so switching skins never changes how a bound is shaped.
+            t.header_h = DEFAULT_HEADER_H;
+            t.radius = DEFAULT_RADIUS;
         }
         v
     }
@@ -151,7 +153,9 @@ impl Theme {
 /// The title face and size every built-in skin uses.
 pub const DEFAULT_TITLE_FONT: &str = "Segoe UI Variable Display Semibold";
 pub const DEFAULT_TITLE_SIZE: i32 = 12;
-pub const DEFAULT_HEADER_H: i32 = 32;
+pub const DEFAULT_HEADER_H: i32 = 27;
+/// Corner roundness of every built-in skin.
+pub const DEFAULT_RADIUS: i32 = 4;
 
 /// The quick colours: a name and the base colour each gives a whole look from.
 pub const QUICK_COLOURS: [(&str, u32); 14] = [
@@ -505,6 +509,15 @@ mod tests {
         for (t, id) in b.iter().zip(BUILTIN_IDS.iter()) {
             assert_eq!(&t.id, id);
         }
+    }
+
+    #[test]
+    fn every_built_in_skin_shares_one_bar_height_and_roundness() {
+        for t in Theme::builtins() {
+            assert_eq!((t.header_h, t.radius), (DEFAULT_HEADER_H, DEFAULT_RADIUS), "{}", t.id);
+        }
+        let n = Theme::blank("New");
+        assert_eq!((n.header_h, n.radius), (27, 4));
     }
 
     #[test]

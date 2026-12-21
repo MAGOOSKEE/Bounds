@@ -230,6 +230,7 @@ fn settings_to_ui(ui: &SettingsWindow, st: &settings::Settings) {
     ui.set_tab_style(st.tab_style as i32);
     ui.set_titlebar(st.titlebar as i32);
     ui.set_menu_mode(st.menu_mode as i32);
+    ui.set_resolution_scale(st.resolution_scale as i32);
     ui.set_dblclick_hide(st.dblclick_hide);
     ui.set_autosave(st.autosave);
     ui.set_keep_autosaves(st.max_autosaves as i32);
@@ -745,6 +746,7 @@ fn main() {
             "tab_style" => { settings::update(|s| s.tab_style = v.clamp(0, 3) as u32); }
             "titlebar" => { settings::update(|s| s.titlebar = v.clamp(0, 2) as u32); }
             "menu_mode" => { settings::update(|s| s.menu_mode = v.clamp(0, 2) as u32); }
+            "resolution_scale" => { settings::update(|s| s.resolution_scale = v.clamp(0, 1) as u32); }
             _ => {}
         }
         ipc::send("reload-settings");
@@ -1016,8 +1018,11 @@ fn main() {
                 let cur = current.borrow().clone();
                 // Applying a theme leaves it as it is; only changes made in the editor are saved
                 // (a built-in theme that was changed is kept as a copy of its own).
-                let saved = cur.builtin || theme::load_all().iter().any(|t| t.id == cur.id);
-                if saved && theme_from_ui(&u, &cur).to_text() == cur.to_text() {
+                // What is on disk is what Bounds will load, so the editor is compared with that (not with the copy
+                // held here, which already has the changes made since the last Save).
+                let on_disk = theme::load_all().into_iter().find(|t| t.id == cur.id);
+                let unchanged = on_disk.as_ref().is_some_and(|d| theme_from_ui(&u, &cur).to_text() == d.to_text());
+                if unchanged {
                     ipc::send(&format!("theme-all\t{}", cur.id));
                     toast("Applied to all bounds.");
                 } else if let Some(t) = save(false) {

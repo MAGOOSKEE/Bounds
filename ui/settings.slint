@@ -1065,6 +1065,7 @@ export component SettingsWindow inherits Window {
     // General
     in-out property <int> create-buttons: 1;
     in-out property <int> menu-mode;
+    in-out property <int> resolution-scale;
     callback simple-open();
     in-out property <bool> start-with-windows;
     in-out property <bool> desktop-menu;
@@ -1715,6 +1716,20 @@ export component SettingsWindow inherits Window {
                         Divider { }
                         ToggleRow { label: "Keep bounds sized to whole icons when resizing"; hint: "Edges snap to full columns and rows of icons, down to a single column."; checked <=> root.snap-cells; toggled(v) => { root.setting-bool("snap_cells", v); } }
                     }
+                }
+                Card {
+                    height: 138px;
+                    Caption { x: 16px; y: 14px; text: "WHEN THE RESOLUTION CHANGES"; }
+                    HorizontalLayout {
+                        x: 16px;
+                        y: 42px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: start;
+                        Chip { text: "Best fit"; active: root.resolution-scale == 0; clicked => { root.resolution-scale = 0; root.setting-int("resolution_scale", 0); } }
+                        Chip { text: "Scale uniformly"; active: root.resolution-scale == 1; clicked => { root.resolution-scale = 1; root.setting-int("resolution_scale", 1); } }
+                    }
+                    Text { x: 16px; y: 86px; width: parent.width - 32px; text: root.resolution-scale == 0 ? "Bounds keep their size in icon cells and their edge (one on the taskbar stays on it), follow the desktop icon size, and are moved apart if they would overlap." : "Every bound keeps its relative place and is sized with the resolution, as if the whole arrangement were scaled."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
                 }
                 Card {
                     height: 138px;

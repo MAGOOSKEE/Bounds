@@ -3,6 +3,27 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.2.2
+- Tabs match the pictures on the Tabs and titlebars page: the segmented control has its own darker body and edge, the lit tab is a pill, and tab names are drawn on the whole title bar so a short bar never clips them (before, on a thin bar the names could be cut off). The lit tab slides to the one you choose.
+  <br><img src="docs/images/tabs-vs-settings.jpg" width="560" alt="Rounded, segmented and flat tabs: the pictures on the Tabs and titlebars page on the left, the real bound on the right.">
+  <br><img src="docs/images/tab-slide.jpg" width="560" alt="The lit tab sliding from the first tab to the third.">
+- Every built-in theme now has the title bar height (27) and corner roundness (4) of the custom dark theme this was tuned on, and so does a new theme.
+- Bounds against the left, right, top or bottom of the screen (the taskbar side included) stay against it, at the same distance, when the resolution or scale changes. Best fit never leaves bounds overlapping (a theme's decorative top counts), keeps them off the taskbar, and sets two bars that rest on the bottom side by side rather than lifting one.
+- A change of Windows display scale is treated like any other change of set-up: bounds grow or shrink with the scale, keep their arrangement, and the layout for the old scale is kept for the way back.
+  <br><img src="docs/images/scale-100-150-200.jpg" width="640" alt="The same layout on a 1920 x 1080 screen at 100%, 150% and 200% Windows scale: the bounds grow with the scale and the bars stay on the taskbar.">
+- A layout previewed on a different set-up is shown on the main display only (a one-screen layout, or the main screen of a dual one), and says so when the resolution or scale differs.
+  <br><img src="docs/images/layout-preview-note.jpg" width="560" alt="A preview of a 1080p layout on a larger screen, with the note that it can look different.">
+- Apply to all now always uses what is on screen: after a theme was saved once, further changes (made in the Simple Theme Editor, which keeps its changes in memory) were not saved first, so the bounds kept the old look until Bounds was restarted.
+- Icons that only come small (shown tiny in the middle of their cell) are enlarged to fill it. Enlarging is by pixels, so they stay crisp, with only the seam between two pixels smoothed; and the dark rim some small icons have (their edge blended with black) is no longer drawn.
+  <br><img src="docs/images/small-icon-enlarged.png" width="420" alt="A small glyph as 0.2.1 drew it (a few pixels) and as 0.2.2 draws it (filling the icon, crisp).">
+- Fixed: started at sign-in, Bounds could be up before Explorer had made the desktop, and then showed no bounds at all until it was restarted. It now waits for the desktop, its icons and the monitors to settle before it places anything.
+- Fixed: after a restart, with the monitors still being set up, every bound could be thrown to the top-left corner (and that was then saved). Bounds are never reset to a corner now; layouts with every bound on one spot, left by older versions, are ignored.
+- A set of monitors is recognised by where its monitors are, not by the names Windows gives them (which can swap round after a restart), so a saved layout is found again and applied exactly, and a layout restored from the Layout page puts the loose icons back too.
+- A monitor set-up Bounds has not seen before is fitted to from the most similar one you arranged yourself (best fit): bounds keep their monitor and their edge (one resting on the taskbar stays on it), keep their size in icon cells, follow the desktop icon size, and are moved apart if they would overlap; going back to a known set-up restores it to the pixel. Layout, in Settings, has a new choice, When the resolution changes: Best fit, or Scale uniformly, which keeps every bound's relative place and sizes it with the resolution.
+- The loose icons on the desktop are remembered for each set of monitors and put back after Windows shuffles them (it does that when monitors come and go, as a display profile switcher makes happen at every sign-in).
+- Bounds follow the desktop's icon size: change it (Ctrl and scroll on the desktop) and each bound keeps showing the same number of icons across and down, with the icons inside redrawn at the new size and bounds that grew pushing their neighbours along; one saved at another icon size is adjusted as it starts.
+- Tabs and the other rounded shapes are drawn with smooth edges, tab names and titles use smooth grey text, and tabs are spaced more evenly.
+
 ## 0.2.1
 - Bounds now always draws the icons in bounds itself (the mode where Explorer drew them is gone), so they look and behave the same on every version of Windows.
 - A selected icon shows its full name, wrapped. After you click empty desktop the highlight goes but the full name stays, until you click another icon (even one out on the desktop).
