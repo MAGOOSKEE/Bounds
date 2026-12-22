@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bounds_core::theme::{self, Theme};
-use bounds_core::{credits, integration, ipc, layouts, model, settings, update};
+use bounds_core::{credits, integration, ipc, layouts, model, settings, sort, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::LPARAM;
@@ -39,6 +39,42 @@ fn bound_rows() -> Vec<BoundRow> {
             BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder link" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, explore: d.explore, portal }
         })
         .collect()
+}
+
+/// The bounds a file type can be sent to, with names that tell same-named ones apart.
+fn sort_targets() -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = vec![];
+    for d in model::load().iter().filter(|d| d.portal.is_empty()) {
+        let mut name = d.title.clone();
+        let mut n = 1;
+        while out.iter().any(|(_, t)| *t == name) {
+            n += 1;
+            name = format!("{} ({n})", d.title);
+        }
+        out.push((d.id, name));
+    }
+    out
+}
+
+fn sort_to_ui(ui: &SettingsWindow) {
+    let targets = sort_targets();
+    let rules = sort::parse(&settings::load().sort_rules);
+    let index = |key: &str| rules.iter().find(|(k, _)| k == key).and_then(|(_, id)| targets.iter().position(|t| t.0 == *id)).map_or(0, |i| i as i32 + 1);
+    let names: Vec<SharedString> = std::iter::once("Leave on the desktop".into()).chain(targets.iter().map(|t| SharedString::from(t.1.as_str()))).collect();
+    let kinds: Vec<SortRow> = sort::KINDS.iter().map(|k| SortRow { key: k.key.into(), label: k.label.into(), hint: k.examples.into(), target: index(k.key) }).collect();
+    let custom: Vec<SortRow> = rules.iter().filter(|(k, _)| k.starts_with('.') && index(k) > 0).map(|(k, _)| SortRow { key: k.as_str().into(), label: k.as_str().into(), hint: SharedString::new(), target: index(k) }).collect();
+    let add: Vec<SharedString> = std::iter::once("Choose a bound".into()).chain(names.iter().skip(1).cloned()).collect();
+    ui.set_sort_add_targets(ModelRc::from(Rc::new(VecModel::from(add))));
+    ui.set_sort_targets(ModelRc::from(Rc::new(VecModel::from(names))));
+    ui.set_sort_rows(ModelRc::from(Rc::new(VecModel::from(kinds))));
+    ui.set_sort_custom(ModelRc::from(Rc::new(VecModel::from(custom))));
+}
+
+/// Send `key` to the bound at `index` of the list (0: back to leaving it on the desktop).
+fn sort_set(key: &str, index: i32) {
+    let bound = usize::try_from(index - 1).ok().and_then(|i| sort_targets().get(i).map(|t| t.0));
+    settings::update(|s| s.sort_rules = sort::set(&s.sort_rules, key, bound));
+    ipc::send("reload-settings");
 }
 
 fn layout_rows() -> Vec<LayoutRow> {
@@ -682,7 +718,7 @@ fn main() {
     // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes).
     let args: Vec<String> = std::env::args().collect();
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
-        ui.set_page(n.clamp(0, 16));
+        ui.set_page(n.clamp(0, 17));
     }
     ui.set_version(update::current_version().into());
     settings_to_ui(&ui, &st);
@@ -805,6 +841,33 @@ fn main() {
         ui.on_bound_delete(move |id| {
             if need() {
                 ipc::send(&format!("bound\t{id}\tdelete"));
+            }
+        });
+    }
+
+    // ---- sorting
+    sort_to_ui(&ui);
+    ui.on_sort_set(|key, index| sort_set(&key, index));
+    {
+        let toast = toast.clone();
+        ui.on_sort_add(move |typed, index| {
+            let Some(ending) = sort::file_ending(&typed) else {
+                toast("Type a file ending, such as .blend");
+                return false;
+            };
+            if index < 1 {
+                toast("Choose which bound it goes into");
+                return false;
+            }
+            sort_set(&ending, index);
+            true
+        });
+    }
+    {
+        let need = need_app.clone();
+        ui.on_sort_now(move || {
+            if need() {
+                ipc::send("sort-now");
             }
         });
     }
@@ -1351,10 +1414,14 @@ fn main() {
     let last: Rc<RefCell<(String, Vec<(String, String)>)>> = Rc::new(RefCell::new((String::new(), vec![])));
     let timer = Timer::default();
     {
+        let sorted = RefCell::new((settings::load().sort_rules, sort_targets()));
         let (weak, fm, lm, last) = (ui.as_weak(), bounds_model.clone(), layouts_model.clone(), last.clone());
         timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
-            if weak.upgrade().is_none() {
-                return;
+            let Some(ui) = weak.upgrade() else { return };
+            let now = (settings::load().sort_rules, sort_targets());
+            if *sorted.borrow() != now {
+                *sorted.borrow_mut() = now;
+                sort_to_ui(&ui);
             }
             let bounds_text = std::fs::read_to_string(model::data_dir().join("bounds.ini")).unwrap_or_default();
             let ids: Vec<(String, String)> = layouts::list().into_iter().map(|m| (m.id, m.name)).collect();

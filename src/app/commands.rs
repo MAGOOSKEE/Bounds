@@ -96,6 +96,7 @@ pub(crate) fn run_commands() {
             ["preview-layout", id] => show_preview(id),
             ["new-bound"] => add_bound(120, 120, 420, 300, None),
             ["reload-themes"] => refresh_themes(),
+            ["sort-now"] => sorting::sort_now(),
             ["theme-all", id] => {
                 app(|a| {
                     for d in a.data.iter_mut() {

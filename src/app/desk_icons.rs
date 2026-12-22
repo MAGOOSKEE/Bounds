@@ -787,6 +787,9 @@ pub(crate) fn delete_bound(id: u32) {
             let _ = DestroyWindow(h);
         }
     }
+    // A rule for a deleted bound must not pass to a later one given the same id.
+    let ids: Vec<u32> = app(|a| a.data.iter().map(|d| d.id).collect()).unwrap_or_default();
+    settings::update(|s| s.sort_rules = bounds_core::sort::keep(&s.sort_rules, &ids));
     reload_all();
     save_all();
 }

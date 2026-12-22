@@ -94,6 +94,16 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             add(menu, 8, w!("Explore folders in this bound"), explore);
         } else {
             add(menu, 5, w!("Sort icons by name"), false);
+            if let Ok(kinds) = CreatePopupMenu() {
+                let on = sorting::kinds_of(id);
+                for (i, kind) in bounds_core::sort::KINDS.iter().enumerate() {
+                    let n = wide(kind.label);
+                    add(kinds, 600 + i, PCWSTR(n.as_ptr()), on[i]);
+                }
+                let _ = AppendMenuW(kinds, MF_SEPARATOR, 0, PCWSTR::null());
+                add(kinds, 650, w!("Sort the desktop now"), false);
+                let _ = AppendMenuW(menu, MF_POPUP, kinds.0 as usize, w!("Put new items of these types here"));
+            }
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         add(menu, 6, w!("Create new tab"), false);
@@ -145,6 +155,8 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                     tear_off(hwnd, i);
                 }
             }
+            c if (600..620).contains(&c) => sorting::toggle_kind(id, (c - 600) as usize),
+            650 => sorting::sort_now(),
             c if (500..520).contains(&c) => {
                 // One colour sets the whole look of this bound (and its tabs).
                 if let Some((_, base)) = theme::QUICK_COLOURS.get((c - 500) as usize) {

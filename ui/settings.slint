@@ -14,6 +14,13 @@ export struct BoundRow {
     portal: bool,
 }
 
+export struct SortRow {
+    key: string,
+    label: string,
+    hint: string,
+    target: int,
+}
+
 export struct Person {
     login: string,
     avatar: image,
@@ -1181,7 +1188,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> page: 0;
     // The pages are gathered into seven groups: 0 Home, 1 Bounds, 2 Look, 3 Features, 4 Settings, 5 Updates, 6 About.
     pure function group-of(p: int) -> int {
-        return (p == 0 || p == 13) ? 0 : ((p == 1 || p == 2) ? 1 : ((p == 6 || p == 7 || p == 15 || p == 16) ? 2 : ((p >= 8 && p <= 11) ? 3 : (p == 12 ? 4 : ((p == 3 || p == 14) ? 5 : 6)))));
+        return (p == 0 || p == 13) ? 0 : ((p == 1 || p == 2) ? 1 : ((p == 6 || p == 7 || p == 15 || p == 16) ? 2 : (((p >= 8 && p <= 11) || p == 17) ? 3 : (p == 12 ? 4 : ((p == 3 || p == 14) ? 5 : 6)))));
     }
     property <int> group: root.group-of(root.page);
     // General
@@ -1347,6 +1354,14 @@ export component SettingsWindow inherits Window {
     callback bound-lock(int, bool);
     callback bound-explore(int, bool);
     callback bound-delete(int);
+    // Type sorting: where new desktop items go. Index 0 of the targets leaves them on the desktop.
+    in property <[string]> sort-targets;
+    in property <[string]> sort-add-targets;
+    in property <[SortRow]> sort-rows;
+    in property <[SortRow]> sort-custom;
+    callback sort-set(string, int);
+    callback sort-add(string, int) -> bool;
+    callback sort-now();
     callback layout-save(string);
     callback layout-restore(string);
     callback layout-rename(string, string);
@@ -1408,6 +1423,7 @@ export component SettingsWindow inherits Window {
         if root.group == 2: SubTab { text: "Theme editor"; active: root.page == 7; clicked => { root.page = 7; } }
         if root.group == 2: SubTab { text: "Simple editor"; active: root.page == 15; clicked => { root.page = 15; root.simple-open(); } }
         if root.group == 2: SubTab { text: "Tabs and titlebars"; active: root.page == 16; clicked => { root.page = 16; } }
+        if root.group == 3: SubTab { text: "Sorting"; active: root.page == 17; clicked => { root.page = 17; } }
         if root.group == 3: SubTab { text: "Folder links"; active: root.page == 8; clicked => { root.page = 8; } }
         if root.group == 3: SubTab { text: "Hide"; active: root.page == 9; clicked => { root.page = 9; } }
         if root.group == 3: SubTab { text: "Rollup"; active: root.page == 10; clicked => { root.page = 10; } }
@@ -1756,6 +1772,89 @@ export component SettingsWindow inherits Window {
                         padding-top: 14px;
                         SliderRow { label: "Roll speed (milliseconds)"; minimum: 40; maximum: 1000; value <=> root.roll-ms; released => { root.setting-int("roll_ms", Math.round(root.roll-ms)); } }
                     }
+                }
+            }
+        }
+
+        // Sorting
+        if root.page == 17: ScrollView {
+            x: 32px;
+            y: 28px;
+            width: parent.width - 32px;
+            height: parent.height - 56px;
+            VerticalLayout {
+                padding-right: 32px;
+                spacing: 14px;
+                alignment: start;
+                Page { height: 62px; title: "Sorting"; subtitle: "Choose a bound for a type of file, and new ones that reach your desktop go straight into it."; }
+                Card {
+                    height: kinds.preferred-height;
+                    kinds := VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        Caption { text: "By type"; }
+                        for r in root.sort-rows: HorizontalLayout {
+                            height: 34px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: r.label; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: r.hint; color: Theme.dim; font-size: 11px; overflow: elide; }
+                            }
+                            ComboBox {
+                                width: 220px;
+                                model: root.sort-targets;
+                                current-index: r.target;
+                                selected => { root.sort-set(r.key, self.current-index); }
+                            }
+                        }
+                    }
+                }
+                Card {
+                    height: others.preferred-height;
+                    others := VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        Caption { text: "Other file types"; }
+                        for r in root.sort-custom: HorizontalLayout {
+                            height: 34px;
+                            spacing: 12px;
+                            Text { text: r.label; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            ComboBox {
+                                width: 220px;
+                                model: root.sort-targets;
+                                current-index: r.target;
+                                selected => { root.sort-set(r.key, self.current-index); }
+                            }
+                            Chip { width: 90px; text: "Remove"; tone: Theme.danger; clicked => { root.sort-set(r.key, 0); } }
+                        }
+                        HorizontalLayout {
+                            height: 34px;
+                            spacing: 12px;
+                            ending := LineEdit { horizontal-stretch: 1; placeholder-text: "A file ending, such as .blend"; }
+                            into := ComboBox { width: 220px; model: root.sort-add-targets; current-index: 0; }
+                            Chip {
+                                width: 90px;
+                                text: "Add";
+                                active: true;
+                                clicked => { if (root.sort-add(ending.text, into.current-index)) { ending.text = ""; } }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Chip { width: 200px; text: "Sort the desktop now"; clicked => { root.sort-now(); } }
+                }
+                Tips {
+                    heading: "How sorting works";
+                    lines: [
+                        "Only items that arrive from now on are moved by themselves. Use Sort the desktop now for what is already there.",
+                        "Items already in a bound stay where they are, and one you drag out of a bound stays out.",
+                        "A file type you add here wins over the group it belongs to.",
+                        "You can also choose types from a bound's title bar menu.",
+                    ];
                 }
             }
         }

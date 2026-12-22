@@ -9,5 +9,6 @@ pub mod model;
 pub mod notice;
 pub mod settings;
 pub mod sha256;
+pub mod sort;
 pub mod theme;
 pub mod update;

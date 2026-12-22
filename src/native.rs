@@ -52,6 +52,15 @@ pub fn folder_flags() -> Option<u32> {
 fn set_folder_flags(mask: u32, value: u32) -> bool {
     unsafe { folder_view().map(|v| v.SetCurrentFolderFlags(mask, value).is_ok()).unwrap_or(false) }
 }
+/// Whether a name is being typed on the desktop (a new folder, or a rename).
+pub fn renaming() -> bool {
+    const LVM_GETEDITCONTROL: u32 = 0x1018;
+    let Some(lv) = listview() else { return false };
+    let mut edit = 0usize;
+    unsafe { SendMessageTimeoutW(lv, LVM_GETEDITCONTROL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 100, Some(&mut edit)) };
+    edit != 0
+}
+
 /// Hidden icons sit far to the right: Explorer clamps negative positions back onto the desktop.
 pub const OFFSCREEN: i32 = 30000;
 

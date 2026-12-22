@@ -22,6 +22,8 @@ mod updating;
 mod commands;
 #[path = "app/preview.rs"]
 mod preview;
+#[path = "app/sorting.rs"]
+mod sorting;
 #[path = "app/menus.rs"]
 mod menus;
 #[path = "app/band.rs"]
@@ -1621,12 +1623,20 @@ fn reload_all() {
                 d.items.retain(|p| desk.contains(&p.to_lowercase()));
             }
         }
+        // New arrivals go into the bound chosen for their kind.
+        let sorted = sorting::sort_new(a);
         for wi in 0..a.wins.len() {
             rebuild_win_items(a, wi);
         }
-        a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()
+        (a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), sorted)
     });
-    if let Some(hwnds) = hwnds {
+    if let Some((hwnds, (changed, waiting))) = hwnds {
+        if changed {
+            save_all();
+        }
+        if waiting {
+            unsafe { SetTimer(Some(CTL.with(|c| c.get())), T_RELOAD, 500, None) };
+        }
         native_layout(true);
         // Items just moved onto the desktop get placed once Explorer has shown them.
         let todo: Vec<(String, i32, i32, u8)> = PENDING_PLACE.with(|p| p.borrow_mut().drain(..).collect());

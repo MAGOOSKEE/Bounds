@@ -136,6 +136,7 @@ Windows 10 and 11. Not signed yet: if SmartScreen asks, choose **More info**, th
 - Resize to any size; bounds snap to whole icon cells and to screen edges and each other.
 - Roll a bound up into its title bar so it opens when you point at it, on the desktop, on the taskbar or at the top of the screen.
 - Stack bounds as tabs, and lock a bound so it can't be moved or changed by accident.
+- Sort by type: choose a bound for folders, documents, pictures and so on, or for any file ending, and new items on the desktop go straight into it.
 
 </details>
 
@@ -198,7 +199,7 @@ program in the install folder (also on the Start menu).
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
 | `bounds.exe --diagnose` | write a report of the desktop windows and where bounds can be drawn (for troubleshooting) |
-| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars) |
+| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars, 17 Sorting) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
 </details>

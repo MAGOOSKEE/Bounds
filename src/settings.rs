@@ -44,11 +44,13 @@ pub struct Settings {
     /// What bounds do when the resolution changes: 0 best fit (keep their size in icon cells, keep their
     /// edge, no overlaps), 1 scale uniformly (the same relative place, sized with the resolution).
     pub resolution_scale: u32,
+    /// Which bound each kind of new desktop item goes into (see `sort`); empty: they stay loose.
+    pub sort_rules: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0 }
+        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0, sort_rules: String::new() }
     }
 }
 
@@ -92,6 +94,7 @@ pub fn load() -> Settings {
             "tab_style" => s.tab_style = v.parse::<u32>().unwrap_or(3).min(3),
             "titlebar" => s.titlebar = v.parse::<u32>().unwrap_or(0).min(2),
             "menu_mode" => s.menu_mode = v.parse::<u32>().unwrap_or(0).min(2),
+            "sort_rules" => s.sort_rules = v.to_string(),
             "resolution_scale" => s.resolution_scale = v.parse::<u32>().unwrap_or(0).min(1),
             _ => {}
         }
@@ -101,8 +104,8 @@ pub fn load() -> Settings {
 
 pub fn save(s: &Settings) {
     let t = format!(
-        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\n",
-        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale
+        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\n",
+        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules
     );
     let _ = std::fs::write(path(), t);
 }
