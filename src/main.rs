@@ -1243,6 +1243,14 @@ fn present(hwnd: HWND) {
         update_flip(hwnd);
         sync_shape(hwnd);
         let cr = client(hwnd);
+        // A rolled-up bound that is open or on the move is drawn once at its full size.
+        if let Some(full) = full_picture_height(hwnd) {
+            present_full(hwnd, cr, full.max(cr.bottom));
+            deco_update(hwnd);
+            return;
+        }
+        PICTURE.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize)));
+        comp::unreveal(hwnd);
         let (w, h) = (cr.right, cr.bottom);
         let Some((m1, d1, bits)) = compose(hwnd, &cr) else { return };
         if use_comp() && comp::show(hwnd, std::slice::from_raw_parts(bits, (w * h) as usize), w, h) {
@@ -1255,6 +1263,72 @@ fn present(hwnd: HWND) {
         }
     }
     deco_update(hwnd);
+}
+
+/// The open height of a rolled-up bound that is opening, open or closing under the pointer (only where
+/// composition draws the bounds: elsewhere each frame is drawn as it comes).
+fn full_picture_height(hwnd: HWND) -> Option<i32> {
+    if !use_comp() {
+        return None;
+    }
+    app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let w = &a.wins[wi];
+        let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled);
+        (rolled && (w.reveal > 0.0 || w.reveal_to > 0.0)).then_some(w.full_h)
+    })
+    .flatten()
+}
+
+thread_local! {
+    /// The windows whose full open picture is up: (width, height) it was drawn at.
+    static PICTURE: RefCell<std::collections::HashMap<isize, (i32, i32)>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Is the picture on screen already good for the window's present size? Then a resize or a repaint
+/// request (every step of the motion causes both) must not draw it again.
+fn picture_current(hwnd: HWND) -> bool {
+    if full_picture_height(hwnd).is_none() {
+        return false;
+    }
+    let cr = client(hwnd);
+    PICTURE.with(|p| p.borrow().get(&(hwnd.0 as isize)).is_some_and(|&(w, h)| w == cr.right && cr.bottom <= h))
+}
+
+/// The radius of a bound's corners in pixels, as the picture draws them.
+fn corner_px(hwnd: HWND) -> i32 {
+    let radius = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let g = a.wins[wi].group;
+        a.data.iter().find(|d| d.id == g).map(|d| style_of(a, &d.theme).radius)
+    })
+    .flatten()
+    .unwrap_or(12);
+    radius * dpi_of(hwnd) / 96 / 2
+}
+
+/// Draw a bound at `full` height and show as much of it as its window is tall now. A drop-down's title
+/// bar, which sits on the bottom edge, goes up as a picture of its own so it can ride that edge.
+fn present_full(hwnd: HWND, cr: RECT, full: i32) {
+    unsafe {
+        let whole = RECT { left: 0, top: 0, right: cr.right, bottom: full };
+        let Some((m1, d1, bits)) = compose(hwnd, &whole) else { return };
+        let (w, h) = (whole.right, whole.bottom);
+        let px = std::slice::from_raw_parts(bits, (w * h) as usize);
+        let cell = native::spacing();
+        let title = app(|a| lay(hwnd, &whole, false, cell, a.icon_px).title_h).unwrap_or(0);
+        let bar = if is_flipped(hwnd) && h > title + 2 { title } else { 0 };
+        comp::unreveal(hwnd);
+        if bar > 0 {
+            comp::footer(hwnd, &px[((h - bar) * w) as usize..], w, bar);
+        }
+        comp::reveal(hwnd, w, cr.bottom, corner_px(hwnd), false);
+        if comp::show(hwnd, &px[..((h - bar) * w) as usize], w, h - bar) {
+            PICTURE.with(|p| p.borrow_mut().insert(hwnd.0 as isize, (w, h)));
+        }
+        let _ = DeleteDC(m1);
+        let _ = DeleteObject(d1.into());
+    }
 }
 
 fn rect_in_parent(hwnd: HWND) -> RECT {

@@ -212,7 +212,9 @@ pub(crate) fn paint(hwnd: HWND) {
         let _ = BeginPaint(hwnd, &mut ps);
         let _ = EndPaint(hwnd, &ps);
     }
-    present(hwnd);
+    if !picture_current(hwnd) {
+        present(hwnd);
+    }
 }
 
 /// Draw one bound into any device context (used for painting and for layout previews).

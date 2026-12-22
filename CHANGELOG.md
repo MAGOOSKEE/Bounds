@@ -16,6 +16,7 @@ them after an update. Keep each item to one plain sentence.
 - Fixed: refreshing the desktop made every bound vanish and every icon jump back for a second or more while Bounds restarted itself; the icons are now hidden again as Explorer moves them, with nothing restarted.
 - Fixed: applying themes with different title bar heights made bounds rolled up on the taskbar creep upwards and stay there.
 - Fixed: a command sent from the settings window in quick succession with another could be lost.
+- Rolled-up bounds open and close without the bottom edge lagging behind: the open bound is drawn once and uncovered by the graphics card as it moves.
 - Starting Bounds while it is already running opens the settings, and Settings has a new Put my icons back button.
 - Bounds is available as a Microsoft Store package, which the Store keeps up to date.
 

@@ -22,13 +22,17 @@ struct Comp {
 
 struct Win {
     _target: IDCompositionTarget,
+    /// The whole bound (its strength is set here); the pictures hang under it.
     visual: IDCompositionVisual,
+    body: IDCompositionVisual,
     fx: Option<IDCompositionEffectGroup>,
     surface: Option<IDCompositionSurface>,
     w: i32,
     h: i32,
     /// This bound's own strength (tab animations), times the whole-desktop fade.
     own: f32,
+    /// A second picture kept at the bottom edge while a drop-down opens (its title bar).
+    footer: Option<(IDCompositionVisual, IDCompositionSurface, i32, i32)>,
 }
 
 thread_local! {
@@ -77,6 +81,8 @@ pub fn show(hwnd: HWND, px: &[u32], w: i32, h: i32) -> bool {
         if fresh {
             let target = c.dev.CreateTargetForHwnd(hwnd, true).ok()?;
             let visual = c.dev.CreateVisual().ok()?;
+            let body = c.dev.CreateVisual().ok()?;
+            visual.AddVisual(&body, true, None::<&IDCompositionVisual>).ok()?;
             target.SetRoot(&visual).ok()?;
             let fx = c.dev.CreateEffectGroup().ok();
             let own = EARLY.with(|e| e.borrow_mut().remove(&key)).unwrap_or(1.0);
@@ -84,30 +90,113 @@ pub fn show(hwnd: HWND, px: &[u32], w: i32, h: i32) -> bool {
                 let _ = fx.SetOpacity2(FADE.with(|f| f.get()) * own);
                 let _ = visual.SetEffect(fx);
             }
-            WINS.with(|m| m.borrow_mut().insert(key, Win { _target: target, visual, fx, surface: None, w: 0, h: 0, own }));
+            WINS.with(|m| m.borrow_mut().insert(key, Win { _target: target, visual, body, fx, surface: None, w: 0, h: 0, own, footer: None }));
         }
         WINS.with(|m| {
             let mut m = m.borrow_mut();
             let win = m.get_mut(&key)?;
             if win.surface.is_none() || win.w != w || win.h != h {
                 let s = c.dev.CreateSurface(w as u32, h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED).ok()?;
-                win.visual.SetContent(&s).ok()?;
+                win.body.SetContent(&s).ok()?;
                 win.surface = Some(s);
                 win.w = w;
                 win.h = h;
             }
-            let s = win.surface.as_ref()?;
-            let mut off = POINT::default();
-            let tex: ID3D11Texture2D = s.BeginDraw(None, &mut off).ok()?;
-            let bx = D3D11_BOX { left: off.x as u32, top: off.y as u32, front: 0, right: (off.x + w) as u32, bottom: (off.y + h) as u32, back: 1 };
-            c.ctx.UpdateSubresource(&tex, 0, Some(&bx), px.as_ptr() as *const _, (w * 4) as u32, 0);
-            let _ = s.EndDraw();
-            Some(())
+            upload(c, win.surface.as_ref()?, px, w, h)
         })?;
         c.dev.Commit().ok()?;
         Some(())
     })
     .is_some()
+}
+
+unsafe fn upload(c: &Comp, s: &IDCompositionSurface, px: &[u32], w: i32, h: i32) -> Option<()> {
+    unsafe {
+        let mut off = POINT::default();
+        let tex: ID3D11Texture2D = s.BeginDraw(None, &mut off).ok()?;
+        let bx = D3D11_BOX { left: off.x as u32, top: off.y as u32, front: 0, right: (off.x + w) as u32, bottom: (off.y + h) as u32, back: 1 };
+        c.ctx.UpdateSubresource(&tex, 0, Some(&bx), px.as_ptr() as *const _, (w * 4) as u32, 0);
+        let _ = s.EndDraw();
+        Some(())
+    }
+}
+
+// Opening and closing a rolled-up bound: the picture is drawn once at the full open size, and while the
+// window grows or shrinks over it only a clip moves. Nothing is redrawn during the motion, so the edge
+// can never be seen waiting for its picture.
+
+/// Give (or replace) the title bar that stays on the bottom edge of an opening drop-down. Shown from the
+/// next `reveal`.
+pub fn footer(hwnd: HWND, px: &[u32], w: i32, h: i32) {
+    if w <= 0 || h <= 0 || px.len() < (w * h) as usize {
+        return;
+    }
+    with(|c| unsafe {
+        WINS.with(|m| {
+            let mut m = m.borrow_mut();
+            let win = m.get_mut(&(hwnd.0 as isize))?;
+            if !win.footer.as_ref().is_some_and(|(_, _, fw, fh)| (*fw, *fh) == (w, h)) {
+                drop_footer(win);
+                let v = c.dev.CreateVisual().ok()?;
+                let s = c.dev.CreateSurface(w as u32, h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED).ok()?;
+                v.SetContent(&s).ok()?;
+                win.visual.AddVisual(&v, true, &win.body).ok()?;
+                win.footer = Some((v, s, w, h));
+            }
+            upload(c, &win.footer.as_ref()?.1, px, w, h)
+        })
+    });
+}
+
+fn drop_footer(win: &mut Win) {
+    if let Some((v, ..)) = win.footer.take() {
+        unsafe {
+            let _ = win.visual.RemoveVisual(&v);
+        }
+    }
+}
+
+/// Show the picture down to `h` pixels of a `w` wide window, with `radius` bottom corners (a footer, if
+/// one was given, sits on the bottom edge instead). `now` puts it on screen at once; otherwise it goes
+/// with the next picture shown.
+pub fn reveal(hwnd: HWND, w: i32, h: i32, radius: i32, now: bool) {
+    with(|c| unsafe {
+        WINS.with(|m| {
+            let m = m.borrow();
+            let win = m.get(&(hwnd.0 as isize))?;
+            let clip = c.dev.CreateRectangleClip().ok()?;
+            let (bottom, round) = match &win.footer {
+                Some((v, _, _, fh)) => {
+                    let _ = v.SetOffsetY2((h - fh) as f32);
+                    (h - fh, 0)
+                }
+                None => (h, radius),
+            };
+            let _ = clip.SetLeft2(0.0);
+            let _ = clip.SetTop2(0.0);
+            let _ = clip.SetRight2(w as f32);
+            let _ = clip.SetBottom2(bottom as f32);
+            let r = round as f32;
+            let _ = clip.SetBottomLeftRadiusX2(r);
+            let _ = clip.SetBottomLeftRadiusY2(r);
+            let _ = clip.SetBottomRightRadiusX2(r);
+            let _ = clip.SetBottomRightRadiusY2(r);
+            win.body.SetClip(&clip).ok()
+        });
+        if now { c.dev.Commit().ok() } else { Some(()) }
+    });
+}
+
+/// Back to showing the picture as it is (takes effect with the next picture shown).
+pub fn unreveal(hwnd: HWND) {
+    WINS.with(|m| {
+        if let Some(win) = m.borrow_mut().get_mut(&(hwnd.0 as isize)) {
+            unsafe {
+                let _ = win.body.SetClip(None::<&IDCompositionClip>);
+            }
+            drop_footer(win);
+        }
+    });
 }
 
 /// Forget a window (it is being destroyed).

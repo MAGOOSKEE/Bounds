@@ -859,6 +859,8 @@ pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
             // Timers on windows inside Explorer's desktop are unreliable; the control window's are not.
             SetTimer(Some(CTL.with(|c| c.get())), T_ANIM, 15, None);
         }
+        // The whole open picture is put up before the window first grows over it.
+        present(hwnd);
     }
 }
 
@@ -907,11 +909,28 @@ pub(crate) fn reveal_step(hwnd: HWND) {
     })
     .flatten();
     let Some((x, y, w_, h, _done)) = step else { return };
-    unsafe {
-        let _ = SetWindowPos(hwnd, None, x, y, w_, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if full_picture_height(hwnd).is_some() {
+        // Only the clip and the window move. The clip leads when growing and follows when shrinking, so it
+        // is never the smaller of the two.
+        let growing = h > client(hwnd).bottom;
+        if growing {
+            comp::reveal(hwnd, w_, h, corner_px(hwnd), true);
+        }
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, x, y, w_, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if !growing {
+            comp::reveal(hwnd, w_, h, corner_px(hwnd), true);
+        }
+        round_corners(hwnd);
+        deco_follow(hwnd);
+    } else {
+        unsafe {
+            let _ = SetWindowPos(hwnd, None, x, y, w_, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        round_corners(hwnd);
+        present(hwnd);
     }
-    round_corners(hwnd);
-    present(hwnd);
 }
 
 pub(crate) fn cursor_in_window(hwnd: HWND) -> bool {

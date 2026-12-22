@@ -50,7 +50,9 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
             round_corners(hwnd);
-            invalidate(hwnd);
+            if !picture_current(hwnd) {
+                invalidate(hwnd);
+            }
             LRESULT(0)
         }
         WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {
