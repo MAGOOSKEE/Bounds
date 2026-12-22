@@ -24,7 +24,10 @@ if (-not $Publisher) {
 }
 
 if (-not $SkipBuild) {
-    cargo build --release
+    # Keep this PC's folder names, and so the user name in them, out of the programs.
+    $before = $env:CARGO_ENCODED_RUSTFLAGS
+    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~" + [char]31 + "--remap-path-prefix=$root=."
+    try { cargo build --release } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 }
 
@@ -38,6 +41,14 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item target\release\bounds.exe, target\release\bounds-settings.exe, target\release\bounds-recover.exe, LICENSE, THIRD-PARTY-NOTICES.md $stage
 Copy-Item msix\Assets (Join-Path $stage 'Assets') -Recurse
+
+# Refuse to package a program that still names the folder of the person building it.
+foreach ($exe in Get-ChildItem $stage -Filter *.exe) {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe.FullName))
+    if ($text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        throw "$($exe.Name) contains $env:USERPROFILE. Build it again without -SkipBuild."
+    }
+}
 
 $manifest = Get-Content msix\AppxManifest.xml.in -Raw
 $manifest = $manifest.Replace('@IDENTITY_NAME@', $IdentityName).Replace('@PUBLISHER@', $Publisher).Replace('@PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName).Replace('@VERSION@', $pkgVersion)
