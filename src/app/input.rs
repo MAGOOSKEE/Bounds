@@ -79,6 +79,8 @@ pub(crate) fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
 /// so demonstrations can be recorded without touching the real mouse.
 pub(crate) static DEMO_CURSOR: Mutex<Option<POINT>> = Mutex::new(None);
 pub(crate) const WM_DEMO_CURSOR: u32 = WM_APP + 50;
+/// Test copy (BOUNDS_MULTI): behave as if the graphics device had been taken away.
+pub(crate) const WM_TEST_LOSE_GRAPHICS: u32 = WM_APP + 61;
 
 pub(crate) fn cursor_pos() -> POINT {
     if let Ok(d) = DEMO_CURSOR.lock() {
@@ -658,9 +660,7 @@ pub(crate) const T_GLIDE: usize = 19;
 /// Icons that Bounds moved a good way slide there; this runs the frames.
 pub(crate) fn start_glide_timer() {
     if native::glides_active() {
-        unsafe {
-            SetTimer(Some(CTL.with(|c| c.get())), T_GLIDE, 15, None);
-        }
+        frame_clock::start(CTL.with(|c| c.get()), T_GLIDE);
     }
 }
 pub(crate) static REHIDE_STEP: AtomicU32 = AtomicU32::new(0);
@@ -747,6 +747,27 @@ pub(crate) fn rehide_tick(ctl: HWND) {
     if let Some(next) = [100u32, 200, 400, 700].get(step as usize) {
         unsafe {
             SetTimer(Some(ctl), T_REHIDE, *next, None);
+        }
+    }
+}
+
+/// A driver update or crash takes the graphics device away, and every picture drawn with it: a new
+/// device is made and the bounds are drawn again.
+pub(crate) fn redraw_if_graphics_lost() {
+    if !use_comp() || !comp::lost() {
+        return;
+    }
+    if !comp::reset() {
+        return; // no device to be had yet: the next look tries again
+    }
+    log("graphics: the device was lost; drawing the bounds again");
+    let hs: Vec<HWND> = app(|a| a.wins.iter().map(|w| w.hwnd).collect()).unwrap_or_default();
+    for h in hs {
+        present(h);
+        // A drop-down that stands open keeps its title bar as a second picture, which needs the
+        // first one in place.
+        if full_picture_height(h).is_some() {
+            present(h);
         }
     }
 }
@@ -863,6 +884,7 @@ pub(crate) fn schedule_icon_restore() {
 
 pub(crate) fn guard_tick() {
     rehost_if_needed();
+    redraw_if_graphics_lost();
     watch_icons();
     if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {
         return;
@@ -953,9 +975,7 @@ pub(crate) fn try_merge_tabs(hwnd: HWND) {
     // look like (with the dragged one's contents), so nothing has to fade or jump.
     let (from, to) = (rect_in_parent(hwnd), rect_in_parent(target));
     MERGE.with(|m| m.set(Some((hwnd, target, from, to, now_ms()))));
-    unsafe {
-        SetTimer(Some(CTL.with(|c| c.get())), T_TWEEN, 15, None);
-    }
+    frame_clock::start(CTL.with(|c| c.get()), T_TWEEN);
 }
 
 /// One frame of the tab animations.
@@ -985,9 +1005,7 @@ pub(crate) fn tween_tick() {
     }
     FADE_IN.with(|f| *f.borrow_mut() = left.clone());
     if left.is_empty() && MERGE.with(|m| m.get()).is_none() {
-        unsafe {
-            let _ = KillTimer(Some(CTL.with(|c| c.get())), T_TWEEN);
-        }
+        frame_clock::stop(T_TWEEN);
     }
 }
 
@@ -1115,9 +1133,7 @@ pub(crate) fn tear_off(hwnd: HWND, tab: usize) {
         if let Some(h) = made {
             set_window_opacity(h, 0.0);
             FADE_IN.with(|f| f.borrow_mut().push((h, now_ms())));
-            unsafe {
-                SetTimer(Some(CTL.with(|c| c.get())), T_TWEEN, 15, None);
-            }
+            frame_clock::start(CTL.with(|c| c.get()), T_TWEEN);
         }
         reload_all();
         save_all();

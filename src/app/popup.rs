@@ -145,7 +145,7 @@ pub(crate) fn pop_close() {
     POP_FADE.with(|f| f.set(0));
     POP_STATE.with(|s| s.set(0));
     unsafe {
-        let _ = KillTimer(Some(ctl), T_FADE);
+        frame_clock::stop(T_FADE);
         let _ = KillTimer(Some(ctl), T_POP);
         let _ = KillTimer(Some(ctl), T_EVAL);
         let p = POP.with(|p| p.replace(HWND::default()));
@@ -241,21 +241,20 @@ pub(crate) fn start_fade(returnable: bool) {
     let ctl = CTL.with(|c| c.get());
     unsafe {
         let _ = KillTimer(Some(ctl), T_POP);
-        SetTimer(Some(ctl), T_FADE, 16, None);
+        frame_clock::start(ctl, T_FADE);
     }
 }
 
 pub(crate) fn fade_tick() {
     let (state, t0) = (POP_STATE.with(|s| s.get()), POP_FADE.with(|f| f.get()));
     if t0 == 0 || !matches!(state, 2 | 4) {
+        frame_clock::stop(T_FADE);
         return;
     }
     let ctl = CTL.with(|c| c.get());
     let el = now_ms().saturating_sub(t0);
     if el >= FADE_MS {
-        unsafe {
-            let _ = KillTimer(Some(ctl), T_FADE);
-        }
+        frame_clock::stop(T_FADE);
         if state == 2 {
             if POP_RETURNABLE.with(|r| r.get()) {
                 set_pop_alpha(0.0);

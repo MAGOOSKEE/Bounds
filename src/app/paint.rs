@@ -432,9 +432,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 at(e)
             });
             if busy {
-                unsafe {
-                    SetTimer(Some(CTL.with(|c| c.get())), T_TABANIM, 15, None);
-                }
+                frame_clock::start(CTL.with(|c| c.get()), T_TABANIM);
             }
             let lit_rect = |tr: &RECT| RECT { left: hl_l, right: hl_r, ..*tr };
             if style == 2 {

@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 struct Comp {
     dev: IDCompositionDevice,
     ctx: ID3D11DeviceContext,
-    _d3d: ID3D11Device,
+    d3d: ID3D11Device,
 }
 
 struct Win {
@@ -41,6 +41,8 @@ thread_local! {
     static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     /// Strengths set before a window's visual exists (a bound that is about to fade in).
     static EARLY: RefCell<HashMap<isize, f32>> = RefCell::new(HashMap::new());
+    /// The device has to be made again (the last try did not work, or a test asked for it).
+    static REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn make(kind: D3D_DRIVER_TYPE) -> Option<Comp> {
@@ -51,7 +53,7 @@ fn make(kind: D3D_DRIVER_TYPE) -> Option<Comp> {
         let (d3d, ctx): (ID3D11Device, ID3D11DeviceContext) = (d3d?, ctx?);
         let dxgi: IDXGIDevice = d3d.cast().ok()?;
         let dev: IDCompositionDevice = DCompositionCreateDevice(&dxgi).ok()?;
-        Some(Comp { dev, ctx, _d3d: d3d })
+        Some(Comp { dev, ctx, d3d })
     }
 }
 
@@ -68,6 +70,51 @@ fn with<R>(f: impl FnOnce(&Comp) -> Option<R>) -> Option<R> {
 /// Can bounds be drawn this way here? (Sets the device up on first use.)
 pub fn available() -> bool {
     std::env::var_os("BOUNDS_NO_DCOMP").is_none() && with(|_| Some(())).is_some()
+}
+
+/// Has the graphics device gone (driver updated or crashed, adapter taken away)? Everything made
+/// with it is dead then, and nothing drawn shows until `reset` and a redraw.
+pub fn lost() -> bool {
+    if REBUILD.with(|r| r.get()) {
+        return true;
+    }
+    COMP.with(|c| {
+        let Ok(c) = c.try_borrow() else { return false };
+        let Some(Some(c)) = c.as_ref() else { return false };
+        unsafe { c.d3d.GetDeviceRemovedReason().is_err() || !c.dev.CheckDeviceState().is_ok_and(|ok| ok.as_bool()) }
+    })
+}
+
+/// Test aid: behave as if the device had gone.
+pub fn pretend_lost() {
+    REBUILD.with(|r| r.set(true));
+}
+
+/// Throw away the device and every visual and make a new device. The caller then draws every bound
+/// again. False when none can be made yet (`lost` stays true, so this is tried again).
+pub fn reset() -> bool {
+    let old: Vec<(isize, Win)> = WINS.with(|m| m.borrow_mut().drain().collect());
+    EARLY.with(|e| {
+        // Each bound's own strength goes on to its new visual.
+        for (key, win) in &old {
+            if win.own < 1.0 {
+                e.borrow_mut().insert(*key, win.own);
+            }
+        }
+    });
+    // A window can have only one target, so the old ones are let go of before new ones are made.
+    drop(old);
+    COMP.with(|c| {
+        if let Some(Some(old)) = c.borrow_mut().take() {
+            let _ = unsafe { old.dev.Commit() };
+        }
+    });
+    let ok = with(|_| Some(())).is_some();
+    if !ok {
+        COMP.with(|c| *c.borrow_mut() = None);
+    }
+    REBUILD.with(|r| r.set(!ok));
+    ok
 }
 
 /// Show `px` (w*h premultiplied BGRA pixels, top row first) as the window's picture.

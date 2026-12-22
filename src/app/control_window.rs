@@ -63,6 +63,19 @@ pub(crate) unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
 
 pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        // One frame of the screen: a step for everything that is moving.
+        frame_clock::WM_FRAME => {
+            for id in frame_clock::running() {
+                unsafe { ctl_proc_inner(hwnd, WM_TIMER, WPARAM(id), LPARAM(0)) };
+            }
+            frame_clock::done();
+            LRESULT(0)
+        }
+        // A test copy can be told its graphics device is gone.
+        m if m == WM_TEST_LOSE_GRAPHICS && std::env::var_os("BOUNDS_MULTI").is_some() => {
+            comp::pretend_lost();
+            LRESULT(0)
+        }
         WM_TRAY => {
             let ev = (lp.0 & 0xFFFF) as u32;
             if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
@@ -197,9 +210,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         }
         WM_TIMER if wp.0 == T_GLIDE => {
             if !native::glide_step() {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), T_GLIDE);
-                }
+                frame_clock::stop(T_GLIDE);
             }
             LRESULT(0)
         }
@@ -252,7 +263,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
                 invalidate(HWND(*h as *mut c_void));
             }
             if running.is_empty() {
-                unsafe { let _ = KillTimer(Some(hwnd), T_TABANIM); }
+                frame_clock::stop(T_TABANIM);
             }
             LRESULT(0)
         }

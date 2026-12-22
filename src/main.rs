@@ -34,6 +34,8 @@ mod drag_drop;
 mod bound_window;
 #[path = "app/control_window.rs"]
 mod control_window;
+#[path = "app/frame_clock.rs"]
+mod frame_clock;
 
 use bounds_core::theme::{self, Theme};
 use bounds_core::{ipc, layouts, model, settings, update};

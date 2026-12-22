@@ -835,6 +835,16 @@ pub(crate) fn smooth(t: f32) -> f32 {
     1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t) // ease-out cubic
 }
 
+/// How far a rolling bound has opened (0 to 1) at `reveal`: eased as `smooth` is, with a fifth of
+/// plain even motion mixed in. A height moves in whole pixels, and on the cubic alone the flat end took
+/// a sixth of the whole time to cross one: a bound opening seemed to stop short, and a closing one to
+/// wait before it started.
+fn roll_curve(reveal: f32) -> f32 {
+    let t = reveal.clamp(0.0, 1.0);
+    let eased = smooth(t);
+    eased + (t - eased) * 0.2
+}
+
 /// A rolled-up bound slides open while the pointer is on its title bar and closes when it leaves.
 pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
     let go = app(|a| {
@@ -857,7 +867,7 @@ pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             // Timers on windows inside Explorer's desktop are unreliable; the control window's are not.
-            SetTimer(Some(CTL.with(|c| c.get())), T_ANIM, 15, None);
+            frame_clock::start(CTL.with(|c| c.get()), T_ANIM);
         }
         // The whole open picture is put up before the window first grows over it.
         present(hwnd);
@@ -868,9 +878,7 @@ pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
 pub(crate) fn anim_tick() {
     let hs = app(|a| a.wins.iter().filter(|w| w.reveal != w.reveal_to).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
     if hs.is_empty() {
-        unsafe {
-            let _ = KillTimer(Some(CTL.with(|c| c.get())), T_ANIM);
-        }
+        frame_clock::stop(T_ANIM);
         return;
     }
     for h in hs {
@@ -890,7 +898,7 @@ pub(crate) fn reveal_step(hwnd: HWND) {
         w.tick = now;
         w.reveal = if w.reveal_to > w.reveal { (w.reveal + dt).min(w.reveal_to) } else { (w.reveal - dt).max(w.reveal_to) };
         let full = w.full_h.max(title_h + 10);
-        let h = title_h + ((full - title_h) as f32 * smooth(w.reveal)) as i32;
+        let h = title_h + ((full - title_h) as f32 * roll_curve(w.reveal)) as i32;
         // Open downwards; if that would run off the screen, open upwards instead.
         let mut top = w.rest.top;
         let mut o = POINT { x: 0, y: 0 };
@@ -1037,10 +1045,8 @@ pub(crate) fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
                 a.wins[wi].rest = RECT { left: r.left, top, right: r.right, bottom: top + h };
             }
         });
-        unsafe {
-            // (If it is folding up, the frames come from here.)
-            SetTimer(Some(CTL.with(|c| c.get())), T_ANIM, 15, None);
-        }
+        // (If it is folding up, the frames come from here.)
+        frame_clock::start(CTL.with(|c| c.get()), T_ANIM);
         round_corners(hwnd);
         invalidate(hwnd);
         save_all();

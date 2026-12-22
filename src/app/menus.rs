@@ -573,9 +573,7 @@ pub(crate) fn toggle_quick_hide() {
         }
     }
     QH_ANIM.with(|q| q.set((now_ms(), hiding)));
-    unsafe {
-        SetTimer(Some(CTL.with(|c| c.get())), T_QH, 15, None);
-    }
+    frame_clock::start(CTL.with(|c| c.get()), T_QH);
 }
 
 /// (window, its style's opacity) for every bound.
@@ -605,9 +603,7 @@ pub(crate) fn qh_tick() {
         native::set_alpha((255.0 * p) as u8);
     }
     if f >= 1.0 {
-        unsafe {
-            let _ = KillTimer(Some(CTL.with(|c| c.get())), T_QH);
-        }
+        frame_clock::stop(T_QH);
         if hiding {
             if mode != 1 {
                 for (h, _) in bound_styles() {
