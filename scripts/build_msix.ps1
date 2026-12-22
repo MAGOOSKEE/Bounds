@@ -29,7 +29,10 @@ if (-not $SkipBuild) {
 }
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-$pkgVersion = "$version.0"   # the Store reserves the last number
+# The Store refuses a package whose first number is 0 and keeps the last number for itself, so the
+# package counts one higher in the first place (app 0.3.1 is package 1.3.1.0, app 1.0.0 will be 2.0.0.0).
+$v = $version.Split('.')
+$pkgVersion = "{0}.{1}.{2}.0" -f ([int]$v[0] + 1), $v[1], $v[2]
 $stage = Join-Path $root 'dist\msix-stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
