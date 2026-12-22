@@ -17,6 +17,8 @@ them after an update. Keep each item to one plain sentence.
 - Fixed: applying themes with different title bar heights made bounds rolled up on the taskbar creep upwards and stay there.
 - Fixed: a command sent from the settings window in quick succession with another could be lost.
 - Rolled-up bounds open and close without the bottom edge lagging behind: the open bound is drawn once and uncovered by the graphics card as it moves.
+- Dropping one bound onto another to make tabs is smooth: it lands on the other one and the tabs appear, instead of fading to a gap that showed the desktop.
+- The segmented and rounded tab pills are taller so names fit comfortably, and names on flat and rounded tabs are centred by the height of their capital letters.
 - Starting Bounds while it is already running opens the settings, and Settings has a new Put my icons back button.
 - Bounds is available as a Microsoft Store package, which the Store keeps up to date.
 

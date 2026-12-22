@@ -949,9 +949,9 @@ thread_local! {
 pub(crate) fn try_merge_tabs(hwnd: HWND) {
     let c = cursor_pos();
     let Some(target) = bound_under(c, hwnd) else { return };
-    let (from, mut to) = (rect_in_parent(hwnd), rect_in_parent(target));
-    // Aim at the target's title bar, at the dragged bound's own width.
-    to.bottom = to.top + (from.bottom - from.top).min(to.bottom - to.top);
+    // The dragged bound lands exactly on the other one, taking its size: it is what the tabbed bound will
+    // look like (with the dragged one's contents), so nothing has to fade or jump.
+    let (from, to) = (rect_in_parent(hwnd), rect_in_parent(target));
     MERGE.with(|m| m.set(Some((hwnd, target, from, to, now_ms()))));
     unsafe {
         SetTimer(Some(CTL.with(|c| c.get())), T_TWEEN, 15, None);
@@ -968,7 +968,6 @@ pub(crate) fn tween_tick() {
             let _ = SetWindowPos(src, None, lerp(from.left, to.left), lerp(from.top, to.top), lerp(from.right - from.left, to.right - to.left), lerp(from.bottom - from.top, to.bottom - to.top), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         present(src);
-        set_window_opacity(src, 1.0 - f);
         if f >= 1.0 {
             MERGE.with(|m| m.set(None));
             WIN_OP.with(|m| m.borrow_mut().remove(&(src.0 as isize)));
@@ -994,6 +993,7 @@ pub(crate) fn tween_tick() {
 
 pub(crate) fn merge_into(hwnd: HWND, target: HWND) {
     let mut gone = None;
+    let mut was_lit = None;
     app(|a| {
         let (Some(si), Some(ti)) = (win_index(a, hwnd), win_index(a, target)) else { return };
         let (sg, tg) = (a.wins[si].group, a.wins[ti].group);
@@ -1001,14 +1001,25 @@ pub(crate) fn merge_into(hwnd: HWND, target: HWND) {
         for m in src_members {
             a.data[m].tab = tg;
         }
+        was_lit = Some(a.wins[ti].active);
         a.wins[ti].active = a.wins[si].active;
         let w = a.wins.remove(si);
         for it in w.items {
             it.free();
         }
         gone = Some(w.hwnd);
+        if let Some(ti) = win_index(a, target) {
+            a.wins[ti].scroll = 0;
+            rebuild_win_items(a, ti);
+        }
     });
     if let Some(h) = gone {
+        // The tabbed bound is drawn while the landed one still covers it, so it is already there when that
+        // one goes. Its highlight slides across from the tab that was showing.
+        if let Some(old) = was_lit {
+            slide_highlight_from(target, old);
+        }
+        present(target);
         unsafe {
             let _ = RevokeDragDrop(h);
             let _ = DestroyWindow(h);
@@ -1016,6 +1027,24 @@ pub(crate) fn merge_into(hwnd: HWND, target: HWND) {
         reload_all();
         save_all();
         invalidate(target);
+    }
+}
+
+/// Start the lit tab of `hwnd` at the tab `from`, so the next picture slides it to the one now showing.
+fn slide_highlight_from(hwnd: HWND, from: u32) {
+    let cr = client(hwnd);
+    let cell = native::spacing();
+    let at = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let group = a.wins[wi].group;
+        let ids: Vec<u32> = members(a, group).iter().map(|&m| a.data[m].id).collect();
+        let l = lay(hwnd, &cr, false, cell, a.icon_px);
+        let r = tab_rect(&l, ids.len(), ids.iter().position(|&id| id == from)?);
+        Some((r.left, r.right))
+    })
+    .flatten();
+    if let Some(span) = at {
+        TAB_ANIM.with(|m| m.borrow_mut().insert(hwnd.0 as isize, (from, span, span, 0)));
     }
 }
 

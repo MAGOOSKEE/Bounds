@@ -181,6 +181,25 @@ pub(crate) fn label_lines(dc: HDC, name: &str, avail: i32, max: usize) -> Vec<St
     lines
 }
 
+/// The top and bottom to give a single line of vertically centred text so that its capital letters (of
+/// the font now selected) are centred at `middle_x2 / 2`. Centring the line itself leaves them off centre
+/// by an amount that depends on the font.
+fn optical_box(dc: HDC, middle_x2: i32) -> (i32, i32) {
+    let mut tm = TEXTMETRICW::default();
+    let mut gm = GLYPHMETRICS::default();
+    let identity = MAT2 { eM11: FIXED { fract: 0, value: 1 }, eM12: FIXED::default(), eM21: FIXED::default(), eM22: FIXED { fract: 0, value: 1 } };
+    let cap = unsafe {
+        let _ = GetTextMetricsW(dc, &mut tm);
+        let got = GetGlyphOutlineW(dc, u32::from('H'), GGO_METRICS, &mut gm, 0, None, &identity);
+        // (A picture font has no outline to measure: go by its ascent instead.)
+        if got == u32::MAX || gm.gmptGlyphOrigin.y <= 0 { tm.tmAscent - tm.tmInternalLeading } else { gm.gmptGlyphOrigin.y }
+    };
+    // The capitals run from the baseline up: put the baseline half their height below the middle.
+    let baseline = (middle_x2 + cap + 1) / 2;
+    let top = baseline - tm.tmAscent;
+    (top, top + tm.tmHeight)
+}
+
 pub(crate) fn text_at(dc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT, color: COLORREF, shadow: bool) {
     let mut wv: Vec<u16> = s.encode_utf16().collect();
     unsafe {
@@ -476,7 +495,16 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 // the whole bar so a short tab never cuts them off.
                 let room = ((tr.right - tr.left) - text_w(mem, &td.title)) / 2;
                 let inset = if style == 1 { sc(8) } else { room.clamp(sc(4), sc(12)) };
-                let mut t = RECT { left: tr.left + inset, right: tr.right - inset, top: 0, bottom: l.title_h };
+                // Segmented names are centred on a box a little short of the bar. Flat and rounded ones are
+                // placed by the height of their capital letters, in the middle of what the eye takes as the
+                // tab: the pill, or the room above a flat tab's underline (below it for a drop-down).
+                let (top, bottom) = match style {
+                    2 => (0, l.title_h - sc(4).max(3)),
+                    1 if is_flipped(hwnd) && cr.bottom > l.title_h + 2 => optical_box(mem, tr.top + sc(2).max(2) + tr.bottom),
+                    1 => optical_box(mem, tr.top + tr.bottom - sc(2).max(2)),
+                    _ => optical_box(mem, tr.top + tr.bottom),
+                };
+                let mut t = RECT { left: tr.left + inset, right: tr.right - inset, top, bottom };
                 let lit = active || hovered;
                 text_at(mem, &td.title, &mut t, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_NOCLIP, if lit { st.text } else { st.dim }, false);
             }

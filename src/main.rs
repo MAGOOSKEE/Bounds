@@ -1530,7 +1530,8 @@ fn tab_rect(l: &Lay, n: usize, i: usize) -> RECT {
     let total = w * n_i + gap * (n_i - 1);
     let left0 = l.strip.left + ((avail - total) / 2).max(0);
     // The pictured proportions of the settings page: tabs are about three quarters of the bar's height.
-    let m = (l.title_h * 3 / 22).max(2);
+    // The pills (segmented, rounded) take nearly the whole bar, so their names sit comfortably inside.
+    let m = (l.title_h / 20).max(1);
     let (top, bottom) = if style == 1 { (0, l.title_h - 1) } else { (m, l.title_h - m - 1) };
     let x0 = left0 + i as i32 * (w + gap);
     RECT { left: x0, top, right: x0 + w, bottom }
