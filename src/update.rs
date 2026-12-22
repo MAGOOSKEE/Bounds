@@ -12,6 +12,7 @@ use crate::model::data_dir;
 pub const DEFAULT_REPO: &str = "MAGOOSKEE/bounds";
 pub const ASSET: &str = "bounds.exe";
 pub const SETTINGS_ASSET: &str = "bounds-settings.exe";
+pub const RECOVER_ASSET: &str = "bounds-recover.exe";
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -24,6 +25,9 @@ pub struct Release {
     /// The settings program, when the release has one.
     pub settings_url: Option<String>,
     pub settings_sha: Option<String>,
+    /// The recovery program, when the release has one.
+    pub recover_url: Option<String>,
+    pub recover_sha: Option<String>,
     /// A `SHA256SUMS.txt` file attached to the release (used when the API gives no hashes).
     pub sums_url: Option<String>,
     pub notes: String,
@@ -165,17 +169,21 @@ pub fn check(repo: &str) -> Result<Option<Release>, String> {
     if !is_newer(&tag, current_version()) {
         return Ok(None);
     }
-    let asset = |name: &str| -> Option<String> {
-        let name_at = body.find(&format!("\"name\":\"{name}\""))?;
-        let url_at = body[..name_at].rfind("\"url\":")?;
-        json_str(&body, "url", url_at).map(|(u, _)| u)
-    };
+    let asset = |name: &str| asset_url_of(&body, name);
     let asset_url = asset(ASSET).ok_or_else(|| format!("release {tag} has no {ASSET} file"))?;
     let settings_url = asset(SETTINGS_ASSET);
     let (asset_sha, settings_sha) = (asset_digest(&body, ASSET), asset_digest(&body, SETTINGS_ASSET));
     let sums_url = asset(SUMS_ASSET);
+    let (recover_url, recover_sha) = (asset(RECOVER_ASSET), asset_digest(&body, RECOVER_ASSET));
     let notes = json_str(&body, "body", 0).map(|(n, _)| n).unwrap_or_default();
-    Ok(Some(Release { tag, asset_url, asset_sha, settings_url, settings_sha, sums_url, notes }))
+    Ok(Some(Release { tag, asset_url, asset_sha, settings_url, settings_sha, recover_url, recover_sha, sums_url, notes }))
+}
+
+/// The API address of the release file called `name` (in compact JSON).
+fn asset_url_of(body: &str, name: &str) -> Option<String> {
+    let name_at = body.find(&format!("\"name\":\"{name}\""))?;
+    let url_at = body[..name_at].rfind("\"url\":")?;
+    json_str(body, "url", url_at).map(|(u, _)| u)
 }
 
 /// The `sha256:` digest GitHub lists for the release file called `name` (in compact JSON).
@@ -211,6 +219,10 @@ pub fn staged_settings_path() -> PathBuf {
     staged_path().with_file_name("bounds-settings-new.exe")
 }
 
+pub fn staged_recover_path() -> PathBuf {
+    staged_path().with_file_name("bounds-recover-new.exe")
+}
+
 /// Is `bytes` a real download of the file whose published SHA-256 is `want`?
 fn verified(bytes: &[u8], want: &str) -> Result<(), String> {
     if bytes.len() < 100_000 || &bytes[..2] != b"MZ" {
@@ -229,15 +241,16 @@ fn fetch_exe(url: &str, want: &str, out: &PathBuf, tok: &Option<String>) -> Resu
     std::fs::write(out, &bytes).map_err(|e| e.to_string())
 }
 
-/// The published hashes for the release's programs: from the API's own digests, or a SHA256SUMS.txt.
-fn hashes(r: &Release, tok: &Option<String>) -> Result<(String, Option<String>), String> {
+/// The published hashes for the release's programs (main, settings, recovery): from the API's own digests,
+/// or a SHA256SUMS.txt.
+fn hashes(r: &Release, tok: &Option<String>) -> Result<(String, Option<String>, Option<String>), String> {
     if let Some(m) = &r.asset_sha {
-        return Ok((m.clone(), r.settings_sha.clone()));
+        return Ok((m.clone(), r.settings_sha.clone(), r.recover_sha.clone()));
     }
     let url = r.sums_url.as_ref().ok_or("this release has no published checksums, so it was not downloaded")?;
     let sums = String::from_utf8_lossy(&curl(&["-H", "Accept: application/octet-stream", url], tok)?).into_owned();
     let main = sum_for(&sums, ASSET).ok_or("the checksum list has no entry for the program")?;
-    Ok((main, sum_for(&sums, SETTINGS_ASSET)))
+    Ok((main, sum_for(&sums, SETTINGS_ASSET), sum_for(&sums, RECOVER_ASSET)))
 }
 
 fn tag_path() -> PathBuf {
@@ -260,6 +273,7 @@ pub fn clear_staged() {
     let _ = std::fs::remove_file(tag_path());
     let _ = std::fs::remove_file(staged_path());
     let _ = std::fs::remove_file(staged_settings_path());
+    let _ = std::fs::remove_file(staged_recover_path());
 }
 
 /// Download the release's programs to the staging folder. Returns the main program's path.
@@ -269,12 +283,16 @@ pub fn download(r: &Release) -> Result<PathBuf, String> {
     }
     let tok = token();
     let out = staged_path();
-    let (main_sha, settings_sha) = hashes(r, &tok)?;
+    let (main_sha, settings_sha, recover_sha) = hashes(r, &tok)?;
     fetch_exe(&r.asset_url, &main_sha, &out, &tok)?;
     let _ = std::fs::remove_file(staged_settings_path());
     if let (Some(u), Some(h)) = (&r.settings_url, &settings_sha) {
         // The settings program is optional; the main program matters most.
         let _ = fetch_exe(u, h, &staged_settings_path(), &tok);
+    }
+    let _ = std::fs::remove_file(staged_recover_path());
+    if let (Some(u), Some(h)) = (&r.recover_url, &recover_sha) {
+        let _ = fetch_exe(u, h, &staged_recover_path(), &tok);
     }
     Ok(out)
 }
@@ -294,18 +312,9 @@ pub fn install_and_restart(staged: &PathBuf, reopen_settings: bool) -> Result<()
         return Err(format!("cannot write the new program ({e})"));
     }
     let _ = std::fs::remove_file(staged);
-    // The settings program sits next to the app; swap it too if one was downloaded.
-    let staged_s = staged_settings_path();
-    if staged_s.exists() {
-        let s_exe = exe.with_file_name("bounds-settings.exe");
-        let s_old = s_exe.with_file_name("bounds-settings.old.exe");
-        let _ = std::fs::remove_file(&s_old);
-        if (!s_exe.exists() || std::fs::rename(&s_exe, &s_old).is_ok())
-            && std::fs::copy(&staged_s, &s_exe).is_err() && s_old.exists() {
-                let _ = std::fs::rename(&s_old, &s_exe);
-            }
-        let _ = std::fs::remove_file(&staged_s);
-    }
+    // The settings and recovery programs sit next to the app; swap them too if they were downloaded.
+    swap_beside(&staged_settings_path(), &exe.with_file_name(SETTINGS_ASSET));
+    swap_beside(&staged_recover_path(), &exe.with_file_name(RECOVER_ASSET));
     let mut next = Command::new(&exe);
     next.arg("--after-update");
     if reopen_settings {
@@ -313,6 +322,49 @@ pub fn install_and_restart(staged: &PathBuf, reopen_settings: bool) -> Result<()
     }
     next.spawn().map_err(|e| format!("the new version did not start ({e})"))?;
     Ok(())
+}
+
+/// Put a downloaded program in place of the one at `target` (which may be running: it is renamed out of the
+/// way, not overwritten). Nothing happens if there is no download.
+fn swap_beside(staged: &PathBuf, target: &PathBuf) {
+    if !staged.exists() {
+        return;
+    }
+    let old = target.with_extension("old.exe");
+    let _ = std::fs::remove_file(&old);
+    if (!target.exists() || std::fs::rename(target, &old).is_ok()) && std::fs::copy(staged, target).is_err() && old.exists() {
+        let _ = std::fs::rename(&old, target);
+    }
+    let _ = std::fs::remove_file(staged);
+}
+
+/// Updaters up to 0.3.0 swap only the program and the settings window, leaving the old recovery program.
+/// Fetch this version's (checked like any download) if the one beside Bounds is different. `Ok(true)` when
+/// it was replaced, `Ok(false)` when there was nothing to do.
+pub fn refresh_recovery(repo: &str) -> Result<bool, String> {
+    if store_managed() {
+        return Err(STORE_MSG.into());
+    }
+    let target = exe_path().ok_or("cannot find the running program")?.with_file_name(RECOVER_ASSET);
+    if !target.exists() {
+        return Ok(false); // the two programs on their own
+    }
+    let tok = token();
+    let url = format!("https://api.github.com/repos/{repo}/releases/tags/v{}", current_version());
+    let body = compact_json(&String::from_utf8_lossy(&curl(&["-H", "Accept: application/vnd.github+json", &url], &tok)?));
+    if body.contains("\"message\":\"Not Found\"") {
+        return Ok(false); // a build that was never released
+    }
+    let (Some(want), Some(from)) = (asset_digest(&body, RECOVER_ASSET), asset_url_of(&body, RECOVER_ASSET)) else {
+        return Err("the release information could not be read".into());
+    };
+    if std::fs::read(&target).is_ok_and(|b| crate::sha256::hex(&b) == want) {
+        return Ok(false);
+    }
+    let staged = staged_recover_path();
+    fetch_exe(&from, &want, &staged, &tok)?;
+    swap_beside(&staged, &target);
+    Ok(true)
 }
 
 /// At startup: remove the previous version left by an update.
@@ -323,6 +375,7 @@ pub fn cleanup_old() {
     if let Some(exe) = exe_path() {
         let _ = std::fs::remove_file(exe.with_extension("old.exe"));
         let _ = std::fs::remove_file(exe.with_file_name("bounds-settings.old.exe"));
+        let _ = std::fs::remove_file(exe.with_file_name("bounds-recover.old.exe"));
     }
 }
 

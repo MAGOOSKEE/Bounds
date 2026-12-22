@@ -1817,6 +1817,7 @@ fn main() {
         }
         update::cleanup_old();
         bounds_core::integration::refresh_store_startup();
+        bounds_core::integration::refresh_installed_version();
         // If the desktop right-click entry is on, point it (and its logo) at this copy (never from a test copy).
         if bounds_core::integration::desktop_entry() && std::env::var_os("BOUNDS_TEST").is_none() && std::env::var_os("BOUNDS_MULTI").is_none() {
             if let Ok(exe) = std::env::current_exe() {

@@ -273,6 +273,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         WM_TIMER if wp.0 == T_FIRSTRUN => {
             unsafe { let _ = KillTimer(Some(hwnd), T_FIRSTRUN); }
             first_run_checks();
+            check_recovery();
             // At sign-in Windows may still be putting the icons where the monitors were before.
             schedule_icon_restore();
             LRESULT(0)

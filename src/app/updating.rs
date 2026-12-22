@@ -136,6 +136,25 @@ pub(crate) fn on_update_ready() {
 
 // ---------------------------------------------------------------- first run and update news
 
+/// Present while the recovery program still has to be checked after a change of version.
+fn recovery_mark() -> PathBuf {
+    data_dir().join("recovery-check.txt")
+}
+
+/// Once after an update: make sure the recovery program is this version's too. Only for someone who has
+/// update checks on (it asks GitHub), and tried again at the next start if it could not be done.
+pub(crate) fn check_recovery() {
+    if update::store_managed() || !recovery_mark().exists() || !AUTO_UPDATE.load(Ordering::Relaxed) {
+        return;
+    }
+    let repo = update_repo();
+    std::thread::spawn(move || {
+        if update::refresh_recovery(&repo).is_ok() {
+            let _ = std::fs::remove_file(recovery_mark());
+        }
+    });
+}
+
 pub(crate) const T_FIRSTRUN: usize = 15;
 pub(crate) static NEWS_BALLOON: AtomicBool = AtomicBool::new(false);
 /// The settings page that lists what each version brought.
@@ -156,6 +175,10 @@ pub(crate) fn first_run_checks() {
         open_settings_with(&["--welcome"]);
     } else if st.seen_version != cur {
         settings::update(|s| s.seen_version = cur.clone());
+        // Note that the recovery program needs checking; the mark stays until that has been done.
+        if !st.seen_version.is_empty() {
+            let _ = std::fs::write(recovery_mark(), &cur);
+        }
         if std::env::args().any(|a| a == "--reopen-settings") {
             // The settings window was open when the update began: it comes back, on what the update brought.
             open_settings_with(&["--page", PAGE_WHATS_NEW]);

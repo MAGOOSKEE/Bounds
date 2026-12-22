@@ -3,6 +3,10 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.3.1
+- Fixed: after Bounds updated itself, Windows' Installed apps went on showing the version first installed.
+- Fixed: an update replaced the program and the settings window but left the old recovery program; it is now updated too.
+
 ## 0.3.0
 - The settings window has a new layout: seven places instead of seventeen, with the related pages as tabs along the top, and one orange accent throughout.
   <br><img src="docs/images/themes.png" width="720" alt="The new settings window on the Themes page, with tabs along the top and an In use mark on the applied theme.">

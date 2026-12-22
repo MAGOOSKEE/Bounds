@@ -132,6 +132,54 @@ pub fn set_start_with_windows(on: bool, exe: &Path) {
     }
 }
 
+/// Where the setup program records an installed copy (the AppId in installer\bounds.iss).
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B0D4E5A2-6C1F-4B7E-9A38-5D2C71E0F4A6}_is1";
+
+fn reg_text(name: &str) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (key, value) = (wide(UNINSTALL_KEY), wide(name));
+    let mut buf = [0u16; 600];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]))
+}
+
+fn set_reg_text(name: &str, data: &str) {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (key, value, data) = (wide(UNINSTALL_KEY), wide(name), wide(data));
+    unsafe {
+        let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), REG_SZ.0, Some(data.as_ptr() as *const _), (data.len() * 2) as u32);
+    }
+}
+
+fn same_folder(a: &str, b: &Path) -> bool {
+    a.trim_end_matches('\\').eq_ignore_ascii_case(b.display().to_string().trim_end_matches('\\'))
+}
+
+/// An update swaps the programs without running the setup program, so Windows' Installed apps would go on
+/// showing the version first installed. Called at start-up: if this is the installed copy, record the
+/// version that is running.
+pub fn refresh_installed_version() {
+    if is_packaged() {
+        return;
+    }
+    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
+    if !reg_text("InstallLocation").is_some_and(|at| same_folder(&at, &dir)) {
+        return; // not the installed copy (the two programs on their own, or a build of your own)
+    }
+    let now = env!("CARGO_PKG_VERSION");
+    if reg_text("DisplayVersion").as_deref() != Some(now) {
+        set_reg_text("DisplayVersion", now);
+        if reg_text("DisplayName").is_some_and(|n| n.starts_with("Bounds version ")) {
+            set_reg_text("DisplayName", &format!("Bounds version {now}"));
+        }
+    }
+}
+
 /// The Bounds logo as an `.ico` file in the data folder (written when missing or out of date).
 pub fn logo_file() -> std::path::PathBuf {
     const ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo.ico"));
@@ -168,6 +216,12 @@ pub fn set_desktop_entry(on: bool, exe: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_folders_match_whatever_the_case_or_trailing_slash() {
+        assert!(same_folder("C:\\Users\\A\\Programs\\Bounds\\", Path::new("c:\\users\\a\\programs\\bounds")));
+        assert!(!same_folder("C:\\Users\\A\\Programs\\Bounds", Path::new("C:\\Users\\A\\Downloads")));
+    }
 
     /// Touches the real Task Scheduler (creates then removes the "Bounds" task), so it only runs on request:
     /// `cargo test -- --ignored startup_task`
