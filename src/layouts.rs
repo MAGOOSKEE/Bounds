@@ -269,8 +269,8 @@ fn set_distance(a: &[Mon], b: &[Mon]) -> f64 {
     let area = |m: &Mon| ((m.rect.right - m.rect.left).max(1) as f64) * ((m.rect.bottom - m.rect.top).max(1) as f64);
     let mut xs: Vec<f64> = a.iter().map(area).collect();
     let mut ys: Vec<f64> = b.iter().map(area).collect();
-    xs.sort_by(|p, q| q.partial_cmp(p).unwrap());
-    ys.sort_by(|p, q| q.partial_cmp(p).unwrap());
+    xs.sort_by(|p, q| q.total_cmp(p));
+    ys.sort_by(|p, q| q.total_cmp(p));
     let mut d = (xs.len() as f64 - ys.len() as f64).abs() * 1.0;
     // A different display scale counts a little (same pixels, but everything is sized differently).
     let scale = |m: &[Mon]| m.iter().find(|x| x.primary).or(m.first()).map(|x| x.dpi).unwrap_or(96);
@@ -290,7 +290,7 @@ pub fn closest_config(now: &[Mon], also: Option<Config>) -> Option<(Vec<Mon>, Ve
     let usable: Vec<Config> = all.into_iter().filter(|c| !c.bounds.is_empty() && !c.mons.is_empty() && !same_geometry(&c.mons, now)).collect();
     // Layouts somebody actually placed are the better starting point; derived ones only if nothing else is left.
     let pool: Vec<&Config> = if usable.iter().any(|c| !c.derived) { usable.iter().filter(|c| !c.derived).collect() } else { usable.iter().collect() };
-    pool.into_iter().min_by(|x, y| set_distance(&x.mons, now).partial_cmp(&set_distance(&y.mons, now)).unwrap()).map(|c| (c.mons.clone(), c.bounds.clone()))
+    pool.into_iter().min_by(|x, y| set_distance(&x.mons, now).total_cmp(&set_distance(&y.mons, now))).map(|c| (c.mons.clone(), c.bounds.clone()))
 }
 
 // ---------------------------------------------------------------- files
@@ -387,7 +387,7 @@ pub fn list() -> Vec<Meta> {
             }
         }
     }
-    v.sort_by(|a, b| b.created.cmp(&a.created));
+    v.sort_by_key(|m| std::cmp::Reverse(m.created));
     v
 }
 

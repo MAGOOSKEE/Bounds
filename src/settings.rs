@@ -112,11 +112,7 @@ pub fn save(s: &Settings) {
 /// welcome and tutorial shown, the version last seen, the first snapshot taken) is kept.
 pub fn reset() -> Settings {
     let old = load();
-    let mut s = Settings::default();
-    s.intro_shown = old.intro_shown;
-    s.welcomed = old.welcomed;
-    s.seen_version = old.seen_version;
-    s.first_snapshot = old.first_snapshot;
+    let s = Settings { intro_shown: old.intro_shown, welcomed: old.welcomed, seen_version: old.seen_version, first_snapshot: old.first_snapshot, ..Settings::default() };
     save(&s);
     s
 }

@@ -61,6 +61,8 @@ export struct ThemeCard {
     label-bold: bool,
     label-italic: bool,
     label-underline: bool,
+    // At least one bound uses it now.
+    in-use: bool,
 }
 
 export struct TutorialStep {
@@ -85,28 +87,30 @@ export struct LayoutRow {
 }
 
 global Theme {
-    out property <color> bg: #0f1013;
-    out property <color> rail: #0b0c0e;
-    out property <color> card: #15171b;
-    out property <color> field: #1b1e24;
-    out property <color> field-hi: #252931;
-    out property <color> rule: #2a2e36;
-    out property <color> text: #eceef1;
-    out property <color> dim: #8a909b;
-    out property <color> accent: #3b8cff;
-    out property <color> accent-ink: #0b0c0e;
+    out property <color> bg: #0e0f13;
+    out property <color> rail: #0a0b0e;
+    out property <color> card: #15171c;
+    out property <color> field: #1b1e25;
+    out property <color> field-hi: #262a33;
+    out property <color> rule: #262a33;
+    out property <color> text: #f1f2f5;
+    out property <color> dim: #8f95a2;
+    // The logo's orange: one accent across the whole window.
+    out property <color> accent: #ff8a3d;
+    out property <color> accent-hi: #ffa05f;
+    out property <color> accent-soft: #ff8a3d22;
+    out property <color> accent-ink: #160e07;
     out property <color> ok: #3ddc84;
     out property <color> danger: #ff5a52;
     out property <color> warn: #ffb020;
-    out property <length> r-md: 8px;
-    out property <length> r-lg: 12px;
+    out property <length> r-md: 10px;
+    out property <length> r-lg: 14px;
 }
 
 component Caption inherits Text {
     color: Theme.dim;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 1.2px;
 }
 
 component Card inherits Rectangle {
@@ -120,40 +124,87 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> active;
-    in property <bool> sub;
     callback clicked;
-    height: 34px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    height: 42px;
     border-radius: Theme.r-md;
-    background: root.active ? Theme.field-hi : (area.has-hover ? Theme.field : transparent);
+    background: root.active ? Theme.accent-soft : (area.has-hover ? Theme.field : transparent);
+    animate background { duration: 100ms; }
     Rectangle {
         x: 0px;
-        y: 10px;
+        y: 11px;
         width: 3px;
-        height: parent.height - 20px;
+        height: parent.height - 22px;
         border-radius: 2px;
         background: Theme.accent;
         visible: root.active;
     }
     Image {
-        x: root.sub ? 34px : 14px;
+        x: 16px;
         y: (parent.height - self.height) / 2;
-        width: root.sub ? 16px : 20px;
-        height: self.width;
+        width: 20px;
+        height: 20px;
         source: root.icon;
-        colorize: root.active ? Theme.text : Theme.dim;
+        colorize: root.active ? Theme.accent : Theme.dim;
     }
     Text {
-        x: root.sub ? 58px : 44px;
+        x: 50px;
         text: root.text;
         color: root.active ? Theme.text : Theme.dim;
-        font-size: root.sub ? 13px : 14px;
+        font-size: 14px;
         font-weight: 600;
         vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
     }
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
+    Rectangle { border-radius: Theme.r-md; border-width: fs.has-focus ? 2px : 0px; border-color: Theme.text; }
+}
+
+// A tab along the top of a group of pages (Look: Themes, Theme editor, ...).
+component SubTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    height: 34px;
+    min-width: lbl.preferred-width + 30px;
+    border-radius: 17px;
+    background: root.active ? Theme.accent-soft : (area.has-hover ? Theme.field : transparent);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : (area.has-hover ? Theme.rule : transparent);
+    animate background, border-color { duration: 100ms; }
+    lbl := Text {
+        text: root.text;
+        color: root.active ? Theme.text : Theme.dim;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle { border-radius: 17px; border-width: fs.has-focus ? 2px : 0px; border-color: Theme.text; }
 }
 
 // A mock-up of a bound, used by the pictured choices. `bar`: how the title bar looks in the picture.
@@ -183,7 +234,7 @@ component MiniBound inherits Rectangle {
         if root.tabs == 1: Rectangle {
             Text { x: 24px; width: root.half; height: 22px; text: "Tab One"; font-size: 9px; color: #eceef1; horizontal-alignment: center; vertical-alignment: center; }
             Text { x: 24px + root.half; width: root.half; height: 22px; text: "Tab Two"; font-size: 9px; color: #8a909b; horizontal-alignment: center; vertical-alignment: center; }
-            Rectangle { x: 24px + 10px; y: 18px; width: root.half - 20px; height: 2px; background: #3b8cff; }
+            Rectangle { x: 24px + 10px; y: 18px; width: root.half - 20px; height: 2px; background: Theme.accent; }
         }
         if root.tabs == 2: Rectangle {
             Rectangle { x: 24px; y: 3px; width: root.half * 2; height: 16px; border-radius: 6px; background: #0e1014; border-width: 1px; border-color: #2f343d; }
@@ -335,14 +386,18 @@ component Chip inherits Rectangle {
     in property <image> icon;
     private property <bool> pictured: root.icon.width > 0;
     callback clicked;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     height: 34px;
     min-width: label.preferred-width + (root.pictured ? 50px : 24px);
     border-radius: Theme.r-md;
     border-width: 1px;
-    border-color: root.active ? root.tone : Theme.rule;
-    background: root.active ? root.tone : (area.has-hover && root.enabled ? Theme.field-hi : Theme.field);
+    border-color: root.active ? root.tone : (area.has-hover && root.enabled ? Theme.dim : Theme.rule);
+    background: root.active ? (area.has-hover && root.enabled && root.tone == Theme.accent ? Theme.accent-hi : root.tone) : (area.has-hover && root.enabled ? Theme.field-hi : Theme.field);
     opacity: root.enabled ? 1.0 : 0.4;
-    animate background { duration: 100ms; }
+    animate background, border-color { duration: 100ms; }
     if root.pictured: Image {
         x: 12px;
         y: (parent.height - 16px) / 2;
@@ -361,18 +416,26 @@ component Chip inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
     area := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
+    Rectangle { border-radius: Theme.r-md; border-width: fs.has-focus ? 2px : 0px; border-color: Theme.text; }
 }
 
 component Page inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
-    Text { x: 0px; y: 0px; text: root.title; color: Theme.text; font-size: 22px; font-weight: 700; }
-    Text { x: 0px; y: 32px; width: parent.width; text: root.subtitle; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+    Text { x: 0px; y: 0px; text: root.title; color: Theme.text; font-size: 24px; font-weight: 700; }
+    Text { x: 0px; y: 36px; width: parent.width; text: root.subtitle; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
     @children
 }
 
@@ -381,6 +444,13 @@ component Toggle inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
     callback toggled(bool);
+    // What a screen reader calls it (the words beside the switch).
+    in property <string> label;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.checked = !root.checked; root.toggled(root.checked); } }
     width: 42px;
     height: 24px;
     border-radius: 12px;
@@ -398,11 +468,19 @@ component Toggle inherits Rectangle {
         background: root.checked ? Theme.accent-ink : Theme.text;
         animate x { duration: 120ms; easing: ease-out; }
     }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.checked = !root.checked; root.toggled(root.checked); return accept; }
+            return reject;
+        }
+    }
     TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.checked = !root.checked; root.toggled(root.checked); }
     }
+    Rectangle { border-radius: 12px; border-width: fs.has-focus ? 2px : 0px; border-color: Theme.text; }
 }
 
 component LabeledToggle inherits HorizontalLayout {
@@ -411,7 +489,7 @@ component LabeledToggle inherits HorizontalLayout {
     in property <bool> enabled: true;
     callback toggled(bool);
     spacing: 8px;
-    Toggle { checked <=> root.checked; enabled: root.enabled; toggled(v) => { root.toggled(v); } }
+    Toggle { label: root.text; checked <=> root.checked; enabled: root.enabled; toggled(v) => { root.toggled(v); } }
     Text { text: root.text; color: Theme.text; font-size: 12px; vertical-alignment: center; }
 }
 
@@ -427,6 +505,7 @@ component ToggleRow inherits Rectangle {
     Toggle {
         x: parent.width - self.width - 16px;
         y: (parent.height - self.height) / 2;
+        label: root.label + ". " + root.hint;
         checked <=> root.checked;
         toggled(v) => { root.toggled(v); }
     }
@@ -459,7 +538,9 @@ component DemoView inherits Rectangle {
     in property <image> frame;
     in property <float> aspect: 1.78;
     // Shown at its own size (sharpest); only scaled down, smoothly, when the window is narrower.
-    private property <length> shown-w: min(self.width, root.frame.width > 0 ? root.frame.width * 1px : self.width);
+    // A recording is a hint, not the page: it stays a modest height so the controls below it are in view.
+    in property <length> max-h: 280px;
+    private property <length> shown-w: min(min(self.width, root.frame.width > 0 ? root.frame.width * 1px : self.width), root.max-h * root.aspect);
     height: root.shown-w / root.aspect;
     background: transparent;
     Rectangle {
@@ -472,30 +553,26 @@ component DemoView inherits Rectangle {
     }
 }
 
-// A feature on the welcome page: a picture-like icon, a name and a line; click to go there.
-component FeatureTile inherits Rectangle {
+// One line in a list of places to go: a name, what is there, and the whole row is the link.
+component NextRow inherits Rectangle {
     in property <string> title;
     in property <string> text;
-    in property <image> icon;
     callback clicked;
-    height: 84px;
-    border-radius: Theme.r-lg;
-    background: ta.has-hover ? Theme.field : Theme.card;
-    border-width: 1px;
-    border-color: ta.has-hover ? Theme.accent : Theme.rule;
-    animate background, border-color { duration: 100ms; }
-    Rectangle {
-        x: 14px;
-        y: 14px;
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: #3b8cff26;
-        Image { width: 20px; height: 20px; source: root.icon; colorize: Theme.accent; }
+    accessible-role: button;
+    accessible-label: root.title + ". " + root.text;
+    accessible-action-default => { root.clicked(); }
+    height: 44px;
+    background: ta.has-hover ? Theme.field : transparent;
+    Text { x: 16px; width: 150px; text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    Text { x: 170px; width: parent.width - 190px; text: root.text; color: Theme.dim; font-size: 13px; vertical-alignment: center; overflow: elide; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
     }
-    Text { x: 62px; y: 14px; width: parent.width - 74px; text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-    Text { x: 62px; y: 36px; width: parent.width - 74px; height: 40px; text: root.text; color: Theme.dim; font-size: 12px; wrap: word-wrap; overflow: elide; }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Rectangle { border-width: fs.has-focus ? 2px : 0px; border-color: Theme.text; }
 }
 
 // "How to" steps under a feature's picture.
@@ -775,6 +852,51 @@ component PickerPad inherits Rectangle {
 }
 
 // One labelled slider of the simple colour picker (0 to 1, shown as its own text).
+// A slider in the window's own colours (the stock one has its own blue).
+component Slide inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> value;
+    callback changed(float);
+    callback released(float);
+    height: 24px;
+    private property <float> drag-v;
+    private property <float> shown: ta.pressed ? root.drag-v : root.value;
+    private property <float> frac: clamp((root.shown - root.minimum) / max(root.maximum - root.minimum, 0.0001), 0, 1);
+    private property <length> track-w: root.width - 18px;
+    Rectangle { x: 9px; y: (parent.height - 4px) / 2; width: root.track-w; height: 4px; border-radius: 2px; background: Theme.field-hi; }
+    Rectangle { x: 9px; y: (parent.height - 4px) / 2; width: root.frac * root.track-w; height: 4px; border-radius: 2px; background: Theme.accent; }
+    Rectangle {
+        x: root.frac * root.track-w;
+        y: (parent.height - 18px) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.text;
+        border-width: ta.has-hover || ta.pressed ? 4px : 3px;
+        border-color: Theme.accent;
+        animate border-width { duration: 80ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag-v = root.minimum + clamp((self.mouse-x - 9px) / root.track-w, 0, 1) * (root.maximum - root.minimum);
+                root.changed(root.drag-v);
+            }
+            if (e.kind == PointerEventKind.up) {
+                root.released(root.drag-v);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-v = root.minimum + clamp((self.mouse-x - 9px) / root.track-w, 0, 1) * (root.maximum - root.minimum);
+                root.changed(root.drag-v);
+            }
+        }
+    }
+}
+
 component PickRow inherits Rectangle {
     in property <string> label;
     in property <string> shown;
@@ -785,7 +907,7 @@ component PickRow inherits Rectangle {
     callback released();
     height: 30px;
     Text { x: 0px; width: 84px; text: root.label; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-    Slider {
+    Slide {
         x: 90px;
         width: parent.width - 90px - 64px;
         minimum: root.minimum;
@@ -860,10 +982,10 @@ component ColorField inherits Rectangle {
         y: 42px;
         height: 144px;
         spacing: 4px;
-        HorizontalLayout { spacing: 10px; Text { text: "Hue"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 359; value: root.h; changed(v) => { root.h = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
-        HorizontalLayout { spacing: 10px; Text { text: "Saturation"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 1; value: root.sat; changed(v) => { root.sat = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
-        HorizontalLayout { spacing: 10px; Text { text: "Brightness"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 1; value: root.val; changed(v) => { root.val = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
-        HorizontalLayout { spacing: 10px; Text { text: "Opacity"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slider { minimum: 0; maximum: 255; value: root.alpha-value; changed(v) => { root.opacity-changed(v); } } }
+        HorizontalLayout { spacing: 10px; Text { text: "Hue"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slide { minimum: 0; maximum: 359; value: root.h; changed(v) => { root.h = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
+        HorizontalLayout { spacing: 10px; Text { text: "Saturation"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slide { minimum: 0; maximum: 1; value: root.sat; changed(v) => { root.sat = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
+        HorizontalLayout { spacing: 10px; Text { text: "Brightness"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slide { minimum: 0; maximum: 1; value: root.val; changed(v) => { root.val = v; root.changed(hsv(root.h, root.sat, root.val)); } } }
+        HorizontalLayout { spacing: 10px; Text { text: "Opacity"; color: Theme.dim; font-size: 11px; width: 70px; vertical-alignment: center; } Slide { minimum: 0; maximum: 255; value: root.alpha-value; changed(v) => { root.opacity-changed(v); } } }
     }
     if root.open: Rectangle {
         x: 0px;
@@ -897,7 +1019,7 @@ component SliderRow inherits Rectangle {
     callback released();
     height: 38px;
     Text { x: 0px; text: root.label; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-    Slider {
+    Slide {
         x: parent.width - 260px;
         width: 200px;
         minimum: root.minimum;
@@ -947,6 +1069,9 @@ component ThemeTile inherits Rectangle {
     in property <bool> active;
     callback clicked;
     callback edit;
+    accessible-role: button;
+    accessible-label: root.t.name + (root.t.in-use ? ", in use" : "") + (root.active ? ", selected" : "");
+    accessible-action-default => { root.clicked(); }
     // Sizes in the preview are 60% of the real ones, kept within reason so even an extreme theme
     // still looks like a bound: a tall decorative top shrinks, side overhang is capped.
     private property <length> area-h: root.height - 62px;
@@ -1028,22 +1153,14 @@ component ThemeTile inherits Rectangle {
                 }
             }
         }
-        // Details appear while the pointer is over the card.
-        Rectangle {
-            background: #000000d8;
-            opacity: area.has-hover ? 1.0 : 0.0;
-            animate opacity { duration: 120ms; }
-            Text {
-                x: 12px;
-                y: 10px;
-                width: parent.width - 24px;
-                height: parent.height - 20px;
-                text: root.t.detail;
-                color: #ffffff;
-                font-size: 12px;
-                wrap: word-wrap;
-                vertical-alignment: top;
-            }
+        if root.t.in-use: Rectangle {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            width: 54px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.accent;
+            Text { text: "In use"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         }
     }
     Text { x: 14px; y: parent.height - 44px; width: parent.width - 28px; text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
@@ -1062,6 +1179,11 @@ export component SettingsWindow inherits Window {
     default-font-family: "Lexend";
 
     in-out property <int> page: 0;
+    // The pages are gathered into seven groups: 0 Home, 1 Bounds, 2 Look, 3 Features, 4 Settings, 5 Updates, 6 About.
+    pure function group-of(p: int) -> int {
+        return (p == 0 || p == 13) ? 0 : ((p == 1 || p == 2) ? 1 : ((p == 6 || p == 7 || p == 15 || p == 16) ? 2 : ((p >= 8 && p <= 11) ? 3 : (p == 12 ? 4 : ((p == 3 || p == 14) ? 5 : 6)))));
+    }
+    property <int> group: root.group-of(root.page);
     // General
     in-out property <int> create-buttons: 1;
     in-out property <int> menu-mode;
@@ -1101,6 +1223,8 @@ export component SettingsWindow inherits Window {
     in-out property <bool> auto-update: true;
     in-out property <string> update-repo;
     in property <string> update-status;
+    // The Microsoft Store build: the Store updates it, and it has no desktop right-click entry.
+    in property <bool> store-build;
     in property <string> data-dir;
     in property <image> owner-avatar;
     in property <bool> has-owner-avatar;
@@ -1215,6 +1339,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> confirm-reset: 0;
     callback reset-themes();
     callback reset-settings();
+    callback recover-icons();
     callback setting-text(string, string);
     callback new-bound();
     callback bound-title(int, string);
@@ -1249,39 +1374,56 @@ export component SettingsWindow inherits Window {
         Rectangle { x: parent.width - 1px; width: 1px; background: Theme.rule; }
         Image { x: 18px; y: 20px; width: 40px; height: 40px; source: @image-url("logo-256.png"); }
         Text { x: 68px; y: 20px; text: "Bounds"; color: Theme.text; font-size: 20px; font-weight: 700; }
-        Text { x: 68px; y: 46px; text: "Desktop bounds"; color: Theme.dim; font-size: 12px; }
+        Text { x: 68px; y: 46px; text: "Desktop organizer"; color: Theme.dim; font-size: 12px; }
+        Text { x: 20px; y: parent.height - 44px; width: parent.width - 40px; text: "Version " + root.version; color: Theme.dim; font-size: 11px; }
+        Text { x: 20px; y: parent.height - 26px; width: parent.width - 40px; text: "Free. No account, no telemetry."; color: Theme.dim; font-size: 11px; }
         VerticalLayout {
             x: 10px;
-            y: 86px;
+            y: 92px;
             width: parent.width - 20px;
-            spacing: 2px;
+            spacing: 4px;
             alignment: start;
-            NavItem { text: "Welcome"; icon: @image-url("../assets/icons/dashboard.svg"); active: root.page == 0; clicked => { root.page = 0; } }
-            NavItem { text: "Tutorial"; sub: true; icon: @image-url("../assets/icons/info.svg"); active: root.page == 13; clicked => { root.page = 13; } }
-            NavItem { text: "Settings"; icon: @image-url("../assets/icons/settings.svg"); active: root.page == 12; clicked => { root.page = 12; } }
-            NavItem { text: "Personalization"; icon: @image-url("../assets/icons/palette.svg"); active: root.page == 6; clicked => { root.page = 6; } }
-            NavItem { text: "Theme editor"; sub: true; icon: @image-url("../assets/icons/edit.svg"); active: root.page == 7; clicked => { root.page = 7; } }
-            NavItem { text: "Simple Theme Editor"; sub: true; icon: @image-url("../assets/icons/palette.svg"); active: root.page == 15; clicked => { root.page = 15; root.simple-open(); } }
-            NavItem { text: "Tabs and titlebars"; sub: true; icon: @image-url("../assets/icons/tune.svg"); active: root.page == 16; clicked => { root.page = 16; } }
-            NavItem { text: "Folder Links"; icon: @image-url("../assets/icons/folder.svg"); active: root.page == 8; clicked => { root.page = 8; } }
-            NavItem { text: "Hide"; icon: @image-url("../assets/icons/visibility.svg"); active: root.page == 9; clicked => { root.page = 9; } }
-            NavItem { text: "Rollup"; icon: @image-url("../assets/icons/arrow_upward.svg"); active: root.page == 10; clicked => { root.page = 10; } }
-            NavItem { text: "Tabs"; icon: @image-url("../assets/icons/chevron_right.svg"); active: root.page == 11; clicked => { root.page = 11; } }
-            NavItem { text: "Layout"; icon: @image-url("../assets/icons/grid_view.svg"); active: root.page == 2; clicked => { root.page = 2; } }
-            NavItem { text: "Your bounds"; icon: @image-url("../assets/icons/tune.svg"); active: root.page == 1; clicked => { root.page = 1; } }
-            NavItem { text: "Updates"; icon: @image-url("../assets/icons/sync.svg"); active: root.page == 3; clicked => { root.page = 3; } }
-            NavItem { text: "What's new"; sub: true; icon: @image-url("../assets/icons/favorite.svg"); active: root.page == 14; clicked => { root.page = 14; } }
-            NavItem { text: "Credits"; icon: @image-url("../assets/icons/favorite.svg"); active: root.page == 5; clicked => { root.page = 5; root.credits-shown(); } }
-            NavItem { text: "About"; icon: @image-url("../assets/icons/info.svg"); active: root.page == 4; clicked => { root.page = 4; } }
+            NavItem { text: "Home"; icon: @image-url("../assets/icons/folder.svg"); active: root.group == 0; clicked => { root.page = 0; } }
+            NavItem { text: "Bounds"; icon: @image-url("../assets/icons/dashboard.svg"); active: root.group == 1; clicked => { root.page = 1; } }
+            NavItem { text: "Look"; icon: @image-url("../assets/icons/palette.svg"); active: root.group == 2; clicked => { root.page = 6; } }
+            NavItem { text: "Features"; icon: @image-url("../assets/icons/tune.svg"); active: root.group == 3; clicked => { root.page = 8; } }
+            NavItem { text: "Settings"; icon: @image-url("../assets/icons/settings.svg"); active: root.group == 4; clicked => { root.page = 12; } }
+            NavItem { text: "Updates"; icon: @image-url("../assets/icons/sync.svg"); active: root.group == 5; clicked => { root.page = 3; } }
+            NavItem { text: "About"; icon: @image-url("../assets/icons/info.svg"); active: root.group == 6; clicked => { root.page = 4; } }
         }
+    }
+
+    // ---- Tabs along the top of a group of pages ----
+    HorizontalLayout {
+        x: 252px;
+        y: 16px;
+        height: 36px;
+        spacing: 6px;
+        alignment: start;
+        if root.group == 0: SubTab { text: "Welcome"; active: root.page == 0; clicked => { root.page = 0; } }
+        if root.group == 0: SubTab { text: "Tutorial"; active: root.page == 13; clicked => { root.page = 13; } }
+        if root.group == 1: SubTab { text: "Your bounds"; active: root.page == 1; clicked => { root.page = 1; } }
+        if root.group == 1: SubTab { text: "Layouts"; active: root.page == 2; clicked => { root.page = 2; } }
+        if root.group == 2: SubTab { text: "Themes"; active: root.page == 6; clicked => { root.page = 6; } }
+        if root.group == 2: SubTab { text: "Theme editor"; active: root.page == 7; clicked => { root.page = 7; } }
+        if root.group == 2: SubTab { text: "Simple editor"; active: root.page == 15; clicked => { root.page = 15; root.simple-open(); } }
+        if root.group == 2: SubTab { text: "Tabs and titlebars"; active: root.page == 16; clicked => { root.page = 16; } }
+        if root.group == 3: SubTab { text: "Folder links"; active: root.page == 8; clicked => { root.page = 8; } }
+        if root.group == 3: SubTab { text: "Hide"; active: root.page == 9; clicked => { root.page = 9; } }
+        if root.group == 3: SubTab { text: "Rollup"; active: root.page == 10; clicked => { root.page = 10; } }
+        if root.group == 3: SubTab { text: "Tabs"; active: root.page == 11; clicked => { root.page = 11; } }
+        if root.group == 5: SubTab { text: "Updates"; active: root.page == 3; clicked => { root.page = 3; } }
+        if root.group == 5: SubTab { text: "What's new"; active: root.page == 14; clicked => { root.page = 14; } }
+        if root.group == 6: SubTab { text: "About"; active: root.page == 4; clicked => { root.page = 4; } }
+        if root.group == 6: SubTab { text: "Credits"; active: root.page == 5; clicked => { root.page = 5; root.credits-shown(); } }
     }
 
     // ---- Content ----
     Rectangle {
         x: 220px;
-        y: 0px;
+        y: root.group == 4 ? 0px : 40px;
         width: parent.width - 220px;
-        height: parent.height;
+        height: parent.height - self.y;
         clip: true;
 
         // Welcome
@@ -1294,11 +1436,11 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 14px;
                 alignment: start;
-                Page { height: 62px; title: "Welcome to Bounds"; subtitle: "Tidy your desktop into bounds: shaded areas that hold your icons. Draw one on the desktop to begin."; }
+                Page { height: 62px; title: "Welcome to Bounds"; subtitle: "Tidy your desktop into bounds: shaded areas that hold your icons. Drag across an empty part of the desktop to begin."; }
                 DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
-                Caption { text: "GETTING STARTED"; height: 18px; }
+                Caption { text: "Getting started"; height: 18px; }
                 Tips {
-                    heading: "THE BASICS";
+                    heading: "The basics";
                     lines: [
                         "Create a bound: drag across an empty part of the desktop, then choose Create Bound Here.",
                         "Rename a bound: click its title and type.",
@@ -1306,18 +1448,22 @@ export component SettingsWindow inherits Window {
                         "Fill it: drag icons in. Drag them out again to put them back on the desktop.",
                     ];
                 }
-                Caption { text: "POWER UP YOUR DESKTOP"; height: 18px; }
-                HorizontalLayout {
-                    spacing: 12px;
-                    FeatureTile { title: "Personalization"; text: "Themes, colours, fonts, pictures and decorative tops."; icon: @image-url("../assets/icons/palette.svg"); clicked => { root.page = 6; } }
-                    FeatureTile { title: "Folder Links"; text: "Show any folder on your desktop."; icon: @image-url("../assets/icons/folder.svg"); clicked => { root.page = 8; } }
-                    FeatureTile { title: "Hide"; text: "Double-click the desktop to clear it."; icon: @image-url("../assets/icons/visibility.svg"); clicked => { root.page = 9; } }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    FeatureTile { title: "Rollup"; text: "Fold a bound into its title bar."; icon: @image-url("../assets/icons/arrow_upward.svg"); clicked => { root.page = 10; } }
-                    FeatureTile { title: "Tabs"; text: "Drop bounds on each other to stack them."; icon: @image-url("../assets/icons/chevron_right.svg"); clicked => { root.page = 11; } }
-                    FeatureTile { title: "Layout"; text: "Snapping, spacing and saved layouts."; icon: @image-url("../assets/icons/grid_view.svg"); clicked => { root.page = 2; } }
+                Caption { text: "Where to go next"; height: 18px; }
+                Card {
+                    height: 6 * 44px + 5px;
+                    VerticalLayout {
+                        NextRow { title: "Themes"; text: "Colours, fonts, pictures and decorative tops."; clicked => { root.page = 6; } }
+                        Divider { }
+                        NextRow { title: "Folder links"; text: "Show any folder on your desktop."; clicked => { root.page = 8; } }
+                        Divider { }
+                        NextRow { title: "Hide"; text: "Double-click the desktop to clear it."; clicked => { root.page = 9; } }
+                        Divider { }
+                        NextRow { title: "Rollup"; text: "Fold a bound into its title bar."; clicked => { root.page = 10; } }
+                        Divider { }
+                        NextRow { title: "Tabs"; text: "Drop bounds on each other to stack them."; clicked => { root.page = 11; } }
+                        Divider { }
+                        NextRow { title: "Layouts"; text: "Snapping, spacing and saved layouts."; clicked => { root.page = 2; } }
+                    }
                 }
                 Card {
                     height: 72px;
@@ -1341,7 +1487,7 @@ export component SettingsWindow inherits Window {
                 Page { height: 62px; title: "Settings"; subtitle: "How Bounds starts and how you draw bounds. Changes apply straight away."; }
                 Card {
                     height: 118px;
-                    Caption { x: 16px; y: 14px; text: "DRAW A BOUND ON THE DESKTOP WITH"; }
+                    Caption { x: 16px; y: 14px; text: "Draw a bound on the desktop with"; }
                     HorizontalLayout {
                         x: 16px;
                         y: 42px;
@@ -1356,7 +1502,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 118px;
-                    Caption { x: 16px; y: 14px; text: "MENUS"; }
+                    Caption { x: 16px; y: 14px; text: "Menus"; }
                     HorizontalLayout {
                         x: 16px;
                         y: 42px;
@@ -1369,20 +1515,33 @@ export component SettingsWindow inherits Window {
                     }
                     Text { x: 16px; y: 88px; width: parent.width - 32px; text: "How the right-click menus and the Create menu look. Follow Windows goes dark when Windows apps do."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
                 }
+                Caption { text: "Start-up"; height: 18px; }
                 Card {
-                    height: 2 * 60px + 1px;
+                    height: root.store-build ? 60px : 2 * 60px + 1px;
                     VerticalLayout {
-                        ToggleRow { label: "Start Bounds with Windows"; hint: "Runs quietly at sign-in."; checked <=> root.start-with-windows; toggled(v) => { root.setting-bool("start_with_windows", v); } }
-                        Divider { }
-                        ToggleRow { label: "“Configure Bounds” in the desktop right-click menu"; hint: "On Windows 11 it appears under Show more options."; checked <=> root.desktop-menu; toggled(v) => { root.setting-bool("desktop_menu", v); } }
+                        ToggleRow { label: "Start Bounds with Windows"; hint: "Starts Bounds when you sign in to Windows."; checked <=> root.start-with-windows; toggled(v) => { root.setting-bool("start_with_windows", v); } }
+                        if !root.store-build: Divider { }
+                        if !root.store-build: ToggleRow { label: "“Configure Bounds” in the desktop right-click menu"; hint: "On Windows 11 it appears under Show more options."; checked <=> root.desktop-menu; toggled(v) => { root.setting-bool("desktop_menu", v); } }
                     }
                 }
+                Caption { text: "Your desktop icons"; height: 18px; }
                 Card {
                     height: 72px;
-                    Text { x: 16px; y: 14px; text: "Welcome and tutorial"; color: Theme.text; font-size: 14px; font-weight: 600; }
-                    Text { x: 16px; y: 38px; text: "See the first-run tutorial again at any time."; color: Theme.dim; font-size: 12px; }
-                    Chip { x: parent.width - self.width - 16px; y: 19px; width: 170px; text: "Start the tutorial"; clicked => { root.tutorial-step = 0; root.page = 13; } }
+                    Text { x: 16px; y: 14px; text: "Put my icons back"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                    Text { x: 16px; y: 38px; width: parent.width - 280px; text: "Closes Bounds and returns every icon to the desktop."; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    if root.confirm-reset != 3: Chip { x: parent.width - self.width - 16px; y: 19px; width: 170px; text: "Put icons back"; clicked => { root.confirm-reset = 3; } }
+                    if root.confirm-reset == 3: HorizontalLayout {
+                        x: parent.width - 232px - 16px;
+                        y: 19px;
+                        width: 232px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: end;
+                        Chip { text: "Yes, close Bounds"; tone: Theme.danger; clicked => { root.confirm-reset = 0; root.recover-icons(); } }
+                        Chip { text: "Cancel"; clicked => { root.confirm-reset = 0; } }
+                    }
                 }
+                Caption { text: "Reset"; height: 18px; }
                 Card {
                     height: 72px;
                     Text { x: 16px; y: 14px; text: "Reset the theme library"; color: Theme.text; font-size: 14px; font-weight: 600; }
@@ -1514,7 +1673,7 @@ export component SettingsWindow inherits Window {
                 Page { height: 62px; title: "Folder Links"; subtitle: "Show the contents of any folder right on your desktop, and work with its files there."; }
                 DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
                 Tips {
-                    heading: "USING FOLDER LINKS";
+                    heading: "Using folder links";
                     lines: [
                         "Create one: drag across an empty part of the desktop and choose Create Folder Link Here, then pick the folder.",
                         "Open a file or folder: double-click it. Turn on Explore folders in this bound (title bar menu) to open folders in place, with a path you can click back through.",
@@ -1545,7 +1704,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 92px;
-                    Caption { x: 16px; y: 14px; text: "WHAT TO HIDE"; }
+                    Caption { x: 16px; y: 14px; text: "What to hide"; }
                     HorizontalLayout {
                         x: 16px;
                         y: 42px;
@@ -1573,7 +1732,7 @@ export component SettingsWindow inherits Window {
                 Page { height: 62px; title: "Rollup"; subtitle: "Fold a bound into its title bar to keep its icons tucked away until you need them."; }
                 DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
                 Tips {
-                    heading: "USING ROLLUP";
+                    heading: "Using rollup";
                     lines: [
                         "Double-click a title bar to roll the bound up, and again to roll it back down.",
                         "Point at a rolled-up bound's title to peek inside; it closes again when you move away.",
@@ -1614,7 +1773,7 @@ export component SettingsWindow inherits Window {
                 Page { height: 62px; title: "Tabs"; subtitle: "Stack bounds on top of each other and switch between them with tabs."; }
                 DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
                 Tips {
-                    heading: "USING TABS";
+                    heading: "Using tabs";
                     lines: [
                         "Make a tab group: drag a bound by its title and drop it on another bound.",
                         "Switch tabs: click a tab.",
@@ -1664,7 +1823,7 @@ export component SettingsWindow inherits Window {
                         width: kind.preferred-width + 20px;
                         height: 22px;
                         border-radius: 11px;
-                        background: f.portal ? #3b8cff33 : Theme.field-hi;
+                        background: f.portal ? Theme.accent-soft : Theme.field-hi;
                         kind := Text { text: f.kind; color: f.portal ? Theme.accent : Theme.dim; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     }
                     Text { x: 16px; y: 54px; width: parent.width - 32px; text: f.detail; color: Theme.dim; font-size: 12px; overflow: elide; }
@@ -1707,7 +1866,7 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 12px;
                 alignment: start;
-                Page { height: 62px; title: "Layout"; subtitle: "Keep bounds lined up, and save how your desktop is arranged to bring it back later, even on other monitors."; }
+                Page { height: 62px; title: "Layouts"; subtitle: "Keep bounds lined up, and save how your desktop is arranged to bring it back later, even on other monitors."; }
                 DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
                 Card {
                     height: 2 * 60px + 1px;
@@ -1719,7 +1878,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 138px;
-                    Caption { x: 16px; y: 14px; text: "WHEN THE RESOLUTION CHANGES"; }
+                    Caption { x: 16px; y: 14px; text: "When the resolution changes"; }
                     HorizontalLayout {
                         x: 16px;
                         y: 42px;
@@ -1733,7 +1892,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 138px;
-                    Caption { x: 16px; y: 14px; text: "SAVE THE CURRENT LAYOUT"; }
+                    Caption { x: 16px; y: 14px; text: "Save the current layout"; }
                     LineEdit { x: 16px; y: 40px; width: parent.width - 168px; placeholder-text: "Name (optional)"; text <=> root.layout-name; }
                     Chip { x: parent.width - 120px - 16px; width: 120px; y: 40px; text: "Save"; icon: @image-url("../assets/icons/save.svg"); active: true; clicked => { root.layout-save(root.layout-name); root.layout-name = ""; } }
                     Divider { y: 88px; }
@@ -1811,13 +1970,13 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 16px;
                 alignment: start;
-                Page { height: 62px; title: "Updates"; subtitle: "Bounds keeps itself up to date from its GitHub releases."; }
+                Page { height: 62px; title: "Updates"; subtitle: root.store-build ? "The Microsoft Store keeps Bounds up to date." : "Bounds keeps itself up to date from its GitHub releases."; }
                 Card {
-                    height: 150px;
-                    Caption { x: 16px; y: 14px; text: "INSTALLED VERSION"; }
+                    height: root.store-build ? 110px : 150px;
+                    Caption { x: 16px; y: 14px; text: "Installed version"; }
                     Text { x: 16px; y: 34px; text: root.version; color: Theme.text; font-size: 22px; font-weight: 700; }
                     Text { x: 16px; y: 72px; width: parent.width - 32px; text: root.update-status; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
-                    HorizontalLayout {
+                    if !root.store-build: HorizontalLayout {
                         x: 16px;
                         y: 104px;
                         height: 34px;
@@ -1827,19 +1986,11 @@ export component SettingsWindow inherits Window {
                         Chip { text: "Install the latest"; icon: @image-url("../assets/icons/download.svg"); active: true; clicked => { root.install-update(); } }
                     }
                 }
-                Card {
-                    height: 60px + 1px + 78px;
-                    VerticalLayout {
-                        ToggleRow { label: "Update automatically"; hint: "Checks daily, downloads quietly and installs the next time Bounds starts."; checked <=> root.auto-update; toggled(v) => { root.setting-bool("auto_update", v); } }
-                        Divider { }
-                        Rectangle {
-                            height: 78px;
-                            Caption { x: 16px; y: 12px; text: "GITHUB REPOSITORY"; }
-                            LineEdit { x: 16px; y: 34px; width: parent.width - 32px; text <=> root.update-repo; placeholder-text: "owner/name"; accepted(t) => { root.setting-text("update_repo", t); } }
-                        }
-                    }
+                if !root.store-build: Card {
+                    height: 60px;
+                    ToggleRow { label: "Update automatically"; hint: "Checks daily and installs the next time Bounds starts. You are told before Bounds restarts."; checked <=> root.auto-update; toggled(v) => { root.setting-bool("auto_update", v); } }
                 }
-                Text { text: "Private repositories use your GitHub CLI sign-in (gh auth login)."; color: Theme.dim; font-size: 12px; }
+                if !root.store-build: Text { text: "Each download is checked against the SHA-256 hash GitHub publishes for it before it is used."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             }
         }
 
@@ -1849,18 +2000,17 @@ export component SettingsWindow inherits Window {
             y: 28px;
             width: parent.width - 32px;
             height: parent.height - 56px;
-            Page { x: 0px; y: 0px; width: parent.width - 32px; height: 62px; title: "Personalization"; subtitle: "How your bounds look. Click a theme to select it, double-click to edit it in the Theme editor."; }
+            Page { x: 0px; y: 0px; width: parent.width - 32px; height: 62px; title: "Themes"; subtitle: "How your bounds look. Click a theme to select it, double-click to edit it in the Theme editor."; }
             HorizontalLayout {
                 y: 68px;
                 width: parent.width;
                 height: 34px;
                 spacing: 8px;
                 alignment: start;
-                Chip { text: "New theme"; active: true; clicked => { root.theme-new(); } }
+                Chip { text: "Apply to all bounds"; active: true; clicked => { root.theme-use-all(); } }
+                Chip { text: "New theme"; clicked => { root.theme-new(); } }
                 Chip { text: "Duplicate"; clicked => { root.theme-duplicate(); } }
-                Chip { text: "Edit theme"; clicked => { root.page = 7; } }
-                Chip { text: "Simple editor"; clicked => { root.page = 15; root.simple-open(); } }
-                Chip { text: "Apply to all"; clicked => { root.theme-use-all(); } }
+                Chip { text: "Edit"; clicked => { root.page = 7; } }
                 Chip { text: "Import"; clicked => { root.theme-import(); } }
                 Chip { text: "Export"; clicked => { root.theme-export(); } }
                 Chip { text: "Delete"; tone: Theme.danger; enabled: !root.edit-builtin; clicked => { root.theme-delete(); } }
@@ -1871,7 +2021,6 @@ export component SettingsWindow inherits Window {
                 height: parent.height - 114px;
                 content-width: self.width;
                 content-height: root.cat-y(2) + root.cat-h(2) + 8px;
-                Caption { x: 0px; y: 0px; text: "THEMES"; }
                 for name[c] in ["Built-In", "Custom", "Imported"]: Rectangle {
                     x: 0px;
                     y: root.cat-y(c);
@@ -1987,7 +2136,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 84px;
-                    Caption { x: 16px; y: 12px; text: "NAME"; }
+                    Caption { x: 16px; y: 12px; text: "Name"; }
                     LineEdit { x: 16px; y: 34px; width: parent.width - 32px; height: 36px; text <=> root.edit-name; placeholder-text: "Theme name"; edited(t) => { root.theme-edited(); } }
                 }
             }
@@ -2000,7 +2149,7 @@ export component SettingsWindow inherits Window {
                     padding-right: 32px;
                     spacing: 8px;
                     alignment: start;
-                    Caption { text: "QUICK COLOURS"; }
+                    Caption { text: "Quick colours"; }
                     Rectangle {
                         height: 88px;
                         for c[i] in root.palette: Rectangle {
@@ -2015,7 +2164,7 @@ export component SettingsWindow inherits Window {
                             sw := TouchArea { clicked => { root.quick-colour(root.palette-hex[i], Math.round(root.pk-o * 100)); } }
                         }
                     }
-                    Caption { text: "COLOUR"; }
+                    Caption { text: "Colour"; }
                     PickRow { label: "Hue"; value: root.pk-h; maximum: 0.999; shown: Math.round(root.pk-h * 360) + "°"; edited(v) => { root.pk-h = v; root.pick-changed(); } released => { root.pick-done(); } }
                     PickRow { label: "Saturation"; value: root.pk-s; shown: Math.round(root.pk-s * 100) + "%"; edited(v) => { root.pk-s = v; root.pick-changed(); } released => { root.pick-done(); } }
                     PickRow { label: "Brightness"; value: root.pk-v; shown: Math.round(root.pk-v * 100) + "%"; edited(v) => { root.pk-v = v; root.pick-changed(); } released => { root.pick-done(); } }
@@ -2061,7 +2210,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Tabs and titlebars"; subtitle: "How tabs look and when a bound shows its title bar. Changes apply to every bound straight away."; }
-                Caption { text: "TAB STYLE"; }
+                Caption { text: "Tab style"; }
                 Rectangle {
                     height: 112px;
                     for st[i] in ["Menu Only", "Flat", "Segmented", "Rounded"]: StyleChoice {
@@ -2073,7 +2222,7 @@ export component SettingsWindow inherits Window {
                         MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: i; bar: 0; }
                     }
                 }
-                Caption { text: "TITLEBARS"; }
+                Caption { text: "Titlebars"; }
                 Rectangle {
                     height: 112px;
                     for st[i] in ["Always visible", "On mouseover", "Never"]: StyleChoice {
@@ -2150,7 +2299,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 128px;
-                    Caption { x: 16px; y: 12px; text: "NAME AND AUTHOR"; }
+                    Caption { x: 16px; y: 12px; text: "Name and author"; }
                     LineEdit { x: 16px; y: 34px; width: parent.width - 32px; height: 36px; text <=> root.edit-name; placeholder-text: "Theme name"; edited(t) => { root.theme-edited(); } }
                     LineEdit { x: 16px; y: 78px; width: parent.width - 32px; height: 36px; text <=> root.edit-author; placeholder-text: "Author (optional)"; edited(t) => { root.theme-edited(); } }
                 }
@@ -2469,7 +2618,7 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 16px;
                 alignment: start;
-                Page { height: 62px; title: "About"; subtitle: "Free, small and quiet. No account, no telemetry."; }
+                Page { height: 62px; title: "About"; subtitle: "Free for non-commercial use. No account, no telemetry."; }
                 Card {
                     height: about-col.preferred-height;
                     about-col := VerticalLayout {
@@ -2505,7 +2654,7 @@ export component SettingsWindow inherits Window {
                 }
                 Card {
                     height: 70px;
-                    Caption { x: 16px; y: 12px; text: "YOUR DATA"; }
+                    Caption { x: 16px; y: 12px; text: "Your data"; }
                     Text { x: 16px; y: 34px; width: parent.width - 32px; text: root.data-dir; color: Theme.text; font-size: 12px; overflow: elide; }
                 }
             }

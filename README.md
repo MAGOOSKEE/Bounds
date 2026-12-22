@@ -23,7 +23,7 @@
 
 - **Draw a bound, drop icons in.** Only the icons you put in a bound leave the desktop; everything else stays where it was.
 - **Make it yours.** Themes, one-colour looks, see-through backgrounds, fonts and pictures.
-- **Free, small and quiet.** No account, no cloud, no telemetry.
+- **Free for non-commercial use.** No account, no cloud, no telemetry.
 
 ## See it
 
@@ -108,11 +108,11 @@
     <td align="center"><sub><b>Tutorial</b>: a few short steps for your first time</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/theme-groups.png" alt="The theme library in its Built-In, Custom and Imported groups."></td>
+    <td><img src="docs/images/theme-groups.png" alt="The theme library, with the theme in use marked."></td>
     <td><img src="docs/images/editor.png" alt="The theme editor with its live preview."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Themes</b>: a library you can group and add to</sub></td>
+    <td align="center"><sub><b>Themes</b>: a library you can add to</sub></td>
     <td align="center"><sub><b>Theme editor</b>: change anything, see it live</sub></td>
   </tr>
 </table>
@@ -165,7 +165,7 @@ Windows 10 and 11. Not signed yet: if SmartScreen asks, choose **More info**, th
 - Double-click the desktop to hide everything, only the icons outside bounds, or only the bounds.
 - Layouts: save your whole desktop and bring it back, with automatic saves and previews, across monitors.
 - Sharp on every display, following each monitor's scaling.
-- Updates itself quietly from this repository's releases; you can turn that off.
+- Updates itself from this repository's releases (each download is checked against its published SHA-256); you can turn that off.
 
 </details>
 
@@ -210,6 +210,8 @@ program in the install folder (also on the Start menu).
 cargo build --release            # target\release\bounds.exe and bounds-settings.exe
 cargo test --release
 .\scripts\build_installer.ps1    # needs Inno Setup 6; writes dist\Bounds-<version>-windows-x86_64-setup.exe
+.\scripts\build_msix.ps1 -TestSign   # Microsoft Store package (MSIX); see the top of the script for the Store identity
+.\scripts\build_site.ps1           # the website in site\, assembled into dist\site
 python scripts\record_demos.py target\release\bounds.exe   # re-record the demonstration GIFs
 ```
 

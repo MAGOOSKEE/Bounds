@@ -1,0 +1,54 @@
+@font-face { font-family: "Lexend"; src: url("assets/Lexend.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+:root { --bg: #121316; --soft: #181a1e; --rule: #2a2d33; --text: #ecedf0; --dim: #a2a7b2; --accent: #ff8a3d; --ink: #1a0f06; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 "Lexend", "Segoe UI", sans-serif; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { color: #ffb27d; }
+img { max-width: 100%; height: auto; display: block; }
+code { font: 0.88em Consolas, "Cascadia Mono", monospace; background: var(--soft); padding: 1px 6px; border-radius: 3px; }
+.wrap { width: min(1000px, 100% - 40px); margin: 0 auto; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; background: var(--accent); color: var(--ink); padding: 6px 10px; }
+
+header.top { border-bottom: 1px solid var(--rule); }
+header.top .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; font-size: 19px; text-decoration: none; }
+.brand:hover { color: var(--text); }
+.brand img { width: 30px; height: 30px; border-radius: 6px; }
+header nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+header nav a { color: var(--dim); text-decoration: none; }
+header nav a:hover { color: var(--text); text-decoration: underline; }
+
+h1 { font-size: clamp(32px, 4.6vw, 50px); line-height: 1.12; font-weight: 600; margin: 0 0 20px; max-width: 16em; }
+h2 { font-size: 27px; line-height: 1.25; font-weight: 600; margin: 0 0 14px; }
+h3 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+p { margin: 0 0 14px; }
+.dim { color: var(--dim); }
+.btn { display: inline-block; background: var(--accent); color: var(--ink); font-weight: 600; padding: 12px 22px; border-radius: 6px; text-decoration: none; }
+.btn:hover { background: #ffa05f; color: var(--ink); }
+
+.hero { padding: 64px 0 40px; }
+.hero p.lead { font-size: 19px; max-width: 36em; color: var(--dim); }
+.hero .go { display: flex; align-items: center; gap: 24px; margin: 26px 0 10px; flex-wrap: wrap; }
+.hero img { margin-top: 36px; border: 1px solid var(--rule); border-radius: 8px; width: 100%; }
+
+section { padding: 48px 0; border-top: 1px solid var(--rule); }
+.row { display: grid; grid-template-columns: 5fr 7fr; gap: 40px; align-items: center; padding: 26px 0; }
+.row.flip { grid-template-columns: 7fr 5fr; }
+.row.flip .pic { order: -1; }
+.row img { border: 1px solid var(--rule); border-radius: 6px; width: 100%; }
+.text-only { max-width: 40em; }
+dl { margin: 0; }
+dt { font-weight: 600; margin-top: 22px; }
+dd { margin: 4px 0 0; color: var(--dim); max-width: 42em; }
+table { border-collapse: collapse; width: 100%; max-width: 44em; margin: 10px 0 14px; }
+td { border-top: 1px solid var(--rule); padding: 12px 14px 12px 0; vertical-align: top; }
+td:first-child { white-space: nowrap; font-weight: 600; }
+footer { border-top: 1px solid var(--rule); padding: 28px 0 48px; color: var(--dim); font-size: 14px; }
+footer .links { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 14px; }
+.page { padding: 48px 0 32px; max-width: 42em; }
+.page h1 { font-size: 36px; }
+.page h2 { font-size: 21px; margin-top: 32px; }
+.page li { margin-bottom: 6px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 800px) { .row, .row.flip { grid-template-columns: 1fr; gap: 16px; } .row.flip .pic { order: 0; } header nav a:not(:last-child) { display: none; } }

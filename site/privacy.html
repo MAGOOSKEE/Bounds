@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy: Bounds</title>
+<meta name="description" content="What Bounds does, and does not do, with information. Short version: it collects nothing.">
+<meta name="theme-color" content="#0e0f13">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="canonical" href="https://magooskee.github.io/Bounds/privacy.html">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap"><a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Bounds</a><nav aria-label="Main"><a href="./">Home</a></nav></div></header>
+<main id="main" class="wrap page">
+<h1>Privacy policy</h1>
+<p><em>Last updated: December 22, 2026</em></p>
+<p>Bounds ("the app") is a free desktop organizer for Windows. It lets you group the icons on your desktop into labelled areas called bounds. This policy explains what the app does with information.</p>
+
+<h2>The short version</h2>
+<p>Bounds does not collect, sell or share your personal information, and it has no accounts, advertising, analytics or telemetry. Everything you set up stays on your computer. The only times the app contacts the internet are to check GitHub for a newer version of itself (the version from GitHub only) and to show contributor pictures on its Credits page. Both are described below, and the update check can be turned off.</p>
+
+<h2>Information the app handles on your device</h2>
+<p>This information stays on your device and is never sent to the developer or to anyone else.</p>
+<ul>
+<li><b>Desktop contents.</b> Bounds reads the names, icons and positions of the files, folders and shortcuts on your desktop. It uses these to draw them inside your bounds and to remember where you placed them.</li>
+<li><b>Your settings, themes and layouts.</b> Your bounds, their names, positions, sizes, themes, colours and options are saved as ordinary files in your user profile (<code>%APPDATA%\Bounds</code>). Bounds also remembers a layout for each combination of monitors, resolution and display scaling, so your arrangement comes back when your screens change. A theme you export to share is one file that contains the pictures it uses.</li>
+<li><b>Display information.</b> Bounds reads the number, size and scaling of your monitors so it can place bounds correctly.</li>
+<li><b>Start-up entry.</b> If you choose to start Bounds when you sign in, a start-up entry is created for your Windows account (in the Store version, Windows' own start-up setting). You can turn it off in the app's settings or in Windows.</li>
+<li><b>Troubleshooting files.</b> If Bounds stops on an internal error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>. If you turn on diagnostics in the settings it also writes log files to <code>%APPDATA%\Bounds\diagnostics</code>. These stay on your computer and are never uploaded.</li>
+</ul>
+<p>You can delete all of this by uninstalling Bounds and deleting the <code>%APPDATA%\Bounds</code> folder.</p>
+
+<h2>Contact with the internet</h2>
+<p>Bounds contacts GitHub (github.com and api.github.com, run by GitHub, Inc.) in two cases. It uses the <code>curl.exe</code> tool that comes with Windows to do so.</p>
+<ol>
+<li><b>Checking for updates (version from GitHub only).</b> Unless you turn it off, Bounds asks GitHub shortly after it starts, and then from time to time, whether a newer release exists. If one does, Bounds downloads it, checks it against the SHA-256 checksum GitHub publishes for that file, and installs it the next time the app starts, after telling you it is restarting. The request is an ordinary web request that identifies itself as "bounds-updater". Like any website request, it lets GitHub see your IP address. Bounds sends no information from your desktop, files or settings. You can turn automatic checks off in the app's Updates page. When they are off, Bounds only contacts GitHub if you ask it to check. The Microsoft Store version does not check for updates at all: the Store does that.</li>
+<li><b>Credits page.</b> When you open the Credits page, Bounds asks GitHub for the list of the project's contributors and downloads their public profile pictures. The pictures are saved in <code>%APPDATA%\Bounds\avatars</code> so they don't need to be fetched again.</li>
+</ol>
+<p>GitHub handles those requests under its own <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. Bounds does not contact any other server and does not use cookies or tracking technologies. If you set a <code>BOUNDS_GITHUB_TOKEN</code> environment variable yourself (for a private copy of the project), Bounds sends that token to GitHub with its requests; nothing is ever borrowed from other programs.</p>
+
+<h2>Information the app does not collect</h2>
+<p>Bounds does not collect your name, email address, location, device identifiers, browsing activity, the contents of your files, usage statistics or crash reports.</p>
+
+<h2>Sharing of information</h2>
+<p>Because the app collects no personal information, there is nothing to sell, rent or disclose to third parties. The developer does not receive the requests described above. They go directly from your computer to GitHub.</p>
+
+<h2>Files you open and move</h2>
+<p>When you open, move or arrange items through Bounds, the app uses the standard Windows functions for those actions. Bounds does not upload or copy your files anywhere.</p>
+
+<h2>Distribution through the Microsoft Store</h2>
+<p>If you get Bounds from the Microsoft Store, Microsoft handles the download and update process under its own <a href="https://privacy.microsoft.com">privacy statement</a>. Microsoft may provide the developer with aggregated statistics, such as the number of downloads, that do not identify you.</p>
+
+<h2>Children</h2>
+<p>Bounds does not knowingly collect any information from anyone, including children under 13.</p>
+
+<h2>Security</h2>
+<p>Your settings are stored in your own user profile and are protected by your Windows account permissions. Bounds does not run a Windows service or open network ports. Updates are downloaded over an encrypted (HTTPS) connection and verified against a published checksum before use.</p>
+
+<h2>Changes to this policy</h2>
+<p>If the app's handling of information changes, this policy will be updated before that version is released. The "Last updated" date shows the latest revision.</p>
+
+<h2>Contact</h2>
+<p>Questions about this policy can be sent through the project's <a href="https://github.com/MAGOOSKEE/Bounds/issues">issue page</a>.</p>
+</main>
+<footer><div class="wrap"><div class="links"><a href="./">Home</a><a href="https://github.com/MAGOOSKEE/Bounds">GitHub</a><a href="https://github.com/MAGOOSKEE/Bounds/issues">Support</a></div></div></footer>
+</body>
+</html>

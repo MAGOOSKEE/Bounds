@@ -16,7 +16,7 @@ const SRC: i32 = 64;
 pub fn draw(dc: HDC, mask: &[u8], r: &RECT, color: COLORREF, pct: i32) {
     let side = ((r.right - r.left).min(r.bottom - r.top) * pct / 100).max(6);
     let (x0, y0) = (r.left + ((r.right - r.left) - side) / 2, r.top + ((r.bottom - r.top) - side) / 2);
-    let (cr, cg, cb) = ((color.0 & 0xFF) as u32, ((color.0 >> 8) & 0xFF) as u32, ((color.0 >> 16) & 0xFF) as u32);
+    let (cr, cg, cb) = (color.0 & 0xFF, (color.0 >> 8) & 0xFF, (color.0 >> 16) & 0xFF);
     let mut px = vec![0u32; (side * side) as usize];
     for y in 0..side {
         for x in 0..side {
@@ -84,7 +84,7 @@ pub fn fill_alpha(dc: HDC, r: &RECT, color: COLORREF, alpha: u32) {
         return;
     }
     let a = alpha;
-    let (cr, cg, cb) = ((color.0 & 0xFF) as u32, ((color.0 >> 8) & 0xFF) as u32, ((color.0 >> 16) & 0xFF) as u32);
+    let (cr, cg, cb) = (color.0 & 0xFF, (color.0 >> 8) & 0xFF, (color.0 >> 16) & 0xFF);
     let px = vec![(a << 24) | ((cr * a / 255) << 16) | ((cg * a / 255) << 8) | (cb * a / 255); (w * h) as usize];
     blit_argb(dc, r.left, r.top, w, h, &px);
 }

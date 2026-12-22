@@ -20,6 +20,19 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
           .\scripts\build_installer.ps1
+      - name: Store package (MSIX)
+        # Needs the app's identity from Partner Center, set as repository variables:
+        # STORE_IDENTITY_NAME, STORE_PUBLISHER (CN=...) and STORE_PUBLISHER_DISPLAY_NAME. Skipped without them.
+        if: ${{ vars.STORE_IDENTITY_NAME != '' && vars.STORE_PUBLISHER != '' }}
+        shell: pwsh
+        run: .\scripts\build_msix.ps1 -SkipBuild -IdentityName "${{ vars.STORE_IDENTITY_NAME }}" -Publisher "${{ vars.STORE_PUBLISHER }}" -PublisherDisplayName "${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}"
+      - name: Checksums
+        shell: pwsh
+        run: |
+          # The updater checks every download against these (GitHub also publishes the same hashes itself).
+          $files = @('target/release/bounds.exe','target/release/bounds-settings.exe','target/release/bounds-recover.exe') + (Get-ChildItem dist -Filter *.exe | ForEach-Object { $_.FullName })
+          $files | ForEach-Object { $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(); "$h  $(Split-Path $_ -Leaf)" } | Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
       - name: Release notes
         shell: pwsh
         run: |
@@ -40,6 +53,8 @@ jobs:
           fail_on_unmatched_files: false
           files: |
             dist/*.exe
+            dist/*.msix
+            SHA256SUMS.txt
             target/release/bounds.exe
             target/release/bounds-settings.exe
             target/release/bounds-recover.exe

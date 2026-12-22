@@ -203,25 +203,6 @@ pub fn spacing_fresh() -> (i32, i32) {
     spacing()
 }
 
-/// Where each icon in a bound should land when Bounds lets go of it (on exit, after a crash, at
-/// sign-out): its spot inside its bound, so the desktop looks about right even without Bounds.
-pub fn set_return_positions(targets: &HashMap<String, (i32, i32)>) {
-    if test_copy() {
-        return;
-    }
-    let (mut saved, flags) = load_saved();
-    let mut changed = false;
-    for (name, pos) in targets {
-        if saved.get(name) != Some(pos) {
-            saved.insert(name.clone(), *pos);
-            changed = true;
-        }
-    }
-    if changed {
-        write_saved(&saved, flags);
-    }
-}
-
 /// How many of the icons that should be hidden are back on the desktop (Explorer re-laid them
 /// out, e.g. after a refresh or a rename), out of how many there are.
 pub fn hidden_back(boundd: &HashSet<String>) -> (usize, usize) {
@@ -491,7 +472,9 @@ pub fn snap_loose(managed: &HashSet<String>) {
     if !wants {
         return;
     }
-    let Some(lv) = listview() else { return };
+    if listview().is_none() {
+        return;
+    }
     remember_grid();
     let Some((ox, oy)) = GRID_ORIGIN.lock().ok().and_then(|g| *g) else { return };
     let (cx, cy) = spacing();
@@ -531,32 +514,6 @@ pub fn snap_loose(managed: &HashSet<String>) {
     }
 }
 
-/// How Explorer draws an icon relative to the position it is given: (left, top) of the item's
-/// box minus its position, and the box's width. Measured on any icon that is on the desktop.
-pub fn box_offset() -> Option<(i32, i32, i32)> {
-    let lv = listview()?;
-    let r = Remote::open(lv)?;
-    for (i, (_, p)) in list().into_iter().enumerate() {
-        if is_off(&p) {
-            continue;
-        }
-        unsafe {
-            // LVM_GETITEMRECT with LVIR_BOUNDS (0) in .left on the way in.
-            let rc = RECT::default();
-            let _ = WriteProcessMemory(r.proc, r.at(OFF_POINT), &rc as *const _ as *const c_void, std::mem::size_of::<RECT>(), None);
-            if send(lv, 0x100E, i, r.at(OFF_POINT) as isize) == 0 {
-                continue;
-            }
-            let mut b = RECT::default();
-            let _ = ReadProcessMemory(r.proc, r.at(OFF_POINT), &mut b as *mut _ as *mut c_void, std::mem::size_of::<RECT>(), None);
-            if b.right > b.left {
-                return Some((b.left - p.x, b.top - p.y, b.right - b.left));
-            }
-        }
-    }
-    None
-}
-
 /// The window that holds the icon list: Program Manager, or on older Windows (after the desktop is
 /// asked for a wallpaper layer) a WorkerW. Bounds must live in this one to be seen above the icons.
 pub fn desktop_host() -> Option<HWND> {
@@ -575,15 +532,6 @@ pub fn defview_layered() -> bool {
         let Ok(dv) = GetParent(lv) else { return false };
         (GetWindowLongPtrW(dv, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize) != 0
     }
-}
-
-/// Every desktop icon's name and position (for noticing icons the user dragged).
-pub fn positions() -> Vec<(String, i32, i32)> {
-    list().into_iter().map(|(n, p)| (n, p.x, p.y)).collect()
-}
-
-pub fn offscreen(x: i32) -> bool {
-    x >= 20000 || x <= -5000
 }
 
 /// Undo everything: every off-screen icon returns, auto-arrange and visibility are restored.

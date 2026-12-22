@@ -13,7 +13,67 @@ fn reg(args: &[&str]) -> bool {
 
 const TASK: &str = "Bounds";
 
+/// True when this copy runs from an installed package (the Microsoft Store build). Such a copy is
+/// updated by the Store, starts through its package's start-up task and cannot add shell menu entries.
+pub fn is_packaged() -> bool {
+    use std::sync::OnceLock;
+    static PACKAGED: OnceLock<bool> = OnceLock::new();
+    *PACKAGED.get_or_init(|| {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+        }
+        let mut len = 0u32;
+        // ERROR_INSUFFICIENT_BUFFER (122) when there is a package; APPMODEL_ERROR_NO_PACKAGE (15700) when not.
+        unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) == 122 }
+    })
+}
+
+/// The packaged build's start-up task (declared in the package manifest). Windows only lets the package's main
+/// program (bounds.exe) change it, so the settings window asks the main program through `ipc`. The answer is kept in
+/// a small file so every program can show it. `on` = Some(true/false) turns it on or off; None only refreshes the file.
+fn store_startup(on: Option<bool>) {
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows_core::HSTRING;
+    std::thread::spawn(move || -> Option<()> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let task = StartupTask::GetAsync(&HSTRING::from("BoundsStartup")).ok()?.join().ok()?;
+        match on {
+            Some(true) => {
+                task.RequestEnableAsync().ok()?.join().ok()?;
+            }
+            Some(false) => {
+                task.Disable().ok()?;
+            }
+            None => {}
+        }
+        let st = task.State().ok()?;
+        let enabled = st == StartupTaskState::Enabled || st == StartupTaskState::EnabledByPolicy;
+        let _ = std::fs::create_dir_all(crate::model::data_dir());
+        let _ = std::fs::write(crate::model::data_dir().join("startup-state.txt"), if enabled { "1" } else { "0" });
+        Some(())
+    });
+}
+
+/// Whether this program is the package's main program (the only one Windows lets change the start-up task).
+fn is_main_program() -> bool {
+    std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("bounds.exe"))).unwrap_or(false)
+}
+
+/// Main program, at start-up: write down whether the start-up task is on now (the user can change it in Windows).
+pub fn refresh_store_startup() {
+    if is_packaged() && is_main_program() {
+        store_startup(None);
+    }
+}
+
 pub fn start_with_windows() -> bool {
+    if is_packaged() {
+        return std::fs::read_to_string(crate::model::data_dir().join("startup-state.txt")).map(|t| t.trim() == "1").unwrap_or(false);
+    }
     reg(&["query", RUN_KEY, "/v", "Bounds"]) || Command::new("schtasks").args(["/Query", "/TN", TASK]).creation_flags(NO_WINDOW).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
@@ -44,6 +104,14 @@ fn task_xml(exe: &Path) -> String {
 /// Start Bounds when you sign in. A scheduled task (not a Run entry) so there is no start-up
 /// delay, and it runs at above-normal priority so the bounds are ready as the desktop appears.
 pub fn set_start_with_windows(on: bool, exe: &Path) {
+    if is_packaged() {
+        if is_main_program() {
+            store_startup(Some(on));
+        } else {
+            crate::ipc::send(if on { "store-startup\ton" } else { "store-startup\toff" });
+        }
+        return;
+    }
     reg(&["delete", RUN_KEY, "/v", "Bounds", "/f"]); // an older install may have used this
     if on {
         let xml = std::env::temp_dir().join("bounds-task.xml");
@@ -76,11 +144,15 @@ pub fn logo_file() -> std::path::PathBuf {
 }
 
 pub fn desktop_entry() -> bool {
-    reg(&["query", MENU_KEY])
+    // A packaged app's registry writes are private to it, so Explorer would never see this entry.
+    !is_packaged() && reg(&["query", MENU_KEY])
 }
 
 /// The top entry of the desktop right-click menu ("Show more options" on Windows 11).
 pub fn set_desktop_entry(on: bool, exe: &Path) {
+    if is_packaged() {
+        return;
+    }
     if on {
         let e = exe.display().to_string();
         reg(&["add", MENU_KEY, "/ve", "/d", "Configure Bounds", "/f"]);

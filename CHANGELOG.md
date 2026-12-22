@@ -3,6 +3,22 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.3.0
+- The settings window has a new layout: seven places instead of seventeen, with the related pages as tabs along the top, and one orange accent throughout.
+  <br><img src="docs/images/themes.png" width="720" alt="The new settings window on the Themes page, with tabs along the top and an In use mark on the applied theme.">
+- A theme in use by a bound is marked in the theme library, and Apply to all bounds is now the main button there.
+- A theme exported to a file carries its pictures with it, so it looks the same on another computer; importing one that is missing pictures says which.
+- Applying an unsaved theme saves it as My theme 1, 2 and so on, instead of piling up copies called Unsaved Theme.
+- Before restarting to apply an update Bounds says so on screen, and if the settings window was open it opens again on What's new.
+- Every downloaded update is checked against the SHA-256 hash GitHub publishes for it, and Bounds no longer borrows a GitHub sign-in from other programs.
+- Buttons, switches and the sidebar can be used from the keyboard (Tab, then Space or Enter) and are named for screen readers.
+- If Bounds stops on an internal error it now leaves a short note in crash.txt in its data folder.
+- Fixed: refreshing the desktop made every bound vanish and every icon jump back for a second or more while Bounds restarted itself; the icons are now hidden again as Explorer moves them, with nothing restarted.
+- Fixed: applying themes with different title bar heights made bounds rolled up on the taskbar creep upwards and stay there.
+- Fixed: a command sent from the settings window in quick succession with another could be lost.
+- Starting Bounds while it is already running opens the settings, and Settings has a new Put my icons back button.
+- Bounds is available as a Microsoft Store package, which the Store keeps up to date.
+
 ## 0.2.2
 - Tabs match the pictures on the Tabs and titlebars page: the segmented control has its own darker body and edge, the lit tab is a pill, and tab names are drawn on the whole title bar so a short bar never clips them (before, on a thin bar the names could be cut off). The lit tab slides to the one you choose.
   <br><img src="docs/images/tabs-vs-settings.jpg" width="560" alt="Rounded, segmented and flat tabs: the pictures on the Tabs and titlebars page on the left, the real bound on the right.">

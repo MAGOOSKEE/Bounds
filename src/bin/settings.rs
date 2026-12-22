@@ -4,7 +4,6 @@
 #![windows_subsystem = "windows"]
 
 use std::cell::RefCell;
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -17,7 +16,8 @@ use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
+use windows::Win32::UI::Shell::ShellExecuteW;
 
 slint::include_modules!();
 
@@ -280,7 +280,13 @@ fn sync_picker(u: &SettingsWindow) {
     u.set_pk_hex(format!("{rgb:06X}").into());
 }
 
+/// The ids of the themes some bound uses right now.
+fn themes_in_use() -> std::collections::HashSet<String> {
+    model::load().into_iter().map(|b| b.theme).collect()
+}
+
 fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
+    let used = themes_in_use();
     let mut seen = [0i32; 3];
     all.iter()
         .map(|t| {
@@ -289,7 +295,7 @@ fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
             seen[cat] += 1;
             (t, cat as i32, slot)
         })
-        .map(|(t, cat, slot)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), top: tile_top(t).unwrap_or_default(), has_top: !t.top_image.is_empty(), top_h: t.top_height, top_over: t.top_over.min(t.top_height), top_side: t.top_side, title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline })
+        .map(|(t, cat, slot)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), top: tile_top(t).unwrap_or_default(), has_top: !t.top_image.is_empty(), top_h: t.top_height, top_over: t.top_over.min(t.top_height), top_side: t.top_side, title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id) })
         .collect()
 }
 
@@ -465,8 +471,12 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
 }
 
 fn open_url(url: &str) {
+    // Handed to Windows as it is (no command interpreter in between to read anything into it).
     if url.starts_with("https://") {
-        let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).creation_flags(0x0800_0000).spawn();
+        let w: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            ShellExecuteW(None, w!("open"), PCWSTR(w.as_ptr()), None, None, SW_SHOWNORMAL);
+        }
     }
 }
 
@@ -641,7 +651,17 @@ fn start_demos(ui: &SettingsWindow) -> slint::Timer {
     timer
 }
 
+/// Say why the window cannot open (a program with no window would just seem to do nothing).
+fn cannot_start(what: &str, e: impl std::fmt::Display) -> ! {
+    let text: Vec<u16> = format!("Bounds could not open its settings window.\n\n{what}: {e}\n\nTry again, or restart the computer. If it keeps happening, please report it at github.com/MAGOOSKEE/Bounds/issues").encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Bounds"), MB_OK | MB_ICONWARNING);
+    }
+    std::process::exit(1)
+}
+
 fn main() {
+    bounds_core::crash::install("Bounds settings");
     // One settings window at a time: bring the open one forward instead.
     unsafe {
         let _m = CreateMutexW(None, true, w!("Local\\Bounds.Settings")).ok();
@@ -653,10 +673,9 @@ fn main() {
             }
             return;
         }
-        std::mem::forget(_m);
     }
 
-    let ui = SettingsWindow::new().expect("settings window");
+    let ui = SettingsWindow::new().unwrap_or_else(|e| cannot_start("The window", e));
     let exe = bounds_exe();
     let st = settings::load();
 
@@ -670,7 +689,8 @@ fn main() {
     ui.set_start_with_windows(integration::start_with_windows());
     ui.set_desktop_menu(integration::desktop_entry());
     ui.set_data_dir(model::data_dir().display().to_string().into());
-    ui.set_update_status("Not checked yet.".into());
+    ui.set_store_build(update::store_managed());
+    ui.set_update_status(if update::store_managed() { "Updates for this copy come from the Microsoft Store." } else { "Not checked yet." }.into());
 
     let bounds_model = Rc::new(VecModel::from(bound_rows()));
     let layouts_model = Rc::new(VecModel::from(layout_rows()));
@@ -800,7 +820,7 @@ fn main() {
         });
     }
     {
-        let (need, toast) = (need_app.clone(), toast.clone());
+        let need = need_app.clone();
         ui.on_layout_restore(move |id| {
             if need() {
                 // Bounds asks "Restore this layout?" itself, so there is one confirmation everywhere.
@@ -938,6 +958,19 @@ fn main() {
             }
         };
         refresh_library();
+        // The "In use" marks follow what the bounds really use (also when a theme is picked on the desktop).
+        {
+            let (refresh, last) = (refresh_library.clone(), Rc::new(RefCell::new(themes_in_use())));
+            let timer = slint::Timer::default();
+            timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1200), move || {
+                let now = themes_in_use();
+                if now != *last.borrow() {
+                    *last.borrow_mut() = now;
+                    refresh();
+                }
+            });
+            std::mem::forget(timer);
+        }
         sync_picker(&ui);
         theme_to_ui(&ui, &current.borrow(), &fonts);
 
@@ -1020,6 +1053,12 @@ fn main() {
                 // (a built-in theme that was changed is kept as a copy of its own).
                 // What is on disk is what Bounds will load, so the editor is compared with that (not with the copy
                 // held here, which already has the changes made since the last Save).
+                // An unsaved theme that is applied is kept under a name of its own, not as one more "Unsaved Theme".
+                if u.get_edit_name().trim().is_empty() || u.get_edit_name().as_str() == "Unsaved Theme" {
+                    let taken: Vec<String> = theme::load_all().into_iter().map(|t| t.name).collect();
+                    let n = (1..).find(|n| !taken.contains(&format!("My theme {n}"))).unwrap_or(1);
+                    u.set_edit_name(format!("My theme {n}").into());
+                }
                 let on_disk = theme::load_all().into_iter().find(|t| t.id == cur.id);
                 let unchanged = on_disk.as_ref().is_some_and(|d| theme_from_ui(&u, &cur).to_text() == d.to_text());
                 if unchanged {
@@ -1057,8 +1096,13 @@ fn main() {
                         if let Some(u) = weak.upgrade() {
                             theme_to_ui(&u, &t, &fonts);
                         }
+                        let missing = theme::missing_pictures(&t);
                         *current.borrow_mut() = t;
-                        toast("Theme imported");
+                        if missing.is_empty() {
+                            toast("Theme imported");
+                        } else {
+                            toast(&format!("Theme imported, but its picture{} not in the file: {}", if missing.len() == 1 { " is" } else { "s are" }, missing.join(", ")));
+                        }
                     }
                     Err(e) => toast(&format!("Could not import: {e}")),
                 }
@@ -1235,6 +1279,16 @@ fn main() {
             });
         }
         {
+            // The recovery program closes Bounds, puts every icon back and says so.
+            let toast = toast.clone();
+            ui.on_recover_icons(move || {
+                let exe = bounds_exe().with_file_name("bounds-recover.exe");
+                if std::process::Command::new(exe).spawn().is_err() {
+                    toast("The recovery program (bounds-recover.exe) was not found next to Bounds.");
+                }
+            });
+        }
+        {
             // Start over with themes: the ones you made go; the built-in ones stay.
             let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
             ui.on_reset_themes(move || {
@@ -1299,7 +1353,9 @@ fn main() {
     {
         let (weak, fm, lm, last) = (ui.as_weak(), bounds_model.clone(), layouts_model.clone(), last.clone());
         timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
-            let Some(u) = weak.upgrade() else { return };
+            if weak.upgrade().is_none() {
+                return;
+            }
             let bounds_text = std::fs::read_to_string(model::data_dir().join("bounds.ini")).unwrap_or_default();
             let ids: Vec<(String, String)> = layouts::list().into_iter().map(|m| (m.id, m.name)).collect();
             let mut l = last.borrow_mut();
@@ -1337,7 +1393,7 @@ fn main() {
     // First run: a small welcome window comes first; it can open the tutorial or the settings.
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--welcome") {
-        let w = WelcomeWindow::new().expect("welcome window");
+        let w = WelcomeWindow::new().unwrap_or_else(|e| cannot_start("The welcome window", e));
         let (ww, uw) = (w.as_weak(), ui.as_weak());
         let open = move |page: Option<i32>| {
             if let Some(w) = ww.upgrade() {
@@ -1354,9 +1410,15 @@ fn main() {
         let o = open.clone();
         w.on_later(move || o(None));
         w.on_configure(move || open(Some(12)));
-        w.show().expect("show");
-        slint::run_event_loop().expect("run");
+        if let Err(e) = w.show() {
+            cannot_start("Showing the window", e);
+        }
+        if let Err(e) = slint::run_event_loop() {
+            cannot_start("Running the window", e);
+        }
         return;
     }
-    ui.run().expect("run");
+    if let Err(e) = ui.run() {
+        cannot_start("Running the window", e);
+    }
 }

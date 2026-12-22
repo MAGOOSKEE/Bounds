@@ -115,6 +115,7 @@ impl Theme {
     }
 
     /// The themes that come with Bounds. The first eleven keep a fixed order (older saves refer to them by number).
+    #[allow(clippy::vec_init_then_push)]
     pub fn builtins() -> Vec<Theme> {
         let mut v = Vec::new();
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x15171b, band: 0x1f2229, rule: 0x2f343d, text: 0xeceef1, dim: 0x8a909b, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x2f3540, alpha: 228, shadow: true, band_on_hover: false, radius: 12, outline: false, outline_color: 0x2f343d, ..Theme::base("dark", "Dark") });
@@ -317,6 +318,8 @@ pub fn reset_user_themes() -> usize {
             }
         }
     }
+    // The pictures that came with imported themes go with them.
+    let _ = std::fs::remove_dir_all(themes_dir().join("pictures"));
     n
 }
 
@@ -458,7 +461,7 @@ pub fn load_all() -> Vec<Theme> {
             }
         }
     }
-    mine.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    mine.sort_by_key(|a| a.name.to_lowercase());
     all.extend(mine);
     all
 }
@@ -475,11 +478,30 @@ pub fn delete_user(id: &str) {
     if safe_id(id) && !BUILTIN_IDS.contains(&id) {
         let _ = std::fs::remove_file(themes_dir().join(format!("{id}.btheme")));
         let _ = std::fs::remove_file(themes_dir().join(format!("{id}.theme")));
+        remove_unused_pictures(&themes_dir(), id);
+    }
+}
+
+/// Remove the pictures that came with the imported theme `id`, unless another theme (a copy saved
+/// from it) still uses one of them.
+fn remove_unused_pictures(themes: &Path, id: &str) {
+    let dir = themes.join("pictures").join(id);
+    if !dir.is_dir() {
+        return;
+    }
+    let shown = dir.display().to_string();
+    let used = std::fs::read_dir(themes).map(|rd| rd.flatten().any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&shown)))).unwrap_or(true);
+    if !used {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
 /// Read a `.btheme` file someone sent you (a `.theme` from an older version works too) and add it to the library (with a new id).
 pub fn import(path: &Path) -> Result<Theme, String> {
+    // A theme with its pictures is a few megabytes at most; anything far bigger is not one.
+    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 80 * 1024 * 1024 {
+        return Err("that file is too big to be a Bounds theme".into());
+    }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     if !text.contains("name=") {
         return Err("that does not look like a Bounds theme".into());
@@ -488,18 +510,171 @@ pub fn import(path: &Path) -> Result<Theme, String> {
     // The "import-" start of the id is what files it under Imported in the library.
     let mut t = Theme::parse(&format!("import-{}", new_id(&stem)), &text);
     t.builtin = false;
+    let pictures = themes_dir().join("pictures").join(&t.id);
+    unpack_pictures(&mut t, &text, &pictures);
     save_user(&t)?;
     Ok(t)
 }
 
-/// Write a theme to a file to share it.
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(B64[(n >> 18) as usize & 63] as char);
+        out.push(B64[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0);
+    for ch in s.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'=') {
+        let v = B64.iter().position(|&x| x == ch)? as u32;
+        acc = acc << 6 | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// The theme's pictures (body, title bar, decorative top and its drop-down twin), by field name.
+fn picture_fields(t: &mut Theme) -> [(&'static str, &mut String); 4] {
+    [("image", &mut t.image), ("header_image", &mut t.header_image), ("top_image", &mut t.top_image), ("top_image_alt", &mut t.top_image_alt)]
+}
+
+/// The pictures a theme uses that are no longer on this computer.
+pub fn missing_pictures(t: &Theme) -> Vec<String> {
+    let mut c = t.clone();
+    picture_fields(&mut c).into_iter().filter(|(_, p)| !p.is_empty() && !Path::new(p.as_str()).exists()).map(|(_, p)| Path::new(p.as_str()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone())).collect()
+}
+
+/// Write a theme to a file to share it. Its pictures go inside the file, so the theme looks the same on
+/// another computer (a picture that cannot be read is left out, and the theme keeps working without it).
 pub fn export(t: &Theme, path: &Path) -> Result<(), String> {
-    std::fs::write(path, t.to_text()).map_err(|e| e.to_string())
+    const MAX_PICTURE: u64 = 12 * 1024 * 1024;
+    let mut copy = t.clone();
+    let mut embeds = String::new();
+    for (field, p) in picture_fields(&mut copy) {
+        if p.is_empty() {
+            continue;
+        }
+        let src = PathBuf::from(p.as_str());
+        let ok = std::fs::metadata(&src).map(|m| m.len() <= MAX_PICTURE).unwrap_or(false);
+        match (ok, std::fs::read(&src)) {
+            (true, Ok(bytes)) => {
+                let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "picture.png".into());
+                embeds.push_str(&format!("embed_{field}={}|{}\n", one_line(&name).replace('|', "_"), b64_encode(&bytes)));
+                *p = name;
+            }
+            _ => p.clear(),
+        }
+    }
+    std::fs::write(path, copy.to_text() + &embeds).map_err(|e| e.to_string())
+}
+
+/// Put the pictures a shared theme carries into this computer's theme folder and point the theme at them.
+fn unpack_pictures(t: &mut Theme, text: &str, dir: &Path) {
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("embed_") else { continue };
+        let Some((field, val)) = rest.split_once('=') else { continue };
+        let Some((name, data)) = val.split_once('|') else { continue };
+        // A file name only: nothing from the file may place a picture anywhere else.
+        let name: String = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // Pictures only: a theme file must not be able to put any other kind of file on this computer.
+        let picture = Path::new(&name).extension().and_then(|x| x.to_str()).is_some_and(|x| ["png", "jpg", "jpeg", "bmp", "gif"].contains(&x.to_ascii_lowercase().as_str()));
+        if name.is_empty() || name.starts_with('.') || name.contains(':') || !picture {
+            continue;
+        }
+        let Some(bytes) = b64_decode(data) else { continue };
+        if std::fs::create_dir_all(dir).is_err() {
+            continue;
+        }
+        let out = dir.join(&name);
+        if std::fs::write(&out, bytes).is_err() {
+            continue;
+        }
+        let out = out.display().to_string();
+        for (f, p) in picture_fields(t) {
+            if f == field {
+                *p = out.clone();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_file_can_only_unpack_pictures() {
+        let dir = std::env::temp_dir().join(format!("bounds-unpack-test-{}", std::process::id()));
+        let data = b64_encode(b"not a picture");
+        let text = format!("name=x\nembed_image=run.exe|{data}\nembed_header_image=..|{data}\nembed_top_image=a.png:hidden|{data}\nembed_top_image_alt=../../up.png|{data}\n");
+        let mut t = Theme::parse("import-x", &text);
+        unpack_pictures(&mut t, &text, &dir);
+        assert!(t.image.is_empty() && t.header_image.is_empty() && t.top_image.is_empty());
+        // A path in the name is cut down to the file name, inside the folder.
+        assert_eq!(Path::new(&t.top_image_alt), dir.join("up.png"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pictures_go_with_their_theme_unless_another_uses_them() {
+        let root = std::env::temp_dir().join(format!("bounds-pictures-test-{}", std::process::id()));
+        let pics = root.join("pictures").join("import-a");
+        std::fs::create_dir_all(&pics).unwrap();
+        std::fs::write(root.join("copy.btheme"), format!("image={}\n", pics.join("p.png").display())).unwrap();
+        remove_unused_pictures(&root, "import-a");
+        assert!(pics.exists(), "a copy still uses the picture");
+        std::fs::remove_file(root.join("copy.btheme")).unwrap();
+        remove_unused_pictures(&root, "import-a");
+        assert!(!pics.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for data in [&b""[..], b"a", b"ab", b"abc", b"abcd", &[0u8, 255, 128, 7, 9, 200, 1][..]] {
+            assert_eq!(b64_decode(&b64_encode(data)).unwrap(), data);
+        }
+        assert_eq!(b64_encode(b"Man"), "TWFu");
+        assert_eq!(b64_encode(b"Ma"), "TWE=");
+    }
+
+    #[test]
+    fn a_shared_theme_carries_its_pictures() {
+        let dir = std::env::temp_dir().join(format!("bounds-theme-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let pic = dir.join("leaf.png");
+        std::fs::write(&pic, [137u8, 80, 78, 71, 1, 2, 3, 4, 5]).unwrap();
+        let mut t = Theme::blank("Leafy");
+        t.top_image = pic.display().to_string();
+        t.image = dir.join("gone.png").display().to_string(); // a picture that is not there
+        let file = dir.join("leafy.btheme");
+        export(&t, &file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("embed_top_image=leaf.png|"));
+        assert!(!text.contains(&dir.display().to_string()), "the file must not carry this computer's folders");
+        // Reading it back unpacks the picture next to the theme library and points the theme at it.
+        let mut back = Theme::parse("import-test", &text);
+        unpack_pictures(&mut back, &text, &dir.join("unpacked"));
+        let got = std::fs::read(&back.top_image).unwrap();
+        assert_eq!(got, [137u8, 80, 78, 71, 1, 2, 3, 4, 5]);
+        assert!(back.image.is_empty());
+        assert!(missing_pictures(&back).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builtin_ids_match_the_themes() {

@@ -61,7 +61,49 @@ Filename: "{app}\bounds.exe"; Parameters: "--quit"; Flags: runhidden; RunOnceId:
 Filename: "{app}\bounds.exe"; Parameters: "--uninstall-cleanup"; Flags: runhidden; RunOnceId: "CleanupBounds"
 
 [Code]
+var
+  WasRunning: Boolean;
+
+// A running Bounds is closed by Setup and Uninstall themselves (it puts the icons back first), so
+// that neither stops at "Bounds is running". True if it was running.
+function CloseBounds(Dir: String): Boolean;
+var
+  Code, I: Integer;
+  Window: HWND;
+begin
+  Result := False;
+  Window := FindWindowByWindowName('Bounds Settings');
+  if Window <> 0 then
+    PostMessage(Window, $0010, 0, 0); // WM_CLOSE
+  if CheckForMutexes('Local\Bounds.SingleInstance') and FileExists(AddBackslash(Dir) + 'bounds.exe') then
+  begin
+    Result := Exec(AddBackslash(Dir) + 'bounds.exe', '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    for I := 1 to 40 do
+    begin
+      if not CheckForMutexes('Local\Bounds.SingleInstance') then
+        Break;
+      Sleep(150);
+    end;
+  end;
+end;
+
+function InitializeSetup: Boolean;
+var
+  Dir: String;
+begin
+  Result := True;
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B0D4E5A2-6C1F-4B7E-9A38-5D2C71E0F4A6}_is1', 'InstallLocation', Dir) then
+    WasRunning := CloseBounds(Dir);
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  CloseBounds(ExpandConstant('{app}'));
+end;
+
+// A silent install starts Bounds again if it closed it, or if asked to.
 function Relaunch: Boolean;
 begin
-  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+  Result := WizardSilent and (WasRunning or (ExpandConstant('{param:RELAUNCH|0}') = '1'));
 end;

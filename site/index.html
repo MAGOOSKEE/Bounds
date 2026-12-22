@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bounds: groups for your Windows desktop icons</title>
+<meta name="description" content="Bounds is a free program for Windows 10 and 11 that puts your desktop icons into named, resizable areas, and can show any folder on the desktop.">
+<meta name="theme-color" content="#121316">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="canonical" href="https://magooskee.github.io/Bounds/">
+<meta property="og:title" content="Bounds: groups for your Windows desktop icons">
+<meta property="og:description" content="Put desktop icons into named, resizable areas. Show any folder on the desktop. Free, no account.">
+<meta property="og:image" content="https://magooskee.github.io/Bounds/assets/og.png">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Bounds</a>
+  <nav aria-label="Main"><a href="#what">What it does</a><a href="#notes">Good to know</a><a href="https://github.com/MAGOOSKEE/Bounds">Source</a><a href="#download">Download</a></nav>
+</div></header>
+
+<main id="main">
+<div class="wrap hero">
+  <h1>Put your desktop icons into named areas.</h1>
+  <p class="lead">Drag across an empty part of the Windows desktop, choose <b>Create Bound Here</b>, and drag icons into the area that appears. Only those icons leave the desktop; every other icon stays where it was. A bound can also show the contents of a folder.</p>
+  <div class="go">
+    <a class="btn" href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Download for Windows</a>
+    <a href="https://github.com/MAGOOSKEE/Bounds">Source on GitHub</a>
+  </div>
+  <p class="dim" style="font-size:15px">Windows 10 and 11. Free for non-commercial use.</p>
+  <img src="assets/demos/welcome.gif" alt="Dragging across the desktop, choosing Create Bound Here, naming the bound and dropping icons into it." width="800" height="450">
+</div>
+
+<section id="what"><div class="wrap">
+  <h2>What it does</h2>
+
+  <div class="row">
+    <div>
+      <h3>Roll a bound up</h3>
+      <p class="dim">Double-click a title bar and the bound folds into it. Point at the bar to look inside; move away and it closes. A bound dropped on the taskbar or the top edge of the screen rolls up by itself and opens towards the middle of the screen.</p>
+    </div>
+    <div class="pic"><img src="assets/demos/rollup.gif" alt="A bound folding into its title bar and opening when the pointer arrives." loading="lazy" width="800" height="450"></div>
+  </div>
+
+  <div class="row flip">
+    <div>
+      <h3>Tabs</h3>
+      <p class="dim">Drag one bound onto another and they share a place, with a tab each. Pick a tab style (rounded, segmented, flat or menu only) and whether the title bar is always there, only under the pointer, or never.</p>
+    </div>
+    <div class="pic"><img src="assets/demos/tabs.gif" alt="One bound dropped on another, becoming two tabs." loading="lazy" width="800" height="450"></div>
+  </div>
+
+  <div class="row">
+    <div>
+      <h3>Folder links</h3>
+      <p class="dim">A bound can display a folder. Open folders inside it with a path you can click, drag files out to move them, or press Delete to send them to the Recycle Bin (it asks first).</p>
+    </div>
+    <div class="pic"><img src="assets/demos/portal.gif" alt="A bound showing the Documents folder and opening Photos inside it." loading="lazy" width="800" height="450"></div>
+  </div>
+
+  <div class="row flip">
+    <div>
+      <h3>Themes, or one colour</h3>
+      <p class="dim">Fourteen themes come with it. The theme editor changes colours, fonts, outlines, gradients and pictures, and a theme can have a decorative top (a hedge, for instance) that overhangs the bound. Or pick one colour in the simple editor and the title bar, lines, tabs and selection are worked out from it. A theme exports as one file, pictures included.</p>
+    </div>
+    <div class="pic"><img src="assets/images/themes.png" alt="The theme library in the settings window, with the theme in use marked." loading="lazy" width="1100" height="771"></div>
+  </div>
+
+  <div class="row">
+    <div>
+      <h3>Hide it all</h3>
+      <p class="dim">Double-click an empty part of the desktop to clear it, and again to bring it back. You choose whether that hides everything, only the icons outside bounds, or only the bounds.</p>
+    </div>
+    <div class="pic"><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show everything." loading="lazy" width="800" height="450"></div>
+  </div>
+
+  <div class="row flip">
+    <div>
+      <h3>Layouts that survive a change of screen</h3>
+      <p class="dim">Bounds snap to icon cells, to screen edges and to each other, and keep their size in icons when you change the desktop icon size. Change resolution, display scale or monitors and each bound keeps its edge. A layout saved for one set of monitors comes back exactly when you return to it; for one it has not seen, it fits the closest one you arranged. You can save and preview whole layouts by name.</p>
+    </div>
+    <div class="pic"><img src="assets/demos/snap.gif" alt="A bound snapping beside another and keeping the gap between them." loading="lazy" width="800" height="450"></div>
+  </div>
+</div></section>
+
+<section id="notes"><div class="wrap">
+  <h2>Good to know</h2>
+  <dl class="text-only">
+    <dt>Your files are not touched.</dt>
+    <dd>An icon in a bound is moved off the visible desktop, not changed or deleted. When Bounds exits, icons go back. If Bounds crashes, a small watchdog process puts them back. If both fail, run <code>bounds.exe --restore</code> or the Bounds Recovery program from the Start menu.</dd>
+    <dt>Where your settings are.</dt>
+    <dd>In <code>%APPDATA%\Bounds</code>, as plain text files. Delete the folder to start over.</dd>
+    <dt>What it sends.</dt>
+    <dd>Nothing about you. The GitHub version asks GitHub, after it starts and then daily, whether a newer release exists, and checks the download against the SHA-256 hash GitHub publishes before using it. You can turn that off. When an update needs a restart, Bounds says so first. The full text is in the <a href="privacy.html">privacy policy</a>.</dd>
+    <dt>It is not code-signed yet.</dt>
+    <dd>Windows SmartScreen may warn about the GitHub download. Choose More info, then Run anyway. The source is public, so you can build it yourself.</dd>
+    <dt>Windows only, and not for work use.</dt>
+    <dd>The licence is PolyForm Noncommercial 1.0.0: free for personal use, study and non-profits, not for commercial use.</dd>
+  </dl>
+</div></section>
+
+<section id="download"><div class="wrap">
+  <h2>Download</h2>
+  <table>
+    <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Setup program</a></td><td>Installs for your account only, no administrator needed. Can start Bounds with Windows and add Configure Bounds to the desktop right-click menu.</td></tr>
+    <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Two programs</a></td><td><code>bounds.exe</code> and <code>bounds-settings.exe</code> on their own. Keep them in the same folder.</td></tr>
+  </table>
+  <p class="dim">To remove it, uninstall from Windows Settings, or delete the two files. Delete <code>%APPDATA%\Bounds</code> as well to remove your bounds and themes.</p>
+  <p>Found a bug, or want something changed? <a href="https://github.com/MAGOOSKEE/Bounds/issues">Open an issue</a>. If Bounds ever stops on an error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>; pasting that in helps.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <div class="links"><a href="https://github.com/MAGOOSKEE/Bounds">GitHub</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/CHANGELOG.md">Changelog</a><a href="privacy.html">Privacy</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE">Licence</a></div>
+  <p>Windows and File Explorer are trademarks of Microsoft. Bounds is an independent project and is not affiliated with or endorsed by Microsoft.</p>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Package manifest for the Microsoft Store build. scripts\build_msix.ps1 fills in the @...@ values. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap desktop rescap">
+
+  <Identity Name="@IDENTITY_NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Bounds</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <!-- One app, as the Store requires: the settings window and the recovery program are opened from Bounds
+         itself (tray icon, a second start of Bounds, and Settings). -->
+    <Application Id="Bounds" Executable="bounds.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Bounds" Description="Group your desktop icons into named areas."
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Off until the user switches on "Start Bounds with Windows" in the settings. -->
+        <desktop:Extension Category="windows.startupTask" Executable="bounds.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="BoundsStartup" Enabled="false" DisplayName="Bounds" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- Bounds is a desktop program that draws on the desktop and reads its icons, so it needs full trust. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

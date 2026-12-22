@@ -1,6 +1,6 @@
 [package]
 name = "bounds"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 description = "Bounds: free desktop bounds"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -39,6 +39,7 @@ windows = { version = "0.62", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Controls",
+  "Win32_UI_Accessibility",
   "Win32_Graphics_Imaging",
   "Win32_System_Time",
   "Win32_System_SystemInformation",
@@ -54,6 +55,8 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Storage_Xps",
+  "ApplicationModel",
+  "Foundation",
 ] }
 
 windows-core = "0.62"

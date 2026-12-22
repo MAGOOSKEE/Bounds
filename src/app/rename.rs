@@ -1,0 +1,196 @@
+//! Renaming a bound or an item in place.
+use super::*;
+
+// ---------------------------------------------------------------- rename editor
+
+pub(crate) unsafe extern "system" fn deco_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCHITTEST {
+        return LRESULT(-1); // HTTRANSPARENT: clicks go to what is underneath
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+pub(crate) unsafe extern "system" fn edit_host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_CTLCOLOREDIT {
+        let bound = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut c_void);
+        if !bound.is_invalid() {
+            return unsafe { SendMessageW(bound, msg, Some(wp), Some(lp)) };
+        }
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+pub(crate) unsafe extern "system" fn edit_sub(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, parent: usize) -> LRESULT {
+    let parent = HWND(parent as *mut c_void);
+    match msg {
+        WM_KEYDOWN if wp.0 as u16 == VK_RETURN.0 => {
+            unsafe { let _ = PostMessageW(Some(parent), WM_EDIT_COMMIT, WPARAM(0), LPARAM(0)); }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => {
+            unsafe { let _ = PostMessageW(Some(parent), WM_EDIT_CANCEL, WPARAM(0), LPARAM(0)); }
+            return LRESULT(0);
+        }
+        WM_CHAR if wp.0 as u16 == VK_RETURN.0 || wp.0 as u16 == VK_ESCAPE.0 => return LRESULT(0),
+        WM_KILLFOCUS => unsafe {
+            let _ = PostMessageW(Some(parent), WM_EDIT_COMMIT, WPARAM(0), LPARAM(0));
+        },
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+
+pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
+    finish_edit(hwnd, true);
+    let info = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let w = &a.wins[wi];
+        let d = a.data.iter().find(|d| d.id == w.active)?;
+        let cr = client(hwnd);
+        let portal = !d.portal.is_empty();
+        let l = lay(hwnd, &cr, portal, native::spacing(), a.icon_px);
+        match kind {
+            EditKind::Title(tid) => {
+                let dt = a.data.iter().find(|x| x.id == tid).unwrap_or(d);
+                let mem = members(a, w.group);
+                let mut r = w.title_rect.get();
+                let tab = if mem.len() > 1 && tab_strip() { mem.iter().position(|&m| a.data[m].id == tid) } else { None };
+                if let Some(i) = tab {
+                    // Over the tab itself, not the middle of the title bar.
+                    let tr = tab_rect(&l, mem.len(), i);
+                    let inset = l.s * 2 / 96;
+                    r = RECT { left: tr.left + inset, top: tr.top + inset, right: tr.right - inset, bottom: tr.bottom - inset };
+                } else {
+                    let min_w = l.s * 140 / 96;
+                    if r.right - r.left < min_w {
+                        let mid = (r.left + r.right) / 2;
+                        r.left = mid - min_w / 2;
+                        r.right = mid + min_w / 2;
+                    }
+                }
+                Some((r, dt.title.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).0, false))
+            }
+            EditKind::Item(i) => {
+                let ir = item_rect(&l, &cr, w.scroll, i);
+                let top = ir.top + l.s * 4 / 96 + l.icon;
+                let r = RECT { left: ir.left, top, right: ir.right, bottom: (top + l.s * 40 / 96).min(cr.bottom) };
+                Some((r, w.items.get(i)?.name.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).1, true))
+            }
+        }
+    })
+    .flatten();
+    let Some((r, text, font, multi)) = info else { return };
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+        if multi {
+            style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_MULTILINE as u32) | WINDOW_STYLE(ES_AUTOVSCROLL as u32);
+        }
+        let tw = wide(&text);
+        // The bound is drawn as one per-pixel picture, which cannot hold child controls, so the
+        // text box lives in a small host window beside it on the desktop surface.
+        let rb = rect_in_parent(hwnd);
+        let (ew, eh) = (r.right - r.left, r.bottom - r.top);
+        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + disp_y(hwnd, r.top), ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+        if host.is_invalid() {
+            return;
+        }
+        SetWindowLongPtrW(host, GWLP_USERDATA, hwnd.0 as isize);
+        // A layered window gets its own surface, so it (and the text box in it) shows on any desktop.
+        let _ = SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetWindowPos(host, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(tw.as_ptr()), style, 0, 0, ew, eh, Some(host), None, Some(hinst), None).unwrap_or_default();
+        if edit.is_invalid() {
+            let _ = DestroyWindow(host);
+            return;
+        }
+        SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        let _ = SetWindowSubclass(edit, Some(edit_sub), 1, hwnd.0 as usize);
+        app(|a| {
+            if let Some(wi) = win_index(a, hwnd) {
+                a.wins[wi].edit = Some((edit, kind));
+            }
+        });
+        let _ = SetFocus(Some(edit));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+    }
+}
+
+pub(crate) fn finish_edit(hwnd: HWND, commit: bool) {
+    let taken = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        a.wins[wi].edit.take()
+    })
+    .flatten();
+    let Some((edit, kind)) = taken else { return };
+    let text;
+    unsafe {
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(edit, &mut buf);
+        text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let _ = RemoveWindowSubclass(edit, Some(edit_sub), 1);
+        let host = GetParent(edit).unwrap_or_default();
+        let _ = DestroyWindow(edit);
+        if !host.is_invalid() && class_of(host) == "BoundsEditHost" {
+            let _ = DestroyWindow(host);
+        }
+    }
+    invalidate(hwnd);
+    let text = text.trim().to_string();
+    if !commit || text.is_empty() {
+        return;
+    }
+    match kind {
+        EditKind::Title(id) => {
+            app(|a| {
+                if let Some(d) = a.data.iter_mut().find(|d| d.id == id) {
+                    d.title = text;
+                }
+            });
+            save_all();
+        }
+        EditKind::Item(i) => rename_item(hwnd, i, &text),
+    }
+}
+
+pub(crate) fn rename_item(hwnd: HWND, index: usize, new_name: &str) {
+    // Explorer re-lays out the desktop after a rename; that is ours to mend, not a refresh.
+    OWN_CHANGE_UNTIL.store(now_ms() + 4000, Ordering::Relaxed);
+    let pidl = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        a.wins[wi].items.get(index).map(|it| unsafe { ILClone(it.pidl) })
+    })
+    .flatten();
+    let Some(abs) = pidl else { return };
+    unsafe {
+        let mut child = std::ptr::null_mut::<ITEMIDLIST>();
+        let parent: windows::core::Result<IShellFolder> = SHBindToParent(abs, Some(&mut child));
+        if let Ok(parent) = parent {
+            let old_parse = parsing_name(abs);
+            let nw = wide(new_name);
+            let mut out = std::ptr::null_mut::<ITEMIDLIST>();
+            let ctl = CTL.with(|c| c.get());
+            if parent.SetNameOf(Some(ctl), child, PCWSTR(nw.as_ptr()), SHGDNF(SHGDN_INFOLDER.0 | SHGDN_FOREDITING.0), Some(&mut out)).is_ok() && !out.is_null() {
+                let parent_abs = ILClone(abs);
+                let _ = ILRemoveLastID(Some(parent_abs));
+                let new_abs = ILCombine(Some(parent_abs), Some(out));
+                let new_parse = parsing_name(new_abs);
+                ILFree(Some(new_abs));
+                ILFree(Some(parent_abs));
+                ILFree(Some(out));
+                app(|a| {
+                    for d in a.data.iter_mut() {
+                        for p in d.items.iter_mut() {
+                            if p.eq_ignore_ascii_case(&old_parse) {
+                                *p = new_parse.clone();
+                            }
+                        }
+                    }
+                });
+                save_all();
+            }
+        }
+        ILFree(Some(abs));
+    }
+    reload_all();
+}

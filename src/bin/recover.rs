@@ -17,6 +17,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 fn main() {
+    bounds_core::crash::install("Bounds Recovery");
     let silent = std::env::args().any(|a| a == "--silent");
     unsafe {
         // A running Bounds would only take the icons again: ask it to close first.
