@@ -1,0 +1,4 @@
+# Windows does not come with the Microsoft C++ runtime (VCRUNTIME140.dll), and a PC without it could not start
+# Bounds at all. Build it into the programs instead.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-Ctarget-feature=+crt-static"]

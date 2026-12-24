@@ -13,6 +13,7 @@ them after an update. Keep each item to one plain sentence.
 - There is a theming guide and a wiki on the website.
 - The settings window shows many more features in motion, and the tutorial has new steps: resizing, bounds on the taskbar and at the top of the screen, and sorting.
 - Animations are smoother, and Bounds recovers when the graphics driver restarts.
+- Fixed: Bounds did not start on a PC that lacked the Microsoft Visual C++ runtime. It no longer needs it.
 - Fixed: the icon by the clock was blank in 0.3.0 and 0.3.1.
 - Fixed: on Windows 11 the wallpaper went black for a moment when you hid your desktop icons.
 - Fixed: names were hard to read on a bound made from one light colour, such as yellow or orange.

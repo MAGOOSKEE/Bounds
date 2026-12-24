@@ -29,9 +29,10 @@ if (-not $Publisher) {
 
 if ($Arch -ne 'x64' -and -not $Programs) { throw 'Pass -Programs with the folder of the programs built for that processor type.' }
 if (-not $SkipBuild -and -not $Programs) {
-    # Keep this PC's folder names, and so the user name in them, out of the programs.
+    # Keep this PC's folder names, and so the user name in them, out of the programs. These flags replace the ones
+    # in .cargo\config.toml, so the C++ runtime is built in here too.
     $before = $env:CARGO_ENCODED_RUSTFLAGS
-    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~" + [char]31 + "--remap-path-prefix=$root=."
+    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~" + [char]31 + "--remap-path-prefix=$root=." + [char]31 + '-Ctarget-feature=+crt-static'
     try { cargo build --release } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 }

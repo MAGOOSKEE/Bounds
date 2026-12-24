@@ -16,6 +16,12 @@ function Save-Screen([string]$name) {
     } catch { Write-Host "no picture of ${name}: $_" }
 }
 
+# This machine has the Microsoft C++ runtime, many PCs do not: the programs must not ask for its files.
+foreach ($n in 'bounds.exe', 'bounds-settings.exe', 'bounds-recover.exe') {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $from $n)))
+    if ($text -match '(?i)(vcruntime\d+\w*|msvcp\d+\w*|api-ms-win-crt-[\w-]+)\.dll') { throw "$n needs $($Matches[0]), which Windows does not come with" }
+}
+
 "Windows $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE, Explorer running: $([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
 
 $settings = Start-Process (Join-Path $from 'bounds-settings.exe') -ArgumentList '--page', '2' -PassThru
