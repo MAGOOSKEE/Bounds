@@ -280,8 +280,8 @@ pub(crate) fn deco_of() -> impl Fn(&BoundData) -> (i32, i32, i32) {
         let dpi = if d.dpi > 0 { d.dpi } else { 96 };
         match themes.iter().find(|t| t.id == d.theme) {
             Some(t) => {
-                let hang = !t.top_image.is_empty() || !t.top_image_alt.is_empty();
-                (if hang { t.top_side * dpi / 96 } else { 0 }, if hang { t.top_over.min(t.top_height) * dpi / 96 } else { 0 }, t.header_h * dpi / 96)
+                let [left, over, right, _] = t.border().map(|b| b.overhang(dpi)).unwrap_or_default();
+                (left.max(right), over, t.header_h * dpi / 96)
             }
             None => (0, 0, theme::DEFAULT_HEADER_H * dpi / 96),
         }

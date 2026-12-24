@@ -1,0 +1,37 @@
+<!-- title: Help and recovery -->
+<!-- description: Get icons back, find lost bounds, deal with SmartScreen, and report a bug in Bounds. -->
+<h2 id="icons">My icons are gone</h2>
+<p>They are not deleted. Bounds moves an icon off the visible desktop while it is in a bound. Try these in order:</p>
+<ol>
+<li>Double-click an empty part of the desktop, or press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>H</kbd>. You may have hidden them.</li>
+<li>In the settings, press <b>Put icons back</b>. It closes Bounds and returns every icon.</li>
+<li>If Bounds will not start, open <b>Bounds Recovery</b> from the Start menu, or run <code>bounds.exe --restore</code>. The Microsoft Store version has no such Start menu entry; use the button in the settings.</li>
+<li>Still nothing? Right-click the desktop and check that View, Show desktop icons is on.</li>
+</ol>
+<p>The files are in your Desktop folder the whole time, so you can always reach them in File Explorer.</p>
+
+<h2>My bounds moved, or are off the screen</h2>
+<p>Open the Layouts page and restore the last automatic save. If this happens every time you connect a monitor, arrange the bounds once with it connected; Bounds then remembers that set of monitors.</p>
+
+<h2>A bound has no title bar</h2>
+<p>Title bars are set to show only under the pointer, or never. Change it on the Tabs and titlebars page. Until then, right-click the bound for its menu and hold Alt to drag it.</p>
+
+<h2>A menu appears when I drag to select icons</h2>
+<p>That is how you draw a bound. Click somewhere else and it goes away. If it is in your way, go to Settings and draw bounds with the right button, or with both together.</p>
+
+<h2>A theme looks wrong</h2>
+<ul>
+<li><b>No picture.</b> The file was moved or deleted. The theme editor shows its name; choose it again.</li>
+<li><b>Another font.</b> The theme uses one that is not installed on this computer.</li>
+<li><b>A border that is out of shape.</b> Its cuts go through something that should stay whole. See <a href="borders.html">Make a picture border</a>.</li>
+</ul>
+
+<h2>Windows warns about the download</h2>
+<p>Bounds is not code-signed yet, and SmartScreen warns about programs it has not seen often. Choose More info, then Run anyway. You can compare the SHA-256 hash on the <a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">release page</a> with that of your file:</p>
+<pre><code>Get-FileHash .\Bounds-setup.exe</code></pre>
+
+<h2>What does Bounds send?</h2>
+<p>Nothing about you. The GitHub version asks GitHub once a day whether there is a newer release. You can turn that off on the Updates page. The <a href="../privacy.html">privacy policy</a> has the details.</p>
+
+<h2 id="report">Report a bug</h2>
+<p><a href="https://github.com/MAGOOSKEE/Bounds/issues">Open an issue</a> and say what you did, what happened, and which version of Windows and Bounds you have (the version is on the About page). If there is a <code>crash.txt</code> in the data folder, paste it in. Issues are public, so look through anything you attach first.</p>

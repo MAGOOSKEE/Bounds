@@ -56,16 +56,26 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
         let tabs: Vec<(u32, String)> = members_ro(a, w.group).iter().map(|&m| (a.data[m].id, a.data[m].title.clone())).collect();
-        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>(), tabs))
+        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone(), theme::category(t) == 1)).collect::<Vec<_>>(), tabs))
     })
     .flatten();
     let Some((id, rolled, locked, theme_id, portal, explore, themes, tabs)) = info else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(styles) = CreatePopupMenu() else { return };
-        for (i, (tid, name)) in themes.iter().enumerate().take(60) {
+        // The decorative themes have a menu of their own, after the plain built-in ones.
+        let decor = CreatePopupMenu().ok();
+        for (i, (tid, name, decorative)) in themes.iter().enumerate().take(200) {
             let n = wide(name);
-            add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+            match decor {
+                Some(m) if *decorative => {
+                    if GetMenuItemCount(Some(m)) == 0 {
+                        let _ = AppendMenuW(styles, MF_POPUP, m.0 as usize, w!("Decorative"));
+                    }
+                    add(m, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+                }
+                _ => add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id),
+            }
         }
         add(menu, 1, w!("Rename bound"), false);
         if tabs.len() > 1 {

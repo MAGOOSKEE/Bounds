@@ -201,6 +201,11 @@ fn optical_box(dc: HDC, middle_x2: i32) -> (i32, i32) {
 }
 
 pub(crate) fn text_at(dc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT, color: COLORREF, shadow: bool) {
+    // An empty text has no buffer to point at, and DrawText reads from it all the same when it may shorten the
+    // text with "...": a bound without a title would stop the program.
+    if s.is_empty() {
+        return;
+    }
     let mut wv: Vec<u16> = s.encode_utf16().collect();
     unsafe {
         if shadow {
@@ -291,8 +296,10 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 theme_image(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, &st.header_image, st.header_fit, st.header_opacity);
             }
         }
-        // Item highlights go in both pictures (so the shadow of the names shows on them too); the
-        // full picture draws them once more further down, over any decorative top.
+        // The part of a picture border that lies on the bound, under the title and the icons. It is in both
+        // pictures; `compose` gives it back its own see-through parts.
+        border::draw_inside(hwnd, mem, &st, &cr, body_top_a(a, hwnd, &cr), l.title_h, is_flipped(hwnd) && cr.bottom > l.title_h + 2);
+        // Item highlights go in both pictures (so the shadow of the names shows on them too).
         let draw_highlights = |mem: HDC| {
             if rolled {
                 return;
@@ -335,31 +342,6 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             draw_highlights(mem);
             return Some(());
         }
-        // The part of the decorative top that lies on the bound, under the title and the icons.
-        if !st.top_image.is_empty() || !st.top_image_alt.is_empty() {
-            let (th, over, side) = (st.top_height * l.s / 96, st.top_over * l.s / 96, st.top_side * l.s / 96);
-            if th > over {
-                let dropdown = is_flipped(hwnd);
-                let (_, at_bottom, _) = top_variant(&st, dropdown);
-                if let Some(tdc) = texture(&st, cr.right + 2 * side, th, dropdown) {
-                    let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-                    let n = (th - over).min(cr.bottom);
-                    // Where it shows (rows of the window as seen) and which rows of the picture; the
-                    // window is laid out with the title bar on top, so for a drop-down the rows
-                    // shown are looked up in that layout, a piece at a time.
-                    let (yd0, src0) = if at_bottom { (cr.bottom - n, 0) } else { (0, over) };
-                    let swapped = dropdown && cr.bottom > l.title_h + 2;
-                    let mut k = 0;
-                    while k < n {
-                        let yd = yd0 + k;
-                        let iy = int_y(hwnd, yd);
-                        let run = if swapped && yd < cr.bottom - l.title_h { (cr.bottom - l.title_h - yd).min(n - k) } else { n - k };
-                        let _ = AlphaBlend(mem, 0, iy, cr.right, run, tdc, side, src0 + k, cr.right, run, bf);
-                        k += run;
-                    }
-                }
-            }
-        }
         SelectObject(mem, title_font.into());
         // With the title bar hidden everything below still works out where it would go (so the
         // pointer can find it), but an empty clip keeps it from showing.
@@ -370,12 +352,14 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         // The menu and close buttons have their own "keep" option.
         let btn = (w.hover_win || st.keep_buttons) && st.buttons;
         let ctl_c = if btn { st.text } else { st.dim };
-        if st.keep_buttons && st.buttons && !w.hover_win {
+        let kept = st.keep_buttons && st.buttons && !w.hover_win;
+        if kept || (btn && st.border.is_some()) {
             // A backing behind the buttons, so they read over a picture.
-            round_fill(mem, &l.ham, st.tab, None, 6);
-            round_fill(mem, &l.close, st.tab, None, 6);
+            let back = if kept { st.tab } else { st.band };
+            round_fill(mem, &l.ham, back, None, 6);
+            round_fill(mem, &l.close, back, None, 6);
             if explore {
-                round_fill(mem, &l.up, st.tab, None, 6);
+                round_fill(mem, &l.up, back, None, 6);
             }
         }
         if btn {
@@ -440,6 +424,24 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
                 round_fill(mem, &RECT { left: first.left, top: first.top, right: last.right, bottom: first.bottom }, seg_back(&st), Some(st.rule), first.bottom - first.top);
             }
+            // The lit tab goes first, so that every name stays readable while it slides past.
+            let seg_inset = |r: RECT| RECT { left: r.left + sc(2), top: r.top + sc(2), right: r.right - sc(2), bottom: r.bottom - sc(2) };
+            let on = lit_rect(&ar);
+            match style {
+                1 => {
+                    // Flat: a square tab the full height of the bar, with an underline.
+                    fill(mem, &on, st.tab);
+                    let u = sc(2).max(2);
+                    if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
+                        fill(mem, &RECT { bottom: on.top + u, ..on }, st.sel_edge);
+                    } else {
+                        fill(mem, &RECT { top: on.bottom - u, ..on }, st.sel_edge);
+                    }
+                }
+                // Segmented: raised inside the control.
+                2 => round_fill(mem, &seg_inset(on), st.tab, None, seg_inset(on).bottom - seg_inset(on).top),
+                _ => round_fill(mem, &on, st.tab, None, on.bottom - on.top),
+            }
             for (i, mi) in mem_ids.iter().enumerate() {
                 let td = &a.data[*mi];
                 let tr = tab_rect(&l, n, i);
@@ -447,17 +449,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let hovered = w.hover == Hit::Tab(i);
                 match style {
                     1 => {
-                        // Flat: square tabs the full height of the bar, the active one lit with an underline.
-                        if active {
-                            let lr = lit_rect(&tr);
-                            fill(mem, &lr, st.tab);
-                            let u = sc(2).max(2);
-                            if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
-                                fill(mem, &RECT { left: lr.left, top: lr.top, right: lr.right, bottom: lr.top + u }, st.sel_edge);
-                            } else {
-                                fill(mem, &RECT { left: lr.left, top: lr.bottom - u, right: lr.right, bottom: lr.bottom }, st.sel_edge);
-                            }
-                        } else if hovered {
+                        if hovered && !active {
                             fill(mem, &tr, st.rule);
                         }
                         if i > 0 {
@@ -465,14 +457,9 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                         }
                     }
                     2 => {
-                        // Segmented: the lit segment is raised inside the control.
-                        let inset = |r: RECT| RECT { left: r.left + sc(2), top: r.top + sc(2), right: r.right - sc(2), bottom: r.bottom - sc(2) };
-                        let seg = inset(tr);
-                        let pill = seg.bottom - seg.top;
-                        if active {
-                            round_fill(mem, &inset(lit_rect(&tr)), st.tab, None, pill);
-                        } else if hovered {
-                            round_fill(mem, &seg, st.rule, None, pill);
+                        if hovered && !active {
+                            let seg = seg_inset(tr);
+                            round_fill(mem, &seg, st.rule, None, seg.bottom - seg.top);
                         }
                         let prev_active = i > 0 && a.data[mem_ids[i - 1]].id == w.active;
                         if i > 0 && !active && !prev_active {
@@ -480,12 +467,8 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                         }
                     }
                     _ => {
-                        // Rounded: separate rounded tabs.
-                        let pill = tr.bottom - tr.top;
-                        if active {
-                            round_fill(mem, &lit_rect(&tr), st.tab, None, pill);
-                        } else if hovered {
-                            round_fill(mem, &tr, st.rule, None, pill);
+                        if hovered && !active {
+                            round_fill(mem, &tr, st.rule, None, tr.bottom - tr.top);
                         }
                     }
                 }

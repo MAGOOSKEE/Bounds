@@ -3,6 +3,24 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.4.0
+- Bounds is now free for all use, work included, and open source: its licence is the GNU General Public License 3.0.
+- Twenty-one decorative themes, in their own group: Castle, Cat Nap, Bookshelf, Cherry Blossom, Night City, Campfire, Notebook, Candy Cane and more. Garden and Burnout are redrawn.
+- A theme can have a picture border that goes all the way round a bound and sticks out of it. It fits any size of bound, rolled up and as a drop-down too.
+- The theme editor sets up such a border: choose a picture, drag the lines where it is cut and where the bound's edge lies, and see it at five sizes. It can also guess the cuts.
+- New items on the desktop can go into a bound by their type. Set the rules under Features, Sorting.
+- There are now builds for PCs with an ARM processor and for 32-bit Windows 10.
+- There is a theming guide and a wiki on the website.
+- The settings window shows many more features in motion, and the tutorial has new steps: resizing, bounds on the taskbar and at the top of the screen, and sorting.
+- Animations are smoother, and Bounds recovers when the graphics driver restarts.
+- Fixed: the icon by the clock was blank in 0.3.0 and 0.3.1.
+- Fixed: on Windows 11 the wallpaper went black for a moment when you hid your desktop icons.
+- Fixed: names were hard to read on a bound made from one light colour, such as yellow or orange.
+- Fixed: the name of a tab vanished for a moment while another tab was being chosen.
+- Fixed: a bound with no name could stop Bounds, also every time it started.
+- Fixed: a tab group could fall apart into bounds on top of each other after a restart (after New tab, or after its first tab was taken out or deleted).
+- Fixed: the arrows of the sections in the theme editor did not turn when a section was opened.
+
 ## 0.3.1
 - Fixed: after Bounds updated itself, Windows' Installed apps went on showing the version first installed.
 - Fixed: an update replaced the program and the settings window but left the old recovery program; it is now updated too.

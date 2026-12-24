@@ -1,0 +1,25 @@
+<!-- title: Layouts, monitors and hiding -->
+<!-- description: Save and restore desktop layouts, what happens when screens change, and how to clear the desktop. -->
+<h2>Save a layout</h2>
+<p>A layout is your whole desktop at one moment: every bound, where it is, its theme, and where the loose icons are. Save one by name on the Layouts page, or choose <b>Save layout now</b> in the tray menu.</p>
+<p>Bounds also saves one by itself each day and keeps the newest 14. You can change the number or turn it off. Layouts you saved yourself are never deleted for you.</p>
+<p><b>Preview</b> shows a saved layout on the screen without changing anything. <b>Restore</b> brings it back; it asks first, and offers to save what you have now.</p>
+<img src="../assets/demos/layouts.gif" alt="Three bounds are moved about, and go back to their places when the saved layout is restored." loading="lazy" width="800" height="450">
+<img src="../assets/images/restore-dialog.png" alt="The dialog that asks before restoring a layout, with a choice to save the current setup first." loading="lazy" style="width:auto">
+<p>The very first time Bounds starts, it saves a layout called Before Bounds, so you can always go back to the desktop you had.</p>
+
+<h2>When the screen changes</h2>
+<p>Bounds remembers an arrangement for each set of monitors, resolution and display scale. Go back to one it knows and every bound returns to the same pixel. For one it has not seen, it starts from the most similar one and fits it. The Layouts page has two ways to do that:</p>
+<table>
+<tr><td>Best fit</td><td>Bounds keep their size in icons and the screen edge they were near, and move apart if they would overlap. This is the usual choice.</td></tr>
+<tr><td>Scale uniformly</td><td>Everything keeps its relative place and grows or shrinks with the resolution.</td></tr>
+</table>
+<p>Windows likes to shuffle loose icons when a monitor comes or goes. Bounds puts those back as well.</p>
+
+<h2>Change the icon size</h2>
+<p>Hold Ctrl and scroll on the desktop, as always. Bounds grow or shrink with the icons and keep showing the same number of them.</p>
+
+<h2 id="hide">Hide everything</h2>
+<p>Double-click an empty part of the desktop to clear it. Double-click again to bring it all back. <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>H</kbd> and the tray menu do the same.</p>
+<p>The Hide page decides what goes: icons and bounds, only the icons that are not in bounds, or only the bounds.</p>
+<img src="../assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show everything." loading="lazy" width="800" height="450">

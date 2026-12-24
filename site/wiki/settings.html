@@ -1,0 +1,44 @@
+<!-- title: Settings and command line -->
+<!-- description: Every Bounds option with its usual value, the files Bounds keeps, and the command line. -->
+<p>Open the settings from the tray icon. Changes apply straight away.</p>
+<table>
+<tr><th>Option</th><th>Usually</th><th>What it does</th></tr>
+<tr><td>Draw a bound with</td><td>Left button</td><td>Left, right, or both mouse buttons together.</td></tr>
+<tr><td>Menus</td><td>Follow Windows</td><td>Light or dark right-click menus.</td></tr>
+<tr><td>Start Bounds with Windows</td><td>Asked in setup</td><td>Starts when you sign in.</td></tr>
+<tr><td>Configure Bounds in the desktop menu</td><td>Asked in setup</td><td>A shortcut to the settings.</td></tr>
+<tr><td>Keep bounds lined up</td><td>On</td><td>Snapping while you move. Alt ignores it.</td></tr>
+<tr><td>Keep bounds sized to whole icons</td><td>On</td><td>Snapping while you resize.</td></tr>
+<tr><td>When the resolution changes</td><td>Best fit</td><td>See <a href="layouts.html">Layouts</a>.</td></tr>
+<tr><td>Save automatically every day</td><td>On, newest 14</td><td>A layout each day.</td></tr>
+<tr><td>Tab style</td><td>Rounded</td><td>Rounded, Segmented, Flat or Menu Only.</td></tr>
+<tr><td>Titlebars</td><td>Always visible</td><td>Always, on mouseover, or never.</td></tr>
+<tr><td>Double-click a title bar to roll up</td><td>On</td><td></td></tr>
+<tr><td>Open rolled-up bounds on hover</td><td>On</td><td>Off, they open only on a double-click.</td></tr>
+<tr><td>Roll speed</td><td>400 ms</td><td>From 40 to 2000.</td></tr>
+<tr><td>Switch tabs on mouse-over</td><td>Off</td><td>Pointing at a tab shows it.</td></tr>
+<tr><td>Double-click the desktop to hide</td><td>On</td><td>And what to hide.</td></tr>
+<tr><td>Update automatically</td><td>On</td><td>Looks once a day on GitHub and installs the next time Bounds starts. The Microsoft Store version is updated by the Store instead.</td></tr>
+</table>
+<p>The Settings page can also delete the themes you made, or put every option back to its usual value. Neither touches your bounds or layouts.</p>
+
+<h2>Files</h2>
+<p>Everything is in <code>%APPDATA%\Bounds</code>. About, <b>Open data folder</b> takes you there. Exit Bounds before you change anything by hand.</p>
+<table class="keys">
+<tr><td><code>bounds.ini</code></td><td>Your bounds.</td></tr>
+<tr><td><code>settings.ini</code></td><td>The options above.</td></tr>
+<tr><td><code>themes</code></td><td>Themes you made or imported, and their pictures. See <a href="theme-files.html">Theme files</a>.</td></tr>
+<tr><td><code>layouts</code></td><td>Saved layouts.</td></tr>
+<tr><td><code>configs</code></td><td>The arrangement for each set of monitors.</td></tr>
+<tr><td><code>crash.txt</code></td><td>Only there if Bounds stopped on an error.</td></tr>
+</table>
+
+<h2>Command line</h2>
+<table class="keys">
+<tr><td><code>bounds.exe --restore</code></td><td>Put every icon back on the desktop.</td></tr>
+<tr><td><code>bounds.exe --quit</code></td><td>Ask the running copy to exit.</td></tr>
+<tr><td><code>bounds.exe --config</code></td><td>Open the settings.</td></tr>
+<tr><td><code>bounds.exe --check-update</code></td><td>Look for a newer version.</td></tr>
+<tr><td><code>bounds.exe --diagnose</code></td><td>Write a report about the desktop to <code>diagnose.txt</code>, for a bug report.</td></tr>
+<tr><td><code>bounds-settings.exe --page 6</code></td><td>Open the settings on a page. 6 is Themes, 7 the theme editor, 2 Layouts, 12 Settings.</td></tr>
+</table>

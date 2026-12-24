@@ -8,7 +8,9 @@ pub(crate) fn logo_icon() -> HICON {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-        match LoadImageW(Some(hinst), PCWSTR(std::ptr::dangling::<u16>()), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR) {
+        // The logo is resource number 1 (build.rs). Not `ptr::dangling`: that is 2 for a u16, which is
+        // no icon at all, and Windows then shows its blank program icon.
+        match LoadImageW(Some(hinst), PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR) {
             Ok(h) => HICON(h.0),
             Err(_) => LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
         }

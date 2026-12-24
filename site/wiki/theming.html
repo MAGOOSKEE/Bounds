@@ -1,0 +1,91 @@
+<!-- title: Theming guide -->
+<!-- description: Change how Bounds looks: built-in themes, one-colour looks, the theme editor, pictures, picture borders and sharing. -->
+<p>A theme decides everything about how a bound looks: colours, shape, fonts, pictures, and a border that can reach outside the bound. You can use a different one for each bound.</p>
+<ul class="toc">
+<li><a href="#pick">Use a theme that comes with Bounds</a></li>
+<li><a href="#colour">Make one from a single colour</a></li>
+<li><a href="#editor">The theme editor</a></li>
+<li><a href="#pictures">Pictures inside a bound</a></li>
+<li><a href="#outside">Pictures outside a bound</a></li>
+<li><a href="#readable">Keep it readable</a></li>
+<li><a href="#share">Share a theme</a></li>
+</ul>
+
+<h2 id="pick">Use a theme that comes with Bounds</h2>
+<p>Open the settings, then Look, then Themes. There are 12 plain themes and 21 decorative ones. Click one, then <b>Apply to all bounds</b>.</p>
+<p>To change one bound only, right-click its title bar and choose Theme.</p>
+<figure>
+<img src="img/decorative-themes.webp" alt="All 21 decorative themes, each round the same bound: among them a cat on a shelf, a castle wall, a snowy roof, a film strip and a coral reef." width="1290" height="2330" loading="lazy">
+<figcaption>The decorative themes, from Airmail to Snowed In.</figcaption>
+</figure>
+
+<h2 id="colour">Make one from a single colour</h2>
+<p>On the <b>Simple editor</b> tab, pick a colour. Bounds works out the title bar, lines, tabs and selection from it, and makes the text dark or light to suit. Lower the opacity to let the wallpaper through; icons and names stay solid.</p>
+<p>It stays unsaved until you press Save as new. If you want to adjust it further, open it in the theme editor.</p>
+<img src="../assets/demos/colours.gif" alt="One bound changing its whole look as a single colour is picked." loading="lazy" width="800" height="450">
+
+<h2 id="editor">The theme editor</h2>
+<p>Double-click a theme to open it. A theme that comes with Bounds cannot be changed, but you can edit it and press <b>Save as new</b> to keep the result as your own. That is the quickest way to start: find one that is nearly right.</p>
+<figure>
+<img src="img/editor.webp" alt="The theme editor with the Castle theme open: a preview on the left, the settings on the right." width="1100" height="738" loading="lazy">
+<figcaption>The preview is drawn the way the desktop draws it. The buttons under it show the theme on other sizes of bound.</figcaption>
+</figure>
+<h3>Colours</h3>
+<p>Click a swatch to choose a colour, or type its code. Each colour has its own opacity.</p>
+<table>
+<tr><td>Body</td><td>The background of the bound.</td></tr>
+<tr><td>Title bar</td><td>The strip with the name.</td></tr>
+<tr><td>Divider line</td><td>Between the title bar and the body.</td></tr>
+<tr><td>Text</td><td>The title and the icon names.</td></tr>
+<tr><td>Dim text and icons</td><td>The menu and close buttons, folder paths, and tabs that are not in front.</td></tr>
+<tr><td>Selection, Selection edge</td><td>Behind and round a selected icon.</td></tr>
+<tr><td>Tab and hover</td><td>The tab in front, and buttons under the pointer.</td></tr>
+<tr><td>Outline</td><td>The line round the bound, if you turn it on.</td></tr>
+<tr><td>Gradient end</td><td>The second background colour, if you turn the gradient on.</td></tr>
+</table>
+<h3>Shape and Surface</h3>
+<table>
+<tr><td>Opacity</td><td>How solid the background is. Icons and text are not affected.</td></tr>
+<tr><td>Header thickness</td><td>Height of the title bar. 27 is what the built-in themes use.</td></tr>
+<tr><td>Corner roundness</td><td>0 is square.</td></tr>
+<tr><td>Soft text shadow</td><td>Helps names read over a busy wallpaper.</td></tr>
+<tr><td>Keep the title hover look on</td><td>Shows a backing behind the title all the time, not only under the pointer.</td></tr>
+<tr><td>Menu and close buttons</td><td>Hide them, or keep them showing. The menu is always on a right-click too.</td></tr>
+<tr><td>Title bar only on hover</td><td>The bar fades in when the pointer arrives.</td></tr>
+<tr><td>Edge outline, Outline width</td><td>A line round the bound.</td></tr>
+<tr><td>Gradient background</td><td>Blends Body into Gradient end, downwards or across.</td></tr>
+</table>
+<h3>Fonts</h3>
+<p>One font for the title, one for the icon names, each with a size, bold, italic and underline. A size of 0 follows Windows. A font has to be installed on the computer that shows the theme.</p>
+
+<h2 id="pictures">Pictures inside a bound</h2>
+<p><b>Body Picture</b> is a background behind the icons. <b>Header Picture</b> does the same for the title bar. Cover fills the space and crops what is left over, Stretch fits both sides, and Centre keeps the picture's own size. Turn the picture opacity down until the names are easy to read.</p>
+<p>Choose the same picture for both and it runs across the whole bound as one.</p>
+
+<h2 id="outside">Pictures outside a bound</h2>
+<p>These are what the decorative themes are made of. The part outside a bound is only for show: clicks go through it to the desktop. Open <b>Border and Decorative Top</b> and choose one:</p>
+<h3>All the way round</h3>
+<p>One picture becomes a frame that fits any size of bound. This is the one to use for most ideas. It has <a href="borders.html">a page of its own, with a template</a>.</p>
+<h3>Along the top</h3>
+<p>One picture lies along the top edge. It is simpler, and right for something like a row of grass. Give it a PNG with a see-through background, then set:</p>
+<table>
+<tr><td>Height</td><td>How tall it is on screen.</td></tr>
+<tr><td>Sticks out above by</td><td>How much of that height is above the bound. The rest lies over the title bar, under the text.</td></tr>
+<tr><td>Past the sides by</td><td>How far it reaches past the left and right edges.</td></tr>
+<tr><td>Across the width</td><td>Stretch it, repeat it, or keep the two ends as they are and stretch or repeat only the middle.</td></tr>
+</table>
+<h3>Drop-downs</h3>
+<p>A bound at the top of the screen carries its title bar at the bottom, so its picture has to do something sensible too. It can hang upside down, stay as it is, or use a second picture you draw for that position. Press <b>Drop-down</b> under the preview to see it.</p>
+
+<h2 id="readable">Keep it readable</h2>
+<ul>
+<li>Look at your theme over a light wallpaper and a dark one. A see-through bound takes on what is behind it.</li>
+<li>Light text needs a dark body, and the other way round. If names are hard to read, raise the opacity before you change the font.</li>
+<li>Check the Small and Rolled up previews. A border that looks right on a large bound can crowd a small one; turn its size down.</li>
+<li>Leave the title bar clear. A picture that covers it hides the name you look for.</li>
+</ul>
+
+<h2 id="share">Share a theme</h2>
+<p>Select it on the Themes page and press <b>Export</b>. You get one <code>.btheme</code> file with its pictures inside (each up to 12 MB). Whoever you send it to presses <b>Import</b>, and it appears under Imported.</p>
+<p>Fonts are not included, so name an unusual one when you share. Only share pictures you made or are allowed to pass on.</p>
+<p>A theme file is plain text. Everything in it is explained in <a href="theme-files.html">Theme files</a>.</p>

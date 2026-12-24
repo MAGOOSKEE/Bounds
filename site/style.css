@@ -29,6 +29,7 @@ p { margin: 0 0 14px; }
 
 .hero { padding: 64px 0 40px; }
 .hero p.lead { font-size: 19px; max-width: 36em; color: var(--dim); }
+.hero .go .store img { margin: 0; border: 0; border-radius: 0; width: 200px; }
 .hero .go { display: flex; align-items: center; gap: 24px; margin: 26px 0 10px; flex-wrap: wrap; }
 .hero img { margin-top: 36px; border: 1px solid var(--rule); border-radius: 8px; width: 100%; }
 
@@ -52,3 +53,49 @@ footer .links { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 14
 .page li { margin-bottom: 6px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 800px) { .row, .row.flip { grid-template-columns: 1fr; gap: 16px; } .row.flip .pic { order: 0; } header nav a:not(:last-child) { display: none; } }
+
+/* The wiki: a menu on the left, the page beside it. */
+.wiki { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 56px; padding: 40px 0 24px; }
+.side { font-size: 15px; line-height: 1.4; align-self: start; position: sticky; top: 24px; }
+.side h2 { font-size: 13px; color: var(--dim); font-weight: 500; margin: 26px 0 6px; }
+.side h2:first-child { margin-top: 6px; }
+.side a { display: block; color: var(--text); text-decoration: none; padding: 5px 0; }
+.side a:hover { color: var(--accent); }
+.side a[aria-current] { color: var(--accent); font-weight: 600; }
+.wiki h1 { font-size: 36px; margin-bottom: 18px; }
+.wiki main h2 { margin-top: 44px; }
+
+.wiki main h3 { margin-top: 28px; }
+.wiki main p, .wiki main li, .wiki dd { max-width: 40em; }
+.wiki main li { margin-bottom: 6px; }
+.wiki main ul, .wiki main ol { padding-left: 1.3em; margin: 0 0 16px; }
+.wiki main img, .wiki svg.cuts { border: 1px solid var(--rule); border-radius: 6px; margin: 18px 0; display: block; width: 100%; height: auto; }
+.wiki main dt { margin-top: 14px; }
+.wiki main table { max-width: none; font-size: 16px; }
+.wiki th { text-align: left; font-weight: 500; color: var(--dim); padding: 0 14px 8px 0; }
+.wiki td { padding: 9px 18px 9px 0; }
+.wiki td:first-child { white-space: normal; min-width: 11em; }
+.wiki .keys td:first-child { font-weight: 400; min-width: 14em; }
+.wiki td .dim { font-weight: 400; font-size: 14px; }
+.wiki figure { margin: 18px 0 24px; }
+.wiki figure img, .wiki figure svg.cuts { margin: 0; }
+.wiki main img.narrow { max-width: 480px; }
+.wiki figcaption { color: var(--dim); font-size: 15px; margin-top: 8px; }
+.wiki pre { background: var(--soft); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; }
+.wiki pre code { background: none; padding: 0; font-size: 15px; line-height: 1.55; }
+kbd { font: 0.85em "Lexend", "Segoe UI", sans-serif; background: var(--soft); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 1px 7px; white-space: nowrap; }
+.pager { display: flex; justify-content: space-between; gap: 20px; border-top: 1px solid var(--rule); margin-top: 48px; padding-top: 18px; }
+.pager a { text-decoration: none; }
+.pager a[rel=next] { margin-left: auto; text-align: right; }
+.pager span { display: block; font-size: 14px; color: var(--dim); }
+.edit { color: var(--dim); font-size: 14px; margin-top: 28px; }
+@media (max-width: 800px) {
+  .wiki { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 24px; }
+  .side { position: static; order: 2; border-top: 1px solid var(--rule); margin-top: 32px; }
+  .wiki main td, .wiki main th { display: block; min-width: 0; padding-right: 0; }
+  .wiki main td + td { border-top: 0; padding-top: 0; }
+  .wiki main tr:has(th) { display: none; }
+  header nav { gap: 16px; }
+  header nav a[href$="theming.html"], header nav a[href$="wiki/"], header nav a[href="./"] { display: inline !important; }
+  header nav a:last-child { display: none; }
+}

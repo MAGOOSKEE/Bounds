@@ -1,12 +1,12 @@
 # Third-party notices
 
-Bounds is under the [PolyForm Noncommercial License 1.0.0](LICENSE). It includes the work below, each under its own
+Bounds is under the [GNU General Public License 3.0](LICENSE). It includes the work below, each under its own
 licence.
 
 ## Settings window toolkit: Slint
 
-The settings window is built with [Slint](https://slint.dev), used under the Slint Royalty-free Desktop, Mobile, and
-Web Applications License, version 2.0. The attribution it asks for is in the window under **Credits**.
+The settings window is built with [Slint](https://slint.dev), copyright SixtyFPS GmbH. Slint is offered under a choice
+of licences; Bounds uses it under the GNU General Public License 3.0, the same as its own ([LICENSE](LICENSE)).
 
 ## Icons: Material Symbols
 

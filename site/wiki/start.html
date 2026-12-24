@@ -1,0 +1,30 @@
+<!-- title: Getting started -->
+<!-- description: Install Bounds, draw your first bound and fill it with icons. -->
+<h2>Install</h2>
+<p>Bounds runs on Windows 10 and 11. The easy way is the <a href="https://apps.microsoft.com/detail/9P6X27P7QH4D">Microsoft Store</a>, which also keeps it up to date.</p>
+<p>Or download the setup program from the <a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">latest release</a> on GitHub and run it: <code>x86_64</code> for most PCs, <code>arm64</code> for an ARM processor, <code>x86</code> for 32-bit Windows. It installs for your Windows account only, so it does not ask for an administrator, and it can add Configure Bounds to the desktop right-click menu. It is not code-signed yet, so Windows SmartScreen may stop it. Choose <b>More info</b>, then <b>Run anyway</b>.</p>
+<p>You can also take <code>bounds.exe</code> and <code>bounds-settings.exe</code> on their own. Keep the two in the same folder.</p>
+
+<h2>Draw a bound</h2>
+<ol>
+<li>Drag across an empty part of the desktop, as if to select icons.</li>
+<li>Choose <b>Create Bound Here</b> in the small menu that appears.</li>
+<li>Type a name and press Enter.</li>
+</ol>
+<img src="../assets/demos/create.gif" alt="Dragging across the desktop, choosing Create Bound Here and typing a name." width="800" height="450">
+<p>If you would rather keep the left button for selecting icons, go to Settings and draw with the right button, or with both together.</p>
+<p>Drag round some icons instead, and the menu offers <b>Create Bound with Selected Items</b>: the new bound takes them in.</p>
+<img src="../assets/demos/gather.gif" alt="Selecting six icons on the desktop and making a bound that holds them." loading="lazy" width="800" height="450">
+
+<h2>Fill it</h2>
+<p>Drag icons from the desktop into the bound. Drag them out again to put them back. Hold Ctrl or Shift to pick several, or drag a box round them inside the bound.</p>
+<img src="../assets/demos/fill.gif" alt="Dragging icons from the desktop into a bound." loading="lazy" width="800" height="450">
+
+<h2>What happens to the icons</h2>
+<p>Nothing happens to the files. Bounds moves an icon off the visible desktop and draws it inside the bound instead. The icon goes back when Bounds exits. If Bounds crashes, a second small program that watches it puts them back.</p>
+
+<h2>Open the settings</h2>
+<p>Click the Bounds icon in the tray, next to the clock. If you chose it during setup, <b>Configure Bounds</b> is also in the desktop's right-click menu (on Windows 11, under Show more options). The settings have a short tutorial you can run at any time.</p>
+
+<h2>Remove it</h2>
+<p>Uninstall Bounds from Windows Settings, or delete the two programs. Your bounds and themes stay in <code>%APPDATA%\Bounds</code>; delete that folder too if you want nothing left.</p>

@@ -55,9 +55,11 @@ export struct ThemeCard {
     detail: string,
     top: image,
     has-top: bool,
-    top-h: int,
-    top-over: int,
-    top-side: int,
+    // The picture is 211 x 132; the bound in it lies this far from each side.
+    room-l: float,
+    room-t: float,
+    room-r: float,
+    room-b: float,
     title-font: string,
     title-size: int,
     title-bold: bool,
@@ -541,18 +543,52 @@ component CreditLine inherits HorizontalLayout {
 }
 
 // A recording of a feature on the real desktop, looping.
+component DemoName inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: "Show: " + root.text;
+    accessible-action-default => { root.clicked(); }
+    width: name.preferred-width + 20px;
+    name := Text { text: root.text; color: root.active || ta.has-hover ? Theme.text : Theme.dim; font-size: 12px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+    if root.active: Rectangle { x: 10px; y: parent.height - 4px; width: parent.width - 20px; height: 2px; border-radius: 1px; background: Theme.accent; }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Rectangle { border-width: fs.has-focus ? 2px : 0px; border-radius: 4px; border-color: Theme.text; }
+}
+
 component DemoView inherits Rectangle {
     in property <image> frame;
     in property <float> aspect: 1.78;
     // Shown at its own size (sharpest); only scaled down, smoothly, when the window is narrower.
     // A recording is a hint, not the page: it stays a modest height so the controls below it are in view.
     in property <length> max-h: 280px;
+    // Several recordings play one after the other, with their names in a row below; a click stays on one.
+    in property <[string]> names;
+    in property <int> current;
+    callback pick(int);
     private property <length> shown-w: min(min(self.width, root.frame.width > 0 ? root.frame.width * 1px : self.width), root.max-h * root.aspect);
-    height: root.shown-w / root.aspect;
+    private property <length> shown-h: root.shown-w / root.aspect;
+    height: root.shown-h + (root.names.length > 1 ? 34px : 0px);
     background: transparent;
+    if root.names.length > 1: HorizontalLayout {
+        y: root.shown-h + 4px;
+        height: 30px;
+        alignment: center;
+        spacing: 4px;
+        for n[i] in root.names: DemoName { text: n; active: i == root.current; clicked => { root.pick(i); } }
+    }
     Rectangle {
         x: (parent.width - root.shown-w) / 2;
+        y: 0px;
         width: root.shown-w;
+        height: root.shown-h;
         border-radius: 12px;
         clip: true;
         background: #0b0c0e;
@@ -619,20 +655,23 @@ component Section inherits Rectangle {
         height: 46px;
         background: head.has-hover ? Theme.field : transparent;
         Text { x: 16px; text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-        Image {
-            x: parent.width - 32px;
-            y: (parent.height - 16px) / 2;
-            width: 16px;
-            height: 16px;
-            source: @image-url("../assets/icons/chevron_right.svg");
-            colorize: Theme.dim;
-            transform-rotation: root.open ? 90deg : 0deg;
-            animate transform-rotation { duration: 140ms; }
+        // (Drawn twice rather than turned: this renderer does not turn pictures.)
+        Path {
+            x: parent.width - 28px - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.open ? 12px : 6px;
+            height: root.open ? 6px : 12px;
+            viewbox-width: root.open ? 12 : 6;
+            viewbox-height: root.open ? 6 : 12;
+            stroke: Theme.dim;
+            stroke-width: 1.6px;
+            commands: root.open ? "M 1 1 L 6 5 L 11 1" : "M 1 1 L 5 6 L 1 11";
         }
         head := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open = !root.open; } }
     }
     body := VerticalLayout {
         y: 46px;
+        height: self.preferred-height;
         padding-left: 16px;
         padding-right: 16px;
         @children
@@ -676,12 +715,17 @@ component ThemePreview inherits Rectangle {
     in property <int> header-fit;
     in property <image> top-image;
     in property <bool> has-top;
-    in property <int> top-h: 64;
-    in property <int> top-over: 32;
-    in property <int> top-mode;
-    in property <int> top-side;
+    // The picture is 360 x 280, 10 px in from the preview's corner; the bound in it lies this far from each side.
+    in property <float> room-l;
+    in property <float> room-t;
+    in property <float> room-r;
+    in property <float> room-b;
+    // Shown as a drop-down at the top of the screen: its title bar is at the bottom.
+    in property <bool> drop;
     height: 300px;
-    private property <length> bound-y: root.has-top ? max(18px, root.top-over * 1px + 6px) : 18px;
+    private property <length> pic-x: (root.width - 360px) / 2;
+    private property <length> bound-x: root.pic-x + root.room-l * 1px;
+    private property <length> bound-y: 10px + root.room-t * 1px;
     private property <color> body: root.c.length > 0 ? root.c[0].value : #15171b;
     private property <color> body2: root.c.length > 9 ? root.c[9].value : #0b0c0e;
     private property <color> band: root.c.length > 1 ? root.c[1].value.with-alpha(root.c[1].opacity / 255) : #1f2229;
@@ -694,28 +738,17 @@ component ThemePreview inherits Rectangle {
     private property <float> body-op: root.c.length > 0 ? root.c[0].opacity / 255 : 1;
     private property <length> corner: (root.radius / 2) * 1px;
     Rectangle { background: @linear-gradient(135deg, #1c64b0, #7d3aa8, #e8704a); border-radius: 12px; }
-    // The part of a decorative top that sticks out above the bound.
-    if root.has-top: Rectangle {
-        x: 26px - root.top-side * 1px;
-        y: root.bound-y - root.top-over * 1px;
-        width: parent.width - 52px + root.top-side * 2px;
-        height: root.top-h * 1px;
-        clip: true;
-        Image {
-            y: 0px;
-            width: parent.width;
-            height: root.top-h * 1px;
-            source: root.top-image;
-            image-fit: ImageFit.fill;
-        }
-    }
-    Rectangle {
-        x: 26px;
+    // The part of a border that sticks out of the bound.
+    if root.has-top: Image { x: root.pic-x; y: 10px; width: 360px; height: 280px; source: root.top-image; image-fit: ImageFit.fill; }
+    sample := Rectangle {
+        x: root.bound-x;
         y: root.bound-y;
-        width: parent.width - 52px;
-        height: parent.height - root.bound-y - 18px;
+        width: 360px - (root.room-l + root.room-r) * 1px;
+        height: 280px - (root.room-t + root.room-b) * 1px;
         border-radius: root.corner;
         clip: true;
+        private property <length> bar-y: root.drop ? self.height - root.header-h * 1px : 0px;
+        private property <int> across: max(1, floor((self.width - 28px) / 84px));
         // Only the background is see-through; the icons and text on it stay solid.
         Rectangle {
             opacity: root.alpha / 255.0 * root.body-op;
@@ -727,10 +760,10 @@ component ThemePreview inherits Rectangle {
                 image-fit: root.image-fit == 1 ? ImageFit.fill : (root.image-fit == 2 ? ImageFit.preserve : ImageFit.cover);
                 opacity: root.image-opacity / 255.0;
             }
-            Rectangle { y: 0px; height: root.header-h * 1px; background: root.band-hover ? transparent : root.band; }
-            Rectangle { y: root.header-h * 1px - 1px; height: 1px; background: root.rule; visible: !root.band-hover; }
+            Rectangle { y: sample.bar-y; height: root.header-h * 1px; background: root.band-hover ? transparent : root.band; }
+            Rectangle { y: root.drop ? sample.bar-y : root.header-h * 1px - 1px; height: 1px; background: root.rule; visible: !root.band-hover; }
             if root.has-header-image: Image {
-                y: 0px;
+                y: sample.bar-y;
                 width: parent.width;
                 height: root.header-h * 1px;
                 source: root.header-image;
@@ -738,18 +771,11 @@ component ThemePreview inherits Rectangle {
                 opacity: root.header-opacity / 255.0;
             }
         }
-        if root.has-top: Image {
-            x: - root.top-side * 1px;
-            y: - root.top-over * 1px;
-            width: parent.width + root.top-side * 2px;
-            height: root.top-h * 1px;
-            source: root.top-image;
-            image-fit: ImageFit.fill;
-        }
-        Image { x: 8px; y: 8px; width: 16px; height: 16px; source: @image-url("../assets/icons/menu.svg"); colorize: root.dim; }
-        Image { x: parent.width - 24px; y: 8px; width: 16px; height: 16px; source: @image-url("../assets/icons/close.svg"); colorize: root.dim; }
+        if root.has-top: Image { x: root.pic-x - root.bound-x; y: 10px - root.bound-y; width: 360px; height: 280px; source: root.top-image; image-fit: ImageFit.fill; }
+        Image { x: 8px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/menu.svg"); colorize: root.dim; }
+        Image { x: parent.width - 24px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/close.svg"); colorize: root.dim; }
         Text {
-            y: 0px;
+            y: sample.bar-y;
             width: parent.width;
             height: root.header-h * 1px;
             text: root.title;
@@ -762,10 +788,12 @@ component ThemePreview inherits Rectangle {
             vertical-alignment: center;
         }
         for i in 6: Rectangle {
-            x: 14px + mod(i, 3) * ((parent.width - 28px) / 3);
-            y: root.header-h * 1px + 10px + floor(i / 3) * 80px;
-            width: (parent.width - 28px) / 3 - 6px;
+            x: 14px + mod(i, sample.across) * ((parent.width - 28px) / sample.across);
+            y: (root.drop ? 0px : root.header-h * 1px) + 10px + floor(i / sample.across) * 80px;
+            width: (parent.width - 28px) / sample.across - 6px;
             height: 78px;
+            // Only the ones there is room for.
+            visible: floor(i / sample.across) * 80px + 88px <= sample.height - root.header-h * 1px;
             border-radius: 8px;
             background: i == 1 ? root.sel : transparent;
             border-width: i == 1 ? 1px : 0px;
@@ -784,6 +812,127 @@ component ThemePreview inherits Rectangle {
             }
         }
         Rectangle { border-radius: root.corner; border-width: root.outline ? root.outline-w * 1px : 0px; border-color: root.o-col; background: transparent; }
+    }
+}
+
+// One line over the border picture. A cut (solid) is where the corners end; an edge (dashed) is where the
+// bound begins. Their grips sit at opposite ends, so both can be taken hold of when they lie together.
+component CutLine inherits Rectangle {
+    in property <bool> upright;
+    in property <bool> edge;
+    callback dragged(length);
+    private property <color> ink: root.edge ? #ffffff : Theme.accent;
+    private property <length> long: root.upright ? root.height : root.width;
+    // Counted in dots of the screen, so that every line is equally thick at 125% or 150% scaling too.
+    private property <length> thick: max(1, round(1.4 * (1px / 1phx))) * 1phx;
+    private property <length> at: floor(7px / 1phx) * 1phx;
+    Rectangle { x: root.upright ? root.at - 1phx : 0px; y: root.upright ? 0px : root.at - 1phx; width: root.upright ? root.thick + 2phx : parent.width; height: root.upright ? parent.height : root.thick + 2phx; background: #00000066; }
+    if !root.edge: Rectangle { x: root.upright ? root.at : 0px; y: root.upright ? 0px : root.at; width: root.upright ? root.thick : parent.width; height: root.upright ? parent.height : root.thick; background: root.ink; }
+    if root.edge: Rectangle {
+        for i in floor(root.long / 8px): Rectangle {
+            x: root.upright ? root.at : i * 8px + 1px;
+            y: root.upright ? i * 8px + 1px : root.at;
+            width: root.upright ? root.thick : 5px;
+            height: root.upright ? 5px : root.thick;
+            background: root.ink;
+        }
+    }
+    Rectangle {
+        x: root.upright ? 1px : (root.edge ? parent.width - self.width : 0px);
+        y: root.upright ? (root.edge ? parent.height - self.height : 0px) : 1px;
+        width: 13px;
+        height: 13px;
+        border-radius: root.edge ? 3px : 6px;
+        border-width: 2px;
+        border-color: #14161b;
+        background: area.has-hover || area.pressed ? Theme.accent-hi : root.ink;
+    }
+    area := TouchArea {
+        mouse-cursor: root.upright ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+        moved => {
+            if (self.pressed) { root.dragged(root.upright ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y); }
+        }
+    }
+}
+
+// The border picture, the bound behind it, and the lines that cut it. All numbers are pixels of the picture.
+component CutEditor inherits Rectangle {
+    in property <image> picture;
+    in property <int> pic-w: 1;
+    in property <int> pic-h: 1;
+    in property <color> body;
+    in-out property <int> cut-l;
+    in-out property <int> cut-t;
+    in-out property <int> cut-r;
+    in-out property <int> cut-b;
+    in-out property <int> out-l;
+    in-out property <int> out-t;
+    in-out property <int> out-r;
+    in-out property <int> out-b;
+    callback edited();
+    private property <length> pad: 18px;
+    private property <length> k: min(4px, min((root.width - 2 * root.pad) / max(1, root.pic-w), (root.height - 2 * root.pad) / max(1, root.pic-h)));
+    private property <length> pw: root.pic-w * root.k;
+    private property <length> ph: root.pic-h * root.k;
+    private property <length> ox: root.whole((root.width - root.pw) / 2);
+    private property <length> oy: root.whole((root.height - root.ph) / 2);
+    pure function whole(v: length) -> length { return round(v / 1phx) * 1phx; }
+    function at(v: int, by: length) -> int { return Math.round((v * root.k + by) / root.k); }
+    height: 250px;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.rule;
+    background: #5b6270;
+    clip: true;
+    Rectangle {
+        x: root.ox + root.out-l * root.k;
+        y: root.oy + root.out-t * root.k;
+        width: max(0px, root.pw - (root.out-l + root.out-r) * root.k);
+        height: max(0px, root.ph - (root.out-t + root.out-b) * root.k);
+        background: root.body;
+    }
+    Image { x: root.ox; y: root.oy; width: root.pw; height: root.ph; source: root.picture; image-fit: fill; image-rendering: smooth; }
+    // Cuts: a cut that moves past the bound's edge takes the edge with it.
+    CutLine { upright: true; x: root.whole(root.ox + root.cut-l * root.k - 7px); y: root.oy - root.pad; width: 15px; height: root.ph + root.pad; dragged(d) => { root.cut-l = clamp(root.at(root.cut-l, d), 0, max(0, root.pic-w - root.cut-r - 1)); root.out-l = min(root.out-l, root.cut-l); root.edited(); } }
+    CutLine { upright: true; x: root.whole(root.ox + root.pw - root.cut-r * root.k - 7px); y: root.oy - root.pad; width: 15px; height: root.ph + root.pad; dragged(d) => { root.cut-r = clamp(root.at(root.cut-r, -d), 0, max(0, root.pic-w - root.cut-l - 1)); root.out-r = min(root.out-r, root.cut-r); root.edited(); } }
+    CutLine { x: root.ox - root.pad; y: root.whole(root.oy + root.cut-t * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.cut-t = clamp(root.at(root.cut-t, d), 0, root.cut-b == 0 ? root.pic-h : max(0, root.pic-h - root.cut-b - 1)); root.out-t = min(root.out-t, root.cut-t); root.edited(); } }
+    CutLine { x: root.ox - root.pad; y: root.whole(root.oy + root.ph - root.cut-b * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.cut-b = clamp(root.at(root.cut-b, -d), 0, max(0, root.pic-h - root.cut-t - 1)); root.out-b = min(root.out-b, root.cut-b); root.edited(); } }
+    // The bound's edges, between the picture's edge and the cut.
+    CutLine { edge: true; upright: true; x: root.whole(root.ox + root.out-l * root.k - 7px); y: root.oy; width: 15px; height: root.ph + root.pad; dragged(d) => { root.out-l = clamp(root.at(root.out-l, d), 0, root.cut-l); root.edited(); } }
+    CutLine { edge: true; upright: true; x: root.whole(root.ox + root.pw - root.out-r * root.k - 7px); y: root.oy; width: 15px; height: root.ph + root.pad; dragged(d) => { root.out-r = clamp(root.at(root.out-r, -d), 0, root.cut-r); root.edited(); } }
+    CutLine { edge: true; x: root.ox; y: root.whole(root.oy + root.out-t * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.out-t = clamp(root.at(root.out-t, d), 0, root.cut-t); root.edited(); } }
+    CutLine { edge: true; x: root.ox; y: root.whole(root.oy + root.ph - root.out-b * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.out-b = clamp(root.at(root.out-b, -d), 0, root.cut-b); root.edited(); } }
+}
+
+// One side of the border in numbers.
+component CutRow inherits HorizontalLayout {
+    in property <string> side;
+    in property <int> most: 8000;
+    in-out property <int> cut;
+    in-out property <int> out;
+    callback edited();
+    height: 34px;
+    spacing: 8px;
+    alignment: start;
+    Text { width: 62px; text: root.side; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+    SpinBox { width: 92px; minimum: 0; maximum: root.most; value <=> root.cut; edited(v) => { root.out = min(root.out, v); root.edited(); } }
+    SpinBox { width: 92px; minimum: 0; maximum: root.cut; value <=> root.out; edited(v) => { root.edited(); } }
+}
+
+// How an edge fills the space between two corners.
+component FillRow inherits VerticalLayout {
+    in property <string> label;
+    in-out property <int> fill;
+    callback edited();
+    spacing: 4px;
+    Text { text: root.label; color: Theme.text; font-size: 13px; height: 22px; vertical-alignment: center; }
+    HorizontalLayout {
+        height: 34px;
+        spacing: 8px;
+        alignment: start;
+        Chip { text: "Stretch"; active: root.fill == 0; clicked => { root.fill = 0; root.edited(); } }
+        Chip { text: "Whole tiles"; active: root.fill == 1; clicked => { root.fill = 1; root.edited(); } }
+        Chip { text: "Repeat"; active: root.fill == 2; clicked => { root.fill = 2; root.edited(); } }
     }
 }
 
@@ -1079,13 +1228,10 @@ component ThemeTile inherits Rectangle {
     accessible-role: button;
     accessible-label: root.t.name + (root.t.in-use ? ", in use" : "") + (root.active ? ", selected" : "");
     accessible-action-default => { root.clicked(); }
-    // Sizes in the preview are 60% of the real ones, kept within reason so even an extreme theme
-    // still looks like a bound: a tall decorative top shrinks, side overhang is capped.
-    private property <length> area-h: root.height - 62px;
-    private property <float> tk: root.t.has-top ? min(0.6, (root.area-h * 0.45 / 1px) / max(1, root.t.top-h)) : 0.6;
-    private property <length> top-h: root.t.top-h * root.tk * 1px;
-    private property <length> over: root.t.has-top ? min(root.t.top-over * root.tk * 1px, root.top-h) : 0px;
-    private property <length> side: root.t.has-top ? min(root.t.top-side * root.tk * 1px, 16px) : 0px;
+    // Sizes in the preview are 60% of the real ones.
+    private property <length> pic-x: (root.width - 24px - 211px) / 2;
+    private property <length> bound-x: root.t.has-top ? root.pic-x + root.t.room-l * 1px : 10px;
+    private property <length> bound-y: 8px + (root.t.has-top ? root.t.room-t * 1px : 0px);
     private property <length> head: min(max(14px, root.t.header * 0.6px), 30px);
     border-radius: Theme.r-md;
     background: Theme.field;
@@ -1099,33 +1245,19 @@ component ThemeTile inherits Rectangle {
         border-radius: 8px;
         clip: true;
         background: @linear-gradient(160deg, #0d1b3d 0%, #173a7a 60%, #3d6fd1 100%);
-        // The decorative top, all of it (stays inside this preview).
-        if root.t.has-top: Image {
-            x: 10px;
-            y: 8px;
-            width: parent.width - 20px;
-            height: root.top-h;
-            source: root.t.top;
-            image-fit: fill;
-        }
+        // The border, all of it.
+        if root.t.has-top: Image { x: root.pic-x; y: 8px; width: 211px; height: 132px; source: root.t.top; image-fit: fill; }
         Rectangle {
-            x: 10px + root.side;
-            y: 8px + root.over;
-            width: parent.width - 20px - 2 * root.side;
-            height: parent.height - 16px - root.over;
+            x: root.bound-x;
+            y: root.bound-y;
+            width: root.t.has-top ? 211px - (root.t.room-l + root.t.room-r) * 1px : parent.width - 20px;
+            height: root.t.has-top ? 132px - (root.t.room-t + root.t.room-b) * 1px : parent.height - 16px;
             border-radius: (root.t.radius / 2) * 1px;
             clip: true;
             background: root.t.gradient ? @linear-gradient(180deg, root.t.body, root.t.body2) : root.t.body;
             Rectangle { y: 0px; height: root.head; background: root.t.band; }
-            // The part of the top that lies on the bound, under the title and icons.
-            if root.t.has-top: Image {
-                x: - root.side;
-                y: - root.over;
-                width: parent.width + 2 * root.side;
-                height: root.top-h;
-                source: root.t.top;
-                image-fit: fill;
-            }
+            // The part of the border that lies on the bound, under the title and icons.
+            if root.t.has-top: Image { x: root.pic-x - root.bound-x; y: 8px - root.bound-y; width: 211px; height: 132px; source: root.t.top; image-fit: fill; }
             StyledLabel {
                 y: 0px;
                 width: parent.width;
@@ -1160,18 +1292,19 @@ component ThemeTile inherits Rectangle {
                 }
             }
         }
-        if root.t.in-use: Rectangle {
-            x: parent.width - self.width - 8px;
-            y: 8px;
-            width: 54px;
-            height: 20px;
-            border-radius: 10px;
-            background: Theme.accent;
-            Text { text: "In use"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        }
     }
-    Text { x: 14px; y: parent.height - 44px; width: parent.width - 28px; text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 2 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author)); color: Theme.dim; font-size: 11px; overflow: elide; }
+    // (Beside the name, where it covers none of the preview.)
+    if root.t.in-use: Rectangle {
+        x: parent.width - self.width - 12px;
+        y: parent.height - 45px;
+        width: 54px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        Text { text: "In use"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    Text { x: 14px; y: parent.height - 44px; width: parent.width - (root.t.in-use ? 88px : 28px); text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 3 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author)); color: Theme.dim; font-size: 11px; overflow: elide; }
     area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } double-clicked => { root.edit(); } }
 }
 
@@ -1210,6 +1343,10 @@ export component SettingsWindow inherits Window {
     in property <bool> tutorial-made-bound;
     in property <[Release]> releases;
     in property <float> demo-aspect: 1.78;
+    in property <[string]> demo-names;
+    in property <int> demo-current;
+    // The recording chosen by a click (-1: none, they take turns).
+    in-out property <int> demo-picked: -1;
     in-out property <bool> dblclick-roll: true;
     in-out property <bool> tab-hover;
     in-out property <bool> snap-cells: true;
@@ -1248,6 +1385,10 @@ export component SettingsWindow inherits Window {
     callback theme-import();
     callback theme-browse-image(string);
     callback theme-clear-image(string);
+    callback theme-suggest-cuts();
+    pure callback file-name(string) -> string;
+    callback theme-reload-pictures();
+    callback theme-save-picture();
     callback theme-edited();
     callback color-changed(int, color);
     callback color-hex(int, string);
@@ -1270,20 +1411,21 @@ export component SettingsWindow inherits Window {
     in property <string> toast;
     // Themes
     in property <[ThemeCard]> themes;
-    in property <[int]> cat-counts: [0, 0, 0];
+    in property <[int]> cat-counts: [0, 0, 0, 0];
     // Which theme groups are open (the dropdowns on the Personalization page).
     in-out property <bool> open0: true;
     in-out property <bool> open1: true;
     in-out property <bool> open2: true;
-    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : root.open2); }
+    in-out property <bool> open3: true;
+    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : (c == 2 ? root.open2 : root.open3)); }
     pure function cat-h(c: int) -> length {
         return 44px + (root.cat-open(c) ? (root.cat-counts[c] == 0 ? 36px : ceil(root.cat-counts[c] / 3) * 222px) : 0px);
     }
     pure function cat-y(c: int) -> length {
-        return 28px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px);
+        return 28px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px) + (c > 2 ? root.cat-h(2) : 0px);
     }
     function toggle-cat(c: int) {
-        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else { root.open2 = !root.open2; }
+        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else if (c == 2) { root.open2 = !root.open2; } else { root.open3 = !root.open3; }
     }
     in property <[string]> theme-names;
     in property <[string]> font-results;
@@ -1327,6 +1469,33 @@ export component SettingsWindow inherits Window {
     in-out property <string> edit-top-alt;
     in property <image> edit-top-preview;
     in property <bool> edit-top-has;
+    in property <float> edit-room-l;
+    in property <float> edit-room-t;
+    in property <float> edit-room-r;
+    in property <float> edit-room-b;
+    // What decorates the bound: 0 nothing, 1 a picture along the top, 2 a border all the way round.
+    in-out property <int> edit-deco;
+    in-out property <string> edit-frame-image;
+    in property <image> edit-frame-preview;
+    // Size of that picture (0: there is none, or it cannot be read).
+    in property <int> edit-pic-w;
+    in property <int> edit-pic-h;
+    in-out property <float> edit-frame-size: 40;
+    in-out property <int> edit-cut-l;
+    in-out property <int> edit-cut-t;
+    in-out property <int> edit-cut-r;
+    in-out property <int> edit-cut-b;
+    in-out property <int> edit-out-l;
+    in-out property <int> edit-out-t;
+    in-out property <int> edit-out-r;
+    in-out property <int> edit-out-b;
+    in-out property <int> edit-fill-across;
+    in-out property <int> edit-fill-down;
+    in-out property <float> edit-lap-across;
+    in-out property <float> edit-lap-down;
+    in-out property <bool> edit-frame-middle;
+    // The editor's sample bound: 0 as big as fits, 1 small, 2 tall, 3 rolled up, 4 a drop-down.
+    in-out property <int> edit-shape;
     in-out property <float> edit-top-height: 64;
     in-out property <float> edit-top-over: 32;
     in-out property <int> edit-top-mode;
@@ -1453,7 +1622,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Welcome to Bounds"; subtitle: "Tidy your desktop into bounds: shaded areas that hold your icons. Drag across an empty part of the desktop to begin."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Caption { text: "Getting started"; height: 18px; }
                 Tips {
                     heading: "The basics";
@@ -1604,7 +1773,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Tutorial"; subtitle: "Step " + (root.tutorial-step + 1) + " of " + root.tutorial.length + ". Try each one on your desktop as you go."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Card {
                     height: tut.preferred-height;
                     tut := VerticalLayout {
@@ -1687,7 +1856,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Folder Links"; subtitle: "Show the contents of any folder right on your desktop, and work with its files there."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Tips {
                     heading: "Using folder links";
                     lines: [
@@ -1713,7 +1882,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Hide"; subtitle: "Clear your desktop in a moment to see your wallpaper, and bring it all back just as fast."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Card {
                     height: 60px;
                     ToggleRow { label: "Double-click the desktop to hide"; hint: "Double-click an empty spot to hide or show. Ctrl+Alt+H and the tray menu work too."; checked <=> root.dblclick-hide; toggled(v) => { root.setting-bool("dblclick_hide", v); } }
@@ -1746,7 +1915,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Rollup"; subtitle: "Fold a bound into its title bar to keep its icons tucked away until you need them."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Tips {
                     heading: "Using rollup";
                     lines: [
@@ -1787,6 +1956,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Sorting"; subtitle: "Choose a bound for a type of file, and new ones that reach your desktop go straight into it."; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Card {
                     height: kinds.preferred-height;
                     kinds := VerticalLayout {
@@ -1870,7 +2040,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Tabs"; subtitle: "Stack bounds on top of each other and switch between them with tabs."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Tips {
                     heading: "Using tabs";
                     lines: [
@@ -1966,7 +2136,7 @@ export component SettingsWindow inherits Window {
                 spacing: 12px;
                 alignment: start;
                 Page { height: 62px; title: "Layouts"; subtitle: "Keep bounds lined up, and save how your desktop is arranged to bring it back later, even on other monitors."; }
-                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Card {
                     height: 2 * 60px + 1px;
                     VerticalLayout {
@@ -2119,8 +2289,8 @@ export component SettingsWindow inherits Window {
                 width: parent.width;
                 height: parent.height - 114px;
                 content-width: self.width;
-                content-height: root.cat-y(2) + root.cat-h(2) + 8px;
-                for name[c] in ["Built-In", "Custom", "Imported"]: Rectangle {
+                content-height: root.cat-y(3) + root.cat-h(3) + 8px;
+                for name[c] in ["Built-In", "Decorative", "Custom", "Imported"]: Rectangle {
                     x: 0px;
                     y: root.cat-y(c);
                     width: parent.width - 32px;
@@ -2149,7 +2319,7 @@ export component SettingsWindow inherits Window {
                     }
                     cat-head := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-cat(c); } }
                 }
-                for msg[c] in ["", "Themes you make (New theme, the Simple Theme Editor, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
+                for msg[c] in ["", "", "Themes you make (New theme, the Simple Theme Editor, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
                     x: 32px;
                     y: root.cat-y(c) + 40px;
                     width: parent.width - 64px;
@@ -2228,10 +2398,10 @@ export component SettingsWindow inherits Window {
                     header-fit: root.edit-header-fit;
                     top-image: root.edit-top-preview;
                     has-top: root.edit-top-has;
-                    top-h: Math.round(root.edit-top-height);
-                    top-over: Math.round(min(root.edit-top-over, root.edit-top-height));
-                    top-mode: root.edit-top-mode;
-                    top-side: Math.round(root.edit-top-side);
+                    room-l: root.edit-room-l;
+                    room-t: root.edit-room-t;
+                    room-r: root.edit-room-r;
+                    room-b: root.edit-room-b;
                 }
                 Card {
                     height: 84px;
@@ -2309,6 +2479,7 @@ export component SettingsWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 Page { height: 62px; title: "Tabs and titlebars"; subtitle: "How tabs look and when a bound shows its title bar. Changes apply to every bound straight away."; }
+                DemoView { frame: root.demo-frame; aspect: root.demo-aspect; names: root.demo-names; current: root.demo-current; pick(i) => { root.demo-picked = i; } }
                 Caption { text: "Tab style"; }
                 Rectangle {
                     height: 112px;
@@ -2391,10 +2562,17 @@ export component SettingsWindow inherits Window {
                     header-fit: root.edit-header-fit;
                     top-image: root.edit-top-preview;
                     has-top: root.edit-top-has;
-                    top-h: Math.round(root.edit-top-height);
-                    top-over: Math.round(min(root.edit-top-over, root.edit-top-height));
-                    top-mode: root.edit-top-mode;
-                    top-side: Math.round(root.edit-top-side);
+                    room-l: root.edit-room-l;
+                    room-t: root.edit-room-t;
+                    room-r: root.edit-room-r;
+                    room-b: root.edit-room-b;
+                    drop: root.edit-shape == 4;
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    alignment: space-between;
+                    for name[i] in ["Large", "Small", "Tall", "Rolled up", "Drop-down"]: Chip { text: name; active: root.edit-shape == i; clicked => { root.edit-shape = i; root.theme-edited(); } }
                 }
                 Card {
                     height: 128px;
@@ -2465,7 +2643,7 @@ export component SettingsWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Title"; color: Theme.text; font-size: 13px; vertical-alignment: center; width: 50px; }
                                 FontButton { family: root.edit-title-font; open: root.font-open == "title"; clicked => { root.font-open = root.font-open == "title" ? "" : "title"; root.font-query(""); } }
-                                SpinBox { width: 96px; minimum: 0; maximum: 48; value: root.edit-title-size; edited(v) => { root.edit-title-size = v; root.theme-edited(); } }
+                                SpinBox { width: 96px; minimum: 0; maximum: 48; value <=> root.edit-title-size; edited(v) => { root.theme-edited(); } }
                             }
                             if root.font-open == "title": FontList {
                                 results: root.font-results;
@@ -2487,7 +2665,7 @@ export component SettingsWindow inherits Window {
                                 spacing: 8px;
                                 Text { text: "Labels"; color: Theme.text; font-size: 13px; vertical-alignment: center; width: 50px; }
                                 FontButton { family: root.edit-label-font; open: root.font-open == "label"; clicked => { root.font-open = root.font-open == "label" ? "" : "label"; root.font-query(""); } }
-                                SpinBox { width: 96px; minimum: 0; maximum: 48; value: root.edit-label-size; edited(v) => { root.edit-label-size = v; root.theme-edited(); } }
+                                SpinBox { width: 96px; minimum: 0; maximum: 48; value <=> root.edit-label-size; edited(v) => { root.theme-edited(); } }
                             }
                             if root.font-open == "label": FontList {
                                 results: root.font-results;
@@ -2512,7 +2690,7 @@ export component SettingsWindow inherits Window {
                         open: false;
                         icol := VerticalLayout {
                             spacing: 6px;
-                            Text { text: root.edit-image == "" ? "No picture" : root.edit-image; color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            Text { text: root.edit-image == "" ? "No picture" : root.file-name(root.edit-image); color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 8px;
@@ -2537,7 +2715,7 @@ export component SettingsWindow inherits Window {
                         open: false;
                         hcol := VerticalLayout {
                             spacing: 6px;
-                            Text { text: root.edit-header-image == "" ? "No picture" : root.edit-header-image; color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            Text { text: root.edit-header-image == "" ? "No picture" : root.file-name(root.edit-header-image); color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
                             Text { text: "Choose the same picture as the body to spread it across the whole bound."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
                             HorizontalLayout {
                                 height: 34px;
@@ -2559,45 +2737,130 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     Section {
-                        title: "Decorative Top";
+                        title: "Border and Decorative Top";
                         open: false;
-                        tcol2 := VerticalLayout {
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Pictures that go round a bound and can stick out of it. Clicks on the parts outside pass through to the desktop."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                alignment: start;
+                                Chip { text: "None"; active: root.edit-deco == 0; clicked => { root.edit-deco = 0; root.theme-edited(); } }
+                                Chip { text: "Along the top"; active: root.edit-deco == 1; clicked => { root.edit-deco = 1; root.theme-edited(); } }
+                                Chip { text: "All the way round"; active: root.edit-deco == 2; clicked => { root.edit-deco = 2; root.theme-edited(); } }
+                            }
+                        }
+                        if root.edit-deco == 2: VerticalLayout {
+                            padding-top: 10px;
+                            spacing: 6px;
+                            Text { text: "One picture cut in nine. The four corners keep their shape; the edges between them stretch or repeat to fit any size of bound. Use a PNG with a see-through middle."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            Text { text: root.edit-frame-image == "" ? "No picture" : (root.edit-pic-w == 0 ? "Cannot read " + root.file-name(root.edit-frame-image) : root.file-name(root.edit-frame-image) + " (" + root.edit-pic-w + " x " + root.edit-pic-h + ")"); color: root.edit-frame-image != "" && root.edit-pic-w == 0 ? Theme.warn : Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                alignment: start;
+                                Chip { text: "Choose picture"; clicked => { root.theme-browse-image("frame"); } }
+                                Chip { text: "Remove"; enabled: root.edit-frame-image != ""; clicked => { root.theme-clear-image("frame"); } }
+                            }
+                            if root.edit-pic-w > 0: HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                alignment: start;
+                                Chip { text: "Reload"; clicked => { root.theme-reload-pictures(); } }
+                                Chip { text: "Save a copy"; clicked => { root.theme-save-picture(); } }
+                                Chip { text: "Guess the cuts"; clicked => { root.theme-suggest-cuts(); } }
+                            }
+                            if root.edit-pic-w > 0: CutEditor {
+                                picture: root.edit-frame-preview;
+                                pic-w: root.edit-pic-w;
+                                pic-h: root.edit-pic-h;
+                                body: root.edit-colors.length > 0 ? root.edit-colors[0].value : #15171b;
+                                cut-l <=> root.edit-cut-l;
+                                cut-t <=> root.edit-cut-t;
+                                cut-r <=> root.edit-cut-r;
+                                cut-b <=> root.edit-cut-b;
+                                out-l <=> root.edit-out-l;
+                                out-t <=> root.edit-out-t;
+                                out-r <=> root.edit-out-r;
+                                out-b <=> root.edit-out-b;
+                                edited => { root.theme-edited(); }
+                            }
+                            if root.edit-pic-w > 0: Text { text: "Orange lines: where the corners end. White dashes: the edge of the bound; what lies outside them sticks out. Drag them, or type the numbers (pixels of the picture)."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if root.edit-pic-w > 0: HorizontalLayout {
+                                height: 20px;
+                                spacing: 8px;
+                                alignment: start;
+                                Text { width: 62px; text: ""; }
+                                Text { width: 92px; text: "Corner"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                Text { width: 92px; text: "Sticks out"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                            }
+                            if root.edit-pic-w > 0: CutRow { side: "Left"; most: max(0, root.edit-pic-w - root.edit-cut-r - 1); cut <=> root.edit-cut-l; out <=> root.edit-out-l; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: CutRow { side: "Top"; most: root.edit-cut-b == 0 ? root.edit-pic-h : max(0, root.edit-pic-h - root.edit-cut-b - 1); cut <=> root.edit-cut-t; out <=> root.edit-out-t; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: CutRow { side: "Right"; most: max(0, root.edit-pic-w - root.edit-cut-l - 1); cut <=> root.edit-cut-r; out <=> root.edit-out-r; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: CutRow { side: "Bottom"; most: max(0, root.edit-pic-h - root.edit-cut-t - 1); cut <=> root.edit-cut-b; out <=> root.edit-out-b; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: SliderRow { label: "Size (%)"; minimum: 5; maximum: 200; value <=> root.edit-frame-size; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: FillRow { label: "Along the top and bottom"; fill <=> root.edit-fill-across; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: FillRow { label: "Down the sides"; fill <=> root.edit-fill-down; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: Text { text: "Whole tiles squeezes or widens the pattern a little so it never ends half way. Repeat keeps its size and cuts the last one."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if root.edit-pic-w > 0: SliderRow { label: "Soft join, across"; minimum: 0; maximum: 80; value <=> root.edit-lap-across; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: SliderRow { label: "Soft join, down"; minimum: 0; maximum: 80; value <=> root.edit-lap-down; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: Text { text: "Slides the edges this far under the corners. Draw the corners fading out over the same distance and the join disappears."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if root.edit-pic-w > 0: HorizontalLayout {
+                                height: 30px;
+                                padding-top: 6px;
+                                LabeledToggle { text: "Fill the bound with the middle of the picture"; checked <=> root.edit-frame-middle; toggled(v) => { root.theme-edited(); } }
+                            }
+                        }
+                        if root.edit-deco == 1: VerticalLayout {
+                            padding-top: 10px;
                             spacing: 6px;
                             Text { text: "A picture with transparency (PNG) along the top of the bound, such as a hedge of flowers. It can stick out above and past the sides of the bound, and sits under the title and icons. Clicks pass through it."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
-                            Text { text: root.edit-top-image == "" ? "No picture" : root.edit-top-image; color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            Text { text: root.edit-top-image == "" ? "No picture" : root.file-name(root.edit-top-image); color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 8px;
                                 alignment: start;
                                 Chip { text: "Choose picture"; clicked => { root.theme-browse-image("top"); } }
                                 Chip { text: "Remove"; enabled: root.edit-top-image != ""; clicked => { root.theme-clear-image("top"); } }
+                                Chip { text: "Reload"; enabled: root.edit-top-image != ""; clicked => { root.theme-reload-pictures(); } }
                             }
                             SliderRow { label: "Height"; minimum: 8; maximum: 240; value <=> root.edit-top-height; edited => { root.theme-edited(); } }
                             SliderRow { label: "Sticks out above by"; minimum: 0; maximum: 200; value <=> root.edit-top-over; edited => { root.theme-edited(); } }
-                            SliderRow { label: "Sticks out at the sides by"; minimum: 0; maximum: 120; value <=> root.edit-top-side; edited => { root.theme-edited(); } }
+                            SliderRow { label: "Past the sides by"; minimum: 0; maximum: 120; value <=> root.edit-top-side; edited => { root.theme-edited(); } }
+                            Text { text: "Across the width"; color: Theme.text; font-size: 13px; height: 22px; vertical-alignment: center; }
                             HorizontalLayout {
-                                height: 38px;
+                                height: 34px;
                                 spacing: 8px;
                                 alignment: start;
-                                Text { text: "Across the width"; color: Theme.text; font-size: 13px; vertical-alignment: center; width: 150px; }
                                 Chip { text: "Stretch"; active: root.edit-top-mode == 0; clicked => { root.edit-top-mode = 0; root.theme-edited(); } }
                                 Chip { text: "Repeat"; active: root.edit-top-mode == 1; clicked => { root.edit-top-mode = 1; root.theme-edited(); } }
+                            }
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 8px;
+                                alignment: start;
                                 Chip { text: "Ends + stretch"; active: root.edit-top-mode == 2; clicked => { root.edit-top-mode = 2; root.theme-edited(); } }
                                 Chip { text: "Ends + repeat"; active: root.edit-top-mode == 3; clicked => { root.edit-top-mode = 3; root.theme-edited(); } }
                             }
                             if root.edit-top-mode >= 2: SliderRow { label: "Left end (picture pixels)"; minimum: 0; maximum: 600; value <=> root.edit-top-cap; edited => { root.theme-edited(); } }
                             if root.edit-top-mode >= 2: SliderRow { label: "Right end (picture pixels)"; minimum: 0; maximum: 600; value <=> root.edit-top-cap-r; edited => { root.theme-edited(); } }
-                            Text { text: "A bound resting against the top of the screen drops down and carries its title bar at the bottom. Choose what the picture does then."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                        }
+                        if root.edit-deco == 1 || (root.edit-deco == 2 && root.edit-pic-w > 0): VerticalLayout {
+                            padding-top: 6px;
+                            spacing: 6px;
+                            Text { text: "As a drop-down"; color: Theme.text; font-size: 13px; height: 22px; vertical-alignment: center; }
+                            Text { text: "A bound resting against the top of the screen drops down and carries its title bar at the bottom. Choose what the picture does then."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
                             HorizontalLayout {
-                                height: 38px;
+                                height: 34px;
                                 spacing: 8px;
                                 alignment: start;
-                                Text { text: "At the top of the screen"; color: Theme.text; font-size: 13px; vertical-alignment: center; width: 170px; }
                                 Chip { text: "Upside down"; active: root.edit-top-flip == 0; clicked => { root.edit-top-flip = 0; root.theme-edited(); } }
                                 Chip { text: "Leave as it is"; active: root.edit-top-flip == 1; clicked => { root.edit-top-flip = 1; root.theme-edited(); } }
                                 Chip { text: "Its own picture"; active: root.edit-top-flip == 2; clicked => { root.edit-top-flip = 2; root.theme-edited(); } }
                             }
-                            if root.edit-top-flip == 2: Text { text: root.edit-top-alt == "" ? "No picture for that position yet (until you choose one, it hangs upside down)." : root.edit-top-alt; color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            if root.edit-top-flip == 2: Text { text: root.edit-top-alt == "" ? "No picture yet. Until you choose one, it hangs upside down." : root.file-name(root.edit-top-alt); color: Theme.dim; font-size: 12px; overflow: elide; height: 20px; }
+                            if root.edit-top-flip == 2 && root.edit-deco == 2: Text { text: "Draw it the same size as the border's picture, with the title bar's side at the bottom. It is cut with the same numbers, top and bottom swapped."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
                             if root.edit-top-flip == 2: HorizontalLayout {
                                 height: 34px;
                                 spacing: 8px;
@@ -2691,7 +2954,7 @@ export component SettingsWindow inherits Window {
                         padding: 20px;
                         spacing: 10px;
                         Text { text: "Third-party software"; color: Theme.text; font-size: 17px; font-weight: 700; }
-                        CreditLine { name: "Slint"; url: "https://slint.dev"; note: "The toolkit this window is built with. Slint Royalty-free License 2.0."; open(u) => { root.open-url(u); } }
+                        CreditLine { name: "Slint"; url: "https://slint.dev"; note: "The toolkit this window is built with, by SixtyFPS GmbH. GNU General Public License 3.0."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "Material Symbols"; url: "https://fonts.google.com/icons"; note: "The small icons on bounds and in this window, by Google. Apache License 2.0."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "Lexend"; url: "https://github.com/googlefonts/lexend"; note: "The typeface in this window, copyright 2019 The Lexend Project Authors. SIL Open Font License 1.1."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "windows-rs"; url: "https://github.com/microsoft/windows-rs"; note: "Rust bindings for Windows, by Microsoft. MIT or Apache License 2.0."; open(u) => { root.open-url(u); } }
@@ -2717,7 +2980,7 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 16px;
                 alignment: start;
-                Page { height: 62px; title: "About"; subtitle: "Free for non-commercial use. No account, no telemetry."; }
+                Page { height: 62px; title: "About"; subtitle: "Free for all use. No account, no telemetry."; }
                 Card {
                     height: about-col.preferred-height;
                     about-col := VerticalLayout {
@@ -2733,7 +2996,7 @@ export component SettingsWindow inherits Window {
                             Text { text: "Version " + root.version; color: Theme.dim; font-size: 12px; }
                         }
                     }
-                    Text { text: "Group your desktop icons into bounds, show any folder with a folder link, and save and restore whole layouts. Bounds is free for non-commercial use under the PolyForm Noncommercial License 1.0.0."; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "Group your desktop icons into bounds, show any folder with a folder link, and save and restore whole layouts. Bounds is free software under the GNU General Public License 3.0: use it for anything, change it and share it. It comes without any warranty."; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
                     HorizontalLayout {
                         height: 34px;
                         spacing: 8px;

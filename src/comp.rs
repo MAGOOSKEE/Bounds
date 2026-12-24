@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use bounds_core::frame::Pic;
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, HWND, POINT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -33,6 +34,8 @@ struct Win {
     own: f32,
     /// A second picture kept at the bottom edge while a drop-down opens (its title bar).
     footer: Option<(IDCompositionVisual, IDCompositionSurface, i32, i32)>,
+    /// The pieces of an overhang window (`pieces`), each with its picture and size.
+    parts: Vec<(IDCompositionVisual, Option<(IDCompositionSurface, i32, i32)>)>,
 }
 
 thread_local! {
@@ -124,21 +127,7 @@ pub fn show(hwnd: HWND, px: &[u32], w: i32, h: i32) -> bool {
     }
     with(|c| unsafe {
         let key = hwnd.0 as isize;
-        let fresh = WINS.with(|m| !m.borrow().contains_key(&key));
-        if fresh {
-            let target = c.dev.CreateTargetForHwnd(hwnd, true).ok()?;
-            let visual = c.dev.CreateVisual().ok()?;
-            let body = c.dev.CreateVisual().ok()?;
-            visual.AddVisual(&body, true, None::<&IDCompositionVisual>).ok()?;
-            target.SetRoot(&visual).ok()?;
-            let fx = c.dev.CreateEffectGroup().ok();
-            let own = EARLY.with(|e| e.borrow_mut().remove(&key)).unwrap_or(1.0);
-            if let Some(fx) = &fx {
-                let _ = fx.SetOpacity2(FADE.with(|f| f.get()) * own);
-                let _ = visual.SetEffect(fx);
-            }
-            WINS.with(|m| m.borrow_mut().insert(key, Win { _target: target, visual, body, fx, surface: None, w: 0, h: 0, own, footer: None }));
-        }
+        set_up(c, hwnd)?;
         WINS.with(|m| {
             let mut m = m.borrow_mut();
             let win = m.get_mut(&key)?;
@@ -155,6 +144,85 @@ pub fn show(hwnd: HWND, px: &[u32], w: i32, h: i32) -> bool {
         Some(())
     })
     .is_some()
+}
+
+/// Give a window its visuals if it has none yet.
+fn set_up(c: &Comp, hwnd: HWND) -> Option<()> {
+    unsafe {
+        let key = hwnd.0 as isize;
+        if WINS.with(|m| !m.borrow().contains_key(&key)) {
+            let target = c.dev.CreateTargetForHwnd(hwnd, true).ok()?;
+            let visual = c.dev.CreateVisual().ok()?;
+            let body = c.dev.CreateVisual().ok()?;
+            visual.AddVisual(&body, true, None::<&IDCompositionVisual>).ok()?;
+            target.SetRoot(&visual).ok()?;
+            let fx = c.dev.CreateEffectGroup().ok();
+            let own = EARLY.with(|e| e.borrow_mut().remove(&key)).unwrap_or(1.0);
+            if let Some(fx) = &fx {
+                let _ = fx.SetOpacity2(FADE.with(|f| f.get()) * own);
+                let _ = visual.SetEffect(fx);
+            }
+            WINS.with(|m| m.borrow_mut().insert(key, Win { _target: target, visual, body, fx, surface: None, w: 0, h: 0, own, footer: None, parts: vec![] }));
+        }
+        Some(())
+    }
+}
+
+/// Several pictures in one window, laid over each other in order: `new` gives the ones that changed
+/// (None takes one away). `arrange` puts them in place and on screen.
+pub fn pieces(hwnd: HWND, count: usize, new: &[(usize, Option<Pic>)]) -> bool {
+    with(|c| unsafe {
+        set_up(c, hwnd)?;
+        WINS.with(|m| {
+            let mut m = m.borrow_mut();
+            let win = m.get_mut(&(hwnd.0 as isize))?;
+            while win.parts.len() < count {
+                let v = c.dev.CreateVisual().ok()?;
+                let last = win.parts.last().map(|p| &p.0).unwrap_or(&win.body);
+                win.visual.AddVisual(&v, true, last).ok()?;
+                win.parts.push((v, None));
+            }
+            for (i, pic) in new {
+                let part = win.parts.get_mut(*i)?;
+                let Some(p) = pic.as_ref().filter(|p| !p.is_empty()) else {
+                    let _ = part.0.SetContent(None::<&windows::core::IUnknown>);
+                    part.1 = None;
+                    continue;
+                };
+                if !part.1.as_ref().is_some_and(|(_, w, h)| (*w, *h) == (p.w, p.h)) {
+                    let s = c.dev.CreateSurface(p.w as u32, p.h as u32, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED).ok()?;
+                    part.0.SetContent(&s).ok()?;
+                    part.1 = Some((s, p.w, p.h));
+                }
+                upload(c, &part.1.as_ref()?.0, &p.px, p.w, p.h)?;
+            }
+            Some(())
+        })
+    })
+    .is_some()
+}
+
+/// Place pieces: (which, x, y, first row to show, row to stop at).
+pub fn arrange(hwnd: HWND, at: &[(usize, i32, i32, i32, i32)]) {
+    with(|c| unsafe {
+        WINS.with(|m| {
+            let m = m.borrow();
+            let win = m.get(&(hwnd.0 as isize))?;
+            for (i, x, y, from, to) in at {
+                let Some((v, Some((_, w, _)))) = win.parts.get(*i) else { continue };
+                let clip = c.dev.CreateRectangleClip().ok()?;
+                let _ = clip.SetLeft2(0.0);
+                let _ = clip.SetTop2(*from as f32);
+                let _ = clip.SetRight2(*w as f32);
+                let _ = clip.SetBottom2(*to as f32);
+                let _ = v.SetOffsetX2(*x as f32);
+                let _ = v.SetOffsetY2(*y as f32);
+                let _ = v.SetClip(&clip);
+            }
+            Some(())
+        });
+        c.dev.Commit().ok()
+    });
 }
 
 unsafe fn upload(c: &Comp, s: &IDCompositionSurface, px: &[u32], w: i32, h: i32) -> Option<()> {

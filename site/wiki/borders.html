@@ -1,0 +1,77 @@
+<!-- title: Make a picture border -->
+<!-- description: Draw one picture that frames a bound of any size: how it is cut, a template to download, and how to get clean joins. -->
+<p>A border is one PNG picture that Bounds cuts into nine pieces. That is how the same castle fits a small bound and a tall one without the towers going out of shape. You draw it once, in any program that saves see-through PNGs.</p>
+<img src="../assets/demos/fit.gif" alt="A bound with the Castle theme being resized. The towers keep their shape and the wall gets longer." loading="lazy" width="800" height="450">
+
+<figure>
+<svg class="cuts" viewBox="0 0 760 470" role="img" aria-label="The template picture with its cuts. Two upright and two level orange lines divide it into four corners, four edges and a middle. A white dashed line inside the picture shows where the bound begins.">
+<rect width="760" height="470" fill="#607084"/>
+<rect x="225.5" y="124" width="309" height="225" fill="#24262c"/>
+<image href="files/border-template.png" x="140" y="28" width="480" height="396"/>
+<g stroke="#ff8a3d" stroke-width="2.5" fill="none"><path d="M236 14V438M524 14V438M126 136H634M126 340H634"/></g>
+<g stroke="#fff" stroke-width="2.5" stroke-dasharray="9 7" fill="none"><rect x="225.5" y="124" width="309" height="225"/></g>
+<g fill="#fff" font-family="Lexend, Segoe UI, sans-serif" font-size="16" text-anchor="middle">
+<text x="380" y="232">The bound is here</text><text x="380" y="256">(leave this see-through)</text>
+<text x="66" y="78">Corners keep</text><text x="66" y="98">their shape</text>
+<text x="66" y="230">Edges repeat</text><text x="66" y="250">or stretch</text>
+<text x="694" y="78">Orange: where</text><text x="694" y="98">it is cut</text>
+<text x="694" y="230">Dashes: edge</text><text x="694" y="250">of the bound</text>
+</g>
+</svg>
+<figcaption>The template and its cuts.</figcaption>
+</figure>
+
+<h2>Try it with the template</h2>
+<ol>
+<li>Download the <a href="files/border-template.png" download>template picture</a> (320 x 264).</li>
+<li>In the settings, go to Look, Themes and press <b>New theme</b>. The theme editor opens.</li>
+<li>Open <b>Border and Decorative Top</b> and choose <b>All the way round</b>.</li>
+<li>Press <b>Choose picture</b> and pick the template. Bounds finds the see-through middle and sets the cuts by itself.</li>
+<li>Press Small, Tall, Rolled up and Drop-down under the preview to see it at other sizes.</li>
+<li>Give it a name and press <b>Save</b>.</li>
+</ol>
+<img src="img/border-sizes.webp" alt="The template round a small, a medium, a tall and a rolled-up bound. The numbered corners are the same size on each; only the striped edges change length." width="1200" height="560" loading="lazy">
+<p>Now draw over it. Save the file under the same name and press <b>Reload</b> in the editor to see the change.</p>
+
+<h2>Set the cuts</h2>
+<figure>
+<img class="narrow" src="img/cuts.webp" alt="The picture in the theme editor, with orange lines at the cuts, dashed white lines at the edge of the bound, and the same values as numbers underneath." width="666" height="792" loading="lazy">
+<figcaption>Drag the lines, or type the numbers. They count in pixels of the picture.</figcaption>
+</figure>
+<table>
+<tr><td>Orange lines<br><span class="dim">Corner</span></td><td>Where the corners end. Pull a line inwards until everything that must keep its shape is outside it: a whole tower, a whole bow, a whole mushroom.</td></tr>
+<tr><td>White dashes<br><span class="dim">Sticks out</span></td><td>Where the bound begins. What is outside this line sticks out past the bound; what is inside it lies on top of the bound, under the title and icons.</td></tr>
+<tr><td>Size (%)</td><td>How big the picture is drawn. At 100, one pixel of the picture is one pixel on a screen at 100% display scaling.</td></tr>
+</table>
+<p><b>Guess the cuts</b> sets them from the see-through middle again, if you want to start over.</p>
+
+<h2>Fill the edges</h2>
+<p>What is between two corners is the tile for that edge. Choose how it fills the space, separately for the top and bottom and for the sides:</p>
+<img src="img/border-fills.webp" alt="The template round the same bound three times. Stretch makes the stripes wider, Whole tiles fits complete tiles, and Repeat cuts the last tile short." width="1200" height="350" loading="lazy">
+<table>
+<tr><td>Stretch</td><td>One tile pulled to the full length. Good for plain wood, metal or a flat line. Anything with a shape in it goes out of proportion.</td></tr>
+<tr><td>Whole tiles</td><td>As many tiles as fit, each made slightly wider or narrower so none is cut off. The usual choice for bricks, planks, waves and lights.</td></tr>
+<tr><td>Repeat</td><td>Tiles at their exact size, with the last one cut where the edge ends. For grid paper, or a pattern too fine to notice.</td></tr>
+</table>
+<p>A tile has to meet itself: the last column of pixels should lead into the first. Put one-off details such as a cat or a flag in a corner, because anything in a tile appears again and again along a wide bound.</p>
+
+<h2>Hide the joins</h2>
+<p>If a corner and its edge meet in a texture, such as leaves or stone, a straight cut can show. <b>Soft join</b> slides the edge under the corner by the number of pixels you set. Draw the corner so that it fades out over the same distance.</p>
+<img src="img/border-join.webp" alt="A leafy hedge. Without a soft join there is a gap where the corner fades out. With a soft join of 22 the leaves run on." width="1200" height="380" loading="lazy">
+
+<h2>Fill the inside</h2>
+<p>Turn on <b>Fill the bound with the middle of the picture</b> and the middle piece repeats as the background. This is how the notebook and corkboard themes get their paper and cork. For this, draw the middle in instead of leaving it see-through.</p>
+
+<h2>Drop-downs</h2>
+<p>A bound at the top of the screen has its title bar at the bottom. By default the border hangs upside down there, which suits most frames. For a picture that must stay upright, such as a skyline, choose <b>Leave as it is</b>. Or choose <b>Its own picture</b> and draw a second one of the same size, with the title bar's side at the bottom.</p>
+
+<h2>Start from one of ours</h2>
+<p>Open any decorative theme in the editor and press <b>Save a copy</b> to get its picture as a file. Draw over it and choose the new file. The cuts stay useful as long as you keep the picture the same size.</p>
+
+<h2>Sizes that work</h2>
+<ul>
+<li>Draw at two to two and a half times the size you want on screen, then set Size to 50 or 40. It stays sharp on a display at 200%.</li>
+<li>Keep the title bar's side deepest. The other three edges look best thin.</li>
+<li>Keep the parts of the corners that lie over the bound narrow. If the left and right one do not fit side by side in a small bound, Bounds draws the whole border smaller.</li>
+<li>The picture does not have to be big. The built-in ones are between 240 and 800 pixels wide.</li>
+</ul>

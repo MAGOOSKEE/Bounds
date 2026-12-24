@@ -276,225 +276,6 @@ pub(crate) fn theme_image(dc: HDC, dest: &RECT, path: &str, fit: u8, opacity: u8
     }
 }
 
-thread_local! {
-    /// Decorative-top pictures as loaded (premultiplied), by path.
-    pub(crate) static TEX_SRC: RefCell<std::collections::HashMap<String, Option<(HBITMAP, i32, i32)>>> = RefCell::new(std::collections::HashMap::new());
-    /// Decorative tops laid out at a given size: (dc holding the picture, its bitmap).
-    pub(crate) static TEX: RefCell<std::collections::HashMap<String, (HDC, HBITMAP)>> = RefCell::new(std::collections::HashMap::new());
-    /// The window that shows the part of a bound's decorative top sticking out above it.
-    /// (overhang window, how far it reaches left of and above the bound).
-    pub(crate) static DECO: RefCell<std::collections::HashMap<isize, (HWND, i32, i32, bool)>> = RefCell::new(std::collections::HashMap::new());
-}
-
-/// The decorative top laid out `w` x `h` pixels (premultiplied alpha), kept for reuse.
-/// Which picture a decorative top uses when its bound is a drop-down at the top of the screen
-/// (`dropdown`): (path, hangs from the bottom, drawn upside down).
-pub(crate) fn top_variant(st: &Style, dropdown: bool) -> (&str, bool, bool) {
-    let at_bottom = dropdown && st.top_flip != 1;
-    if at_bottom && st.top_flip == 2 && !st.top_image_alt.is_empty() {
-        (&st.top_image_alt, true, false)
-    } else {
-        (&st.top_image, at_bottom, at_bottom)
-    }
-}
-
-pub(crate) fn texture(st: &Style, w: i32, h: i32, dropdown: bool) -> Option<HDC> {
-    let (path, _, invert) = top_variant(st, dropdown);
-    if path.is_empty() || w < 2 || h < 2 {
-        return None;
-    }
-    let key = format!("{}|{w}x{h}|{}|{}|{}|{invert}", path, st.top_mode, st.top_cap, st.top_cap_r);
-    if let Some(dc) = TEX.with(|t| t.borrow().get(&key).map(|v| v.0)) {
-        return Some(dc);
-    }
-    let (sb, iw, ih) = TEX_SRC.with(|c| *c.borrow_mut().entry(path.to_string()).or_insert_with(|| layouts::load_bitmap_alpha(std::path::Path::new(path))))?;
-    unsafe {
-        let screen = GetDC(None);
-        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
-        let mut bits = std::ptr::null_mut::<c_void>();
-        let out = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let ddc = CreateCompatibleDC(Some(screen));
-        let sdc = CreateCompatibleDC(Some(screen));
-        ReleaseDC(None, screen);
-        SelectObject(ddc, out.into());
-        let so = SelectObject(sdc, sb.into());
-        let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-        let ab = |dx: i32, dw: i32, sx: i32, sw: i32| {
-            if dw > 0 && sw > 0 {
-                let _ = AlphaBlend(ddc, dx, 0, dw, h, sdc, sx, 0, sw, ih, bf);
-            }
-        };
-        match st.top_mode {
-            1 => {
-                // Repeat across, each copy scaled to the height.
-                let tw = ((iw as f32) * h as f32 / ih as f32).round().max(1.0) as i32;
-                let mut x = 0;
-                while x < w {
-                    ab(x, tw, 0, iw);
-                    x += tw;
-                }
-            }
-            2 | 3 => {
-                // Fixed ends (they keep their shape at this height); the middle stretches (2) or repeats (3).
-                let (cl, cr) = (st.top_cap.clamp(0, iw / 2), st.top_cap_r.clamp(0, iw / 2));
-                let k = h as f32 / ih as f32;
-                let (ol, or) = (((cl as f32) * k).round() as i32, ((cr as f32) * k).round() as i32);
-                let (ol, or) = (ol.min(w / 2), or.min(w / 2));
-                ab(0, ol, 0, cl);
-                ab(w - or, or, iw - cr, cr);
-                let (mw, sm) = (w - ol - or, iw - cl - cr);
-                if st.top_mode == 2 {
-                    ab(ol, mw, cl, sm);
-                } else if sm > 0 {
-                    let tw = ((sm as f32) * k).round().max(1.0) as i32;
-                    let mut x = 0;
-                    while x < mw {
-                        let part = tw.min(mw - x);
-                        // The last copy is cut, not squeezed.
-                        let src_w = ((part as f32) / k).round().max(1.0) as i32;
-                        ab(ol + x, part, cl, src_w.min(sm));
-                        x += tw;
-                    }
-                }
-            }
-            _ => ab(0, w, 0, iw),
-        }
-        SelectObject(sdc, so);
-        let _ = DeleteDC(sdc);
-        if invert && !bits.is_null() {
-            // Upside down: the rows in reverse order.
-            let _ = GdiFlush();
-            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-            let wu = w as usize;
-            for y in 0..(h as usize / 2) {
-                for x in 0..wu {
-                    px.swap(y * wu + x, (h as usize - 1 - y) * wu + x);
-                }
-            }
-        }
-        TEX.with(|t| {
-            let mut t = t.borrow_mut();
-            if t.len() > 32 {
-                for (_, (dc, b)) in t.drain() {
-                    let _ = DeleteDC(dc);
-                    let _ = DeleteObject(b.into());
-                }
-            }
-            t.insert(key, (ddc, out));
-        });
-        Some(ddc)
-    }
-}
-
-/// Keep a bound's overhang window in step with it: create, redraw, move or remove it.
-pub(crate) fn deco_update(hwnd: HWND) {
-    let info = app(|a| {
-        let wi = win_index(a, hwnd)?;
-        let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
-        Some(style_of(a, &leader.theme))
-    })
-    .flatten();
-    let key = hwnd.0 as isize;
-    let existing = DECO.with(|d| d.borrow().get(&key).map(|v| v.0));
-    let dpi = dpi_of(hwnd);
-    let want = info.filter(|st| (!st.top_image.is_empty() || !st.top_image_alt.is_empty()) && (st.top_over > 0 || st.top_side > 0));
-    let Some(st) = want else {
-        if let Some(d) = existing {
-            DECO.with(|m| m.borrow_mut().remove(&key));
-            comp::drop_window(d);
-            drop_surface(d);
-            unsafe {
-                let _ = DestroyWindow(d);
-            }
-        }
-        return;
-    };
-    let rb = rect_in_parent(hwnd);
-    let (bw, bh) = (rb.right - rb.left, rb.bottom - rb.top);
-    let (h, over, side) = (st.top_height * dpi / 96, st.top_over * dpi / 96, st.top_side * dpi / 96);
-    // The overhang window covers the whole decorative top; the part over the bound itself is
-    // left empty there (the bound draws it, under its title and icons).
-    let w = bw + 2 * side;
-    let dropdown = is_flipped(hwnd);
-    let (_, at_bottom, _) = top_variant(&st, dropdown);
-    let Some(tdc) = texture(&st, w, h, dropdown) else { return };
-    // Hanging from the bottom: the part on the bound is the first rows, the overhang the last.
-    let on_bound = (h - over).max(0);
-    let dy = if at_bottom { rb.bottom - on_bound } else { rb.top - over };
-    unsafe {
-        let d = match existing {
-            Some(d) => d,
-            None => {
-                let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-                let d = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("BoundsDeco"), w!(""), WS_CHILD | WS_VISIBLE, rb.left - side, dy, w, h, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
-                if d.is_invalid() {
-                    return;
-                }
-                if use_comp() {
-                    // Its own pixels are all the key colour, so the window itself shows nothing and
-                    // lets every click through; the picture is the composition visual on top.
-                    let _ = SetLayeredWindowAttributes(d, COLORREF(0), 0, LWA_COLORKEY);
-                }
-                d
-            }
-        };
-        DECO.with(|m| m.borrow_mut().insert(key, (d, side, if at_bottom { on_bound } else { over }, at_bottom)));
-        let screen = GetDC(None);
-        let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
-        let mut bits = std::ptr::null_mut::<c_void>();
-        let Ok(bmp) = CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
-            ReleaseDC(None, screen);
-            return;
-        };
-        let mdc = CreateCompatibleDC(Some(screen));
-        ReleaseDC(None, screen);
-        SelectObject(mdc, bmp.into());
-        let _ = BitBlt(mdc, 0, 0, w, h, Some(tdc), 0, 0, SRCCOPY);
-        let _ = GdiFlush();
-        if !bits.is_null() {
-            let px = std::slice::from_raw_parts_mut(bits as *mut u32, (w * h) as usize);
-            let (y0, y1) = if at_bottom { ((on_bound - bh).max(0), on_bound.min(h)) } else { (over.max(0), (over + bh).min(h)) };
-            for y in y0..y1 {
-                for x in side..(side + bw).min(w) {
-                    px[(y * w + x) as usize] = 0;
-                }
-            }
-        }
-        // Just under the bound, so the bound always stays in front of it.
-        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, dy, w, h, SWP_NOACTIVATE);
-        if use_comp() && !bits.is_null() && comp::show(d, std::slice::from_raw_parts(bits as *const u32, (w * h) as usize), w, h) {
-            let _ = DeleteDC(mdc);
-            let _ = DeleteObject(bmp.into());
-            let _ = ShowWindow(d, if IsWindowVisible(hwnd).as_bool() { SW_SHOWNA } else { SW_HIDE });
-            return;
-        }
-        push_surface(d, mdc, w, h);
-        drop_surface(d);
-        SURF.with(|s| s.borrow_mut().insert(d.0 as isize, (mdc, bmp, w, h)));
-        let _ = ShowWindow(d, if IsWindowVisible(hwnd).as_bool() { SW_SHOWNA } else { SW_HIDE });
-    }
-}
-
-/// The bound moved: take its overhang along.
-pub(crate) fn deco_follow(hwnd: HWND) {
-    let Some((d, side, over, from_bottom)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) else { return };
-    let rb = rect_in_parent(hwnd);
-    unsafe {
-        let y = if from_bottom { rb.bottom - over } else { rb.top - over };
-        let _ = SetWindowPos(d, Some(hwnd), rb.left - side, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
-    }
-}
-
-pub(crate) fn deco_destroy(hwnd: HWND) {
-    if let Some((d, ..)) = DECO.with(|m| m.borrow_mut().remove(&(hwnd.0 as isize))) {
-        comp::drop_window(d);
-        drop_surface(d);
-        unsafe {
-            let _ = DestroyWindow(d);
-        }
-    }
-}
-
 /// Is the bottom of this window on (or within a few pixels of) the bottom of its screen's work area?
 fn resting_on_bottom(hwnd: HWND) -> bool {
     unsafe {
@@ -513,19 +294,6 @@ pub(crate) fn refresh_themes() {
                 let _ = DeleteObject(b.into());
             }
         });
-        TEX.with(|t| {
-            for (_, (dc, b)) in t.borrow_mut().drain() {
-                let _ = DeleteDC(dc);
-                let _ = DeleteObject(b.into());
-            }
-        });
-        TEX_SRC.with(|c| {
-            for (_, v) in c.borrow_mut().drain() {
-                if let Some((b, ..)) = v {
-                    let _ = DeleteObject(b.into());
-                }
-            }
-        });
         IMG_SRC.with(|c| {
             for (_, v) in c.borrow_mut().drain() {
                 if let Some((b, ..)) = v {
@@ -534,6 +302,7 @@ pub(crate) fn refresh_themes() {
             }
         });
     }
+    border::forget_pictures();
     let hs = app(|a| {
         a.themes = theme::load_all();
         a.wins.iter().map(|w| (w.hwnd, style_of(a, &w_theme(a, w)).alpha)).collect::<Vec<_>>()
@@ -598,7 +367,7 @@ pub(crate) fn raise_bounds() {
                 }
             }
             let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(h.0 as isize)).copied()) {
+            if let Some(d) = deco_window(h) {
                 let _ = SetWindowPos(d, Some(h), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
@@ -761,14 +530,14 @@ pub(crate) fn delete_bound(id: u32) {
         if mem.len() > 1 {
             // Remove just this tab.
             a.data.retain(|d| d.id != id);
-            let remaining = members(a, group);
-            if remaining.len() == 1 {
-                let only = a.data[remaining[0]].id;
-                a.data[remaining[0]].tab = 0;
-                a.wins[wi].group = only;
-                a.wins[wi].active = only;
-            } else if a.wins[wi].active == id {
-                a.wins[wi].active = a.data[remaining[0]].id;
+            let first = a.data[members(a, group)[0]].id;
+            model::regroup(&mut a.data);
+            // The first bound's number is the group's: it changes when that one goes.
+            if group == id {
+                a.wins[wi].group = first;
+            }
+            if a.wins[wi].active == id {
+                a.wins[wi].active = first;
             }
             None
         } else {

@@ -539,7 +539,7 @@ pub fn defview_layered() -> bool {
     unsafe {
         let Some(lv) = listview() else { return false };
         let Ok(dv) = GetParent(lv) else { return false };
-        (GetWindowLongPtrW(dv, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize) != 0
+        GetWindowLongW(dv, GWL_EXSTYLE) & WS_EX_LAYERED.0 as i32 != 0
     }
 }
 
@@ -677,13 +677,31 @@ pub fn place_many(items: &[(String, i32, i32)]) {
     }
 }
 
-/// Fade the whole icon list (0 = invisible, 255 = normal) by making it a layered window.
+/// The desktop's folder view, if Windows itself blends it over the wallpaper (Windows 11 24H2 and later).
+/// There the icon list cannot be faded on its own: as a layered window it covers the wallpaper with black.
+fn blended_view(lv: HWND) -> Option<HWND> {
+    unsafe {
+        let view = GetParent(lv).ok()?;
+        if GetWindowLongW(view, GWL_EXSTYLE) & WS_EX_LAYERED.0 as i32 == 0 {
+            return None;
+        }
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        GetLayeredWindowAttributes(view, None, None, Some(&mut flags)).ok()?;
+        (flags.0 & LWA_ALPHA.0 != 0).then_some(view)
+    }
+}
+
+/// Fade all the desktop's icons (0 = invisible, 255 = normal).
 pub fn set_alpha(a: u8) {
     if test_copy() {
         return;
     }
     let Some(lv) = listview() else { return };
     unsafe {
+        if let Some(view) = blended_view(lv) {
+            let _ = SetLayeredWindowAttributes(view, COLORREF(0), a, LWA_ALPHA);
+            return;
+        }
         let ex = GetWindowLongW(lv, GWL_EXSTYLE);
         if ex & WS_EX_LAYERED.0 as i32 == 0 {
             SetWindowLongW(lv, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as i32);
@@ -692,13 +710,16 @@ pub fn set_alpha(a: u8) {
     }
 }
 
-/// Back to an ordinary window.
+/// Back to the usual, solid icons.
 pub fn clear_alpha() {
     if test_copy() {
         return;
     }
     let Some(lv) = listview() else { return };
     unsafe {
+        if let Some(view) = blended_view(lv) {
+            let _ = SetLayeredWindowAttributes(view, COLORREF(0), 255, LWA_ALPHA);
+        }
         let ex = GetWindowLongW(lv, GWL_EXSTYLE);
         if ex & WS_EX_LAYERED.0 as i32 != 0 {
             SetWindowLongW(lv, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as i32));

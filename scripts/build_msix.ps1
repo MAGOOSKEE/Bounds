@@ -5,12 +5,16 @@
 # Take the three values from Partner Center (Product management > Product identity). The Store signs the
 # package itself, so the file written to dist\ is uploaded as it is.
 #
+# For another processor type, build the programs first, then add -Arch arm64 (or x86) and -Programs <their folder>.
+#
 # For a trial run on a PC, add -TestSign: it makes a throwaway certificate, signs the package with it and writes its
 # public part to dist\BoundsTest.cer. Trust that file (Local Machine > Trusted People) and double-click the .msix.
 param(
     [string]$IdentityName = 'MAGOOSKEE.Bounds',
     [string]$Publisher = '',
     [string]$PublisherDisplayName = 'MAGOOSKEE',
+    [ValidateSet('x64', 'arm64', 'x86')][string]$Arch = 'x64',
+    [string]$Programs = '',
     [switch]$TestSign,
     [switch]$SkipBuild
 )
@@ -23,7 +27,8 @@ if (-not $Publisher) {
     else { throw 'Pass -Publisher with the value from Partner Center (it looks like CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX).' }
 }
 
-if (-not $SkipBuild) {
+if ($Arch -ne 'x64' -and -not $Programs) { throw 'Pass -Programs with the folder of the programs built for that processor type.' }
+if (-not $SkipBuild -and -not $Programs) {
     # Keep this PC's folder names, and so the user name in them, out of the programs.
     $before = $env:CARGO_ENCODED_RUSTFLAGS
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~" + [char]31 + "--remap-path-prefix=$root=."
@@ -39,7 +44,8 @@ $pkgVersion = "{0}.{1}.{2}.0" -f ([int]$v[0] + 1), $v[1], $v[2]
 $stage = Join-Path $root 'dist\msix-stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item target\release\bounds.exe, target\release\bounds-settings.exe, target\release\bounds-recover.exe, LICENSE, THIRD-PARTY-NOTICES.md $stage
+$from = if ($Programs) { (Resolve-Path $Programs).Path } else { Join-Path $root 'target\release' }
+Copy-Item (Join-Path $from 'bounds.exe'), (Join-Path $from 'bounds-settings.exe'), (Join-Path $from 'bounds-recover.exe'), LICENSE, THIRD-PARTY-NOTICES.md $stage
 Copy-Item msix\Assets (Join-Path $stage 'Assets') -Recurse
 
 # Refuse to package a program that still names the folder of the person building it.
@@ -51,7 +57,7 @@ foreach ($exe in Get-ChildItem $stage -Filter *.exe) {
 }
 
 $manifest = Get-Content msix\AppxManifest.xml.in -Raw
-$manifest = $manifest.Replace('@IDENTITY_NAME@', $IdentityName).Replace('@PUBLISHER@', $Publisher).Replace('@PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName).Replace('@VERSION@', $pkgVersion)
+$manifest = $manifest.Replace('@IDENTITY_NAME@', $IdentityName).Replace('@PUBLISHER@', $Publisher).Replace('@PUBLISHER_DISPLAY_NAME@', $PublisherDisplayName).Replace('@VERSION@', $pkgVersion).Replace('@ARCH@', $Arch)
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
 
 # The Windows SDK tools.
@@ -72,7 +78,7 @@ Set-Content $cfg $xml -Encoding utf8
 & "$bin\makepri.exe" new /pr $stage /cf $cfg /mn (Join-Path $stage 'AppxManifest.xml') /of (Join-Path $stage 'resources.pri') /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makepri new failed' }
 
-$out = Join-Path $root "dist\Bounds-$version-x64.msix"
+$out = Join-Path $root "dist\Bounds-$version-$Arch.msix"
 Remove-Item $out -ErrorAction SilentlyContinue
 & "$bin\makeappx.exe" pack /d $stage /p $out /o
 if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }

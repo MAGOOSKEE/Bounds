@@ -34,7 +34,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_SHOWWINDOW => {
-            if let Some((d, ..)) = DECO.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()) {
+            if let Some(d) = deco_window(hwnd) {
                 unsafe {
                     let _ = ShowWindow(d, if wp.0 != 0 { SW_SHOWNA } else { SW_HIDE });
                 }
@@ -43,6 +43,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         }
         WM_DESTROY => {
             deco_destroy(hwnd);
+            SHAPE_TOP.with(|m| m.borrow_mut().remove(&(hwnd.0 as isize)));
             comp::drop_window(hwnd);
             drop_surface(hwnd);
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }

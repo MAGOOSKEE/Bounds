@@ -335,11 +335,17 @@ thread_local! {
 }
 
 /// Keep a window's shape (its region, its mouse area) in step with whether its title bar shows.
+/// The rows at the top of a bound's window that are empty now (its title bar is hidden).
+pub(crate) fn shape_top(hwnd: HWND) -> i32 {
+    SHAPE_TOP.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied()).unwrap_or(0)
+}
+
 pub(crate) fn sync_shape(hwnd: HWND) {
     let cr = client(hwnd);
     let bt = app(|a| body_top_a(a, hwnd, &cr)).unwrap_or(0);
     let old = SHAPE_TOP.with(|m| m.borrow_mut().insert(hwnd.0 as isize, bt));
-    if old.unwrap_or(0) != bt {
+    // (A new window is given its size before Bounds knows its theme, so the first picture shapes it.)
+    if old != Some(bt) {
         round_corners(hwnd);
     }
 }

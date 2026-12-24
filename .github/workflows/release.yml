@@ -1,51 +1,114 @@
 name: release
+# A version tag builds everything and publishes it as a release. Started by hand (Run workflow), it builds the
+# same files and only leaves them on the run's page.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { arch: x86, target: i686-pc-windows-msvc, os: windows-latest }
+          - { arch: arm64, target: aarch64-pc-windows-msvc, os: windows-11-arm }
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - name: Test
-        run: cargo test --release
+        run: cargo test --release --target ${{ matrix.target }}
       - name: Build
-        run: cargo build --release
-      - name: Installer
-        continue-on-error: true
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Collect the programs
+        shell: pwsh
+        run: |
+          $out = New-Item -ItemType Directory -Force programs
+          $rel = 'target/${{ matrix.target }}/release'
+          Copy-Item "$rel/bounds.exe", "$rel/bounds-settings.exe", "$rel/bounds-recover.exe" $out
+          # The build writes the program's icon next to it; the installer shows the same one.
+          Copy-Item (Get-ChildItem "$rel/build" -Recurse -Filter logo.ico | Select-Object -First 1).FullName $out
+      - name: Start the programs
+        shell: pwsh
+        run: .\scripts\smoke_test.ps1 -Programs programs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs-${{ matrix.arch }}
+          path: programs
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.arch }}
+          path: smoke
+          if-no-files-found: ignore
+  package:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: programs-*
+          path: programs
+      - name: Installers
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
-          .\scripts\build_installer.ps1
-      - name: Store package (MSIX)
+          foreach ($arch in 'x64', 'arm64', 'x86') { .\scripts\build_installer.ps1 -Arch $arch -Programs "programs\programs-$arch" }
+      - name: Store packages (MSIX)
         # Needs the app's identity from Partner Center, set as repository variables:
         # STORE_IDENTITY_NAME, STORE_PUBLISHER (CN=...) and STORE_PUBLISHER_DISPLAY_NAME. Skipped without them.
         if: ${{ vars.STORE_IDENTITY_NAME != '' && vars.STORE_PUBLISHER != '' }}
         shell: pwsh
-        run: .\scripts\build_msix.ps1 -SkipBuild -IdentityName "${{ vars.STORE_IDENTITY_NAME }}" -Publisher "${{ vars.STORE_PUBLISHER }}" -PublisherDisplayName "${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}"
+        run: |
+          foreach ($arch in 'x64', 'arm64', 'x86') {
+            .\scripts\build_msix.ps1 -Arch $arch -Programs "programs\programs-$arch" -IdentityName "${{ vars.STORE_IDENTITY_NAME }}" -Publisher "${{ vars.STORE_PUBLISHER }}" -PublisherDisplayName "${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}"
+          }
+      - name: Programs on their own
+        shell: pwsh
+        run: |
+          # The updater looks for these names: no ending for x64, which is what versions up to 0.3.1 ask for.
+          foreach ($arch in 'x64', 'arm64', 'x86') {
+            $end = if ($arch -eq 'x64') { '' } else { "-$arch" }
+            foreach ($name in 'bounds', 'bounds-settings', 'bounds-recover') { Copy-Item "programs/programs-$arch/$name.exe" "dist/$name$end.exe" }
+          }
       - name: Checksums
         shell: pwsh
         run: |
           # The updater checks every download against these (GitHub also publishes the same hashes itself).
-          $files = @('target/release/bounds.exe','target/release/bounds-settings.exe','target/release/bounds-recover.exe') + (Get-ChildItem dist -Filter *.exe | ForEach-Object { $_.FullName })
-          $files | ForEach-Object { $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(); "$h  $(Split-Path $_ -Leaf)" } | Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-ChildItem dist -Filter *.exe | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content SHA256SUMS.txt -Encoding ascii
           Get-Content SHA256SUMS.txt
       - name: Release notes
         shell: pwsh
         run: |
           # The section of CHANGELOG.md for this version.
-          $v = '${{ github.ref_name }}'.TrimStart('v')
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $text = Get-Content CHANGELOG.md -Raw
           $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($v))\s*\r?\n(.*?)(?=^## |\z)")
           $body = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Bounds $v" }
           # Pictures are written as paths in the repository; a release page needs full addresses (of this tag).
           $base = "https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}/"
           $body = [regex]::Replace($body, 'src="((?:assets|docs)/[^"]+)"', { param($x) 'src="' + $base + $x.Groups[1].Value + '"' })
-          Set-Content notes.md ("## What's new`n`n" + $body + "`n`nDownload the setup program, or the two programs on their own (keep them in the same folder).")
+          Set-Content notes.md ("## What's new`n`n" + $body + "`n`nDownload the setup program for your PC: x86_64 for most PCs, arm64 for PCs with an ARM processor, x86 for 32-bit Windows. The programs are also there on their own (keep them in the same folder).")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/*.exe
+            dist/*.msix
+            SHA256SUMS.txt
+            notes.md
       - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Bounds ${{ github.ref_name }}
@@ -55,6 +118,3 @@ jobs:
             dist/*.exe
             dist/*.msix
             SHA256SUMS.txt
-            target/release/bounds.exe
-            target/release/bounds-settings.exe
-            target/release/bounds-recover.exe

@@ -2,6 +2,7 @@
 //! (one `.btheme` file each in `%APPDATA%\\Bounds\\themes`), and share them by sending the file.
 use std::path::{Path, PathBuf};
 
+use crate::frame::{Art, Fill, Frame, Pic};
 use crate::model::data_dir;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +67,8 @@ pub struct Theme {
     pub top_cap_r: i32,
     /// How far the decorative top sticks out past each side of the bound.
     pub top_side: i32,
+    /// A border all the way round: one picture cut in nine (used instead of the decorative top).
+    pub frame: Frame,
     /// Keep the look a bound has under the pointer (title bar, buttons, a backing behind the title),
     /// so they stay readable over pictures and decorative tops.
     pub keep_hover: bool,
@@ -91,7 +94,7 @@ impl Theme {
             alpha: 228, shadow: true, band_on_hover: false, radius: DEFAULT_RADIUS, outline: false, outline_color: 0x2f343d, outline_width: 1,
             gradient: false, body2: 0x0b0c0e, gradient_horizontal: false,
             title_font: String::new(), title_size: 0, title_bold: true, label_font: String::new(), label_size: 0,
-            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: DEFAULT_HEADER_H, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, keep_hover: false, keep_buttons: false, buttons: true,
+            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: DEFAULT_HEADER_H, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, frame: Frame::default(), keep_hover: false, keep_buttons: false, buttons: true,
             image: String::new(), image_fit: 0, image_opacity: 255, opac: [255; 10],
         }
     }
@@ -129,10 +132,6 @@ impl Theme {
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0xfaf7f0, band: 0xece6d8, rule: 0xd6ccb4, text: 0x28241e, dim: 0x807664, sel: 0xe0d6bc, sel_edge: 0xb4965a, tab: 0xf4eee0, alpha: 240, shadow: false, band_on_hover: false, radius: 6, outline: true, outline_color: 0xd6ccb4, ..Theme::base("paper", "Paper") });
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x0c0e12, band: 0x16191f, rule: 0x78808c, text: 0xffffff, dim: 0xb0b6c0, sel: 0x2a3244, sel_edge: 0xccd4e0, tab: 0x242832, alpha: 150, shadow: true, band_on_hover: true, radius: 14, outline: true, outline_color: 0x78808c, ..Theme::base("outline", "Outline") });
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1c1c1c, band: 0x2c2c2c, rule: 0x404040, text: 0xeaeaea, dim: 0x909090, sel: 0x444444, sel_edge: 0xcccccc, tab: 0x3c3c3c, alpha: 238, shadow: true, band_on_hover: false, radius: 4, outline: false, outline_color: 0x2f343d, ..Theme::base("mono", "Mono") });
-        // Two themes with decorative tops, to show what textures can do.
-        let tex = sample_textures();
-        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x16241b, band: 0x24402d, rule: 0x35603f, text: 0xf2fbf3, dim: 0xb7d4bc, sel: 0x2f6a40, sel_edge: 0x8fe39f, tab: 0x35603f, alpha: 225, radius: 14, header_h: 34, top_image: tex.join("hedge.png").display().to_string(), top_height: 64, top_over: 34, top_mode: 3, top_cap: 60, top_cap_r: 60, top_side: 14, keep_hover: true, keep_buttons: false, buttons: true, ..Theme::base("garden", "Garden") });
-        v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x1a1b20, band: 0x26282f, rule: 0x3a3d47, text: 0xffffff, dim: 0xa9adb8, sel: 0x5a1f26, sel_edge: 0xff4b5c, tab: 0x3a3d47, alpha: 230, radius: 8, header_h: 34, top_image: tex.join("burnout.png").display().to_string(), top_height: 72, top_over: 40, top_mode: 3, top_cap: 160, top_cap_r: 220, keep_hover: false, keep_buttons: false, buttons: true, shadow: true, ..Theme::base("burnout", "Burnout") });
         // Crystal 7: translucent blue glass with a thin dark edge.
         v.push(Theme { author: "Bounds".into(), builtin: true, body: 0x004473, band: 0x2c6d9a, rule: 0x6c9bbc, text: 0xecf0f4, dim: 0xa7daff, sel: 0x1e86ce, sel_edge: 0x56b7fb, tab: 0x1a99f3, alpha: 165, shadow: true, band_on_hover: false, radius: 12, outline: true, outline_color: 0x0b3e61, outline_width: 1, gradient: false, body2: 0x00538d, ..Theme::base("crystal7", "Crystal 7") });
         // Every built-in skin writes its titles in the same face: Segoe UI Variable Display Semibold at
@@ -147,6 +146,13 @@ impl Theme {
             t.header_h = DEFAULT_HEADER_H;
             t.radius = DEFAULT_RADIUS;
         }
+        // The decorative ones keep that bar and that face, with square corners behind their pictures.
+        let pictures = decor_dir();
+        v.extend(DECOR.iter().map(|(id, text)| {
+            let mut t = Theme { builtin: true, ..Theme::parse(id, text) };
+            t.frame.image = pictures.join(format!("{id}.png")).display().to_string();
+            t
+        }));
         v
     }
 }
@@ -233,6 +239,8 @@ impl Theme {
         let sel_edge = if s < 0.12 { 0x3b8cff } else { from_hsl(h, s.clamp(0.55, 0.95), if dark { 0.66 } else { 0.42 }) };
         let mut t = Theme::base(id, name);
         t.body = base;
+        // The shadow is black: it helps light names, and makes dark ones hard to read.
+        t.shadow = dark;
         t.body2 = shade(-0.08, 1.0);
         t.band = shade(0.06, 0.9);
         t.rule = shade(0.13, 0.8);
@@ -247,6 +255,14 @@ impl Theme {
         t.title_bold = false;
         t.header_h = DEFAULT_HEADER_H;
         t
+    }
+
+    /// One-colour looks saved before 0.4.0 have a black shadow under dark names too, which blurs them.
+    fn fix_old_colour(&mut self) {
+        let sum = |c: u32| (c >> 16 & 255) + (c >> 8 & 255) + (c & 255);
+        if self.id.starts_with("colour-") && sum(self.text) < sum(self.body) {
+            self.shadow = false;
+        }
     }
 
     /// The saved theme for a quick colour (made on first use, then reused).
@@ -270,33 +286,88 @@ impl Theme {
     }
 }
 
-/// Where a theme is filed in the library: 0 Built-In, 1 Custom (your own), 2 Imported (brought in
-/// from a file).
+/// Where a theme is filed in the library: 0 Built-In, 1 Decorative (built-in, with a picture border),
+/// 2 Custom (your own), 3 Imported (brought in from a file).
 pub fn category(t: &Theme) -> usize {
     if t.builtin {
-        0
+        usize::from(t.border().is_some())
     } else if t.id.starts_with("import-") {
-        2
+        3
     } else {
-        1
+        2
     }
 }
+
+/// How many categories there are.
+pub const CATEGORIES: usize = 4;
 
 /// The ids of the built-in themes in their fixed order (a number in an old save maps to one of these).
 pub const BUILTIN_IDS: [&str; 11] = ["dark", "light", "solid", "glass", "blue", "midnight", "forest", "sunset", "paper", "outline", "mono"];
 
-/// The sample textures that ship with Bounds, written to `%APPDATA%\\Bounds\\textures` so themes can use them.
-pub fn sample_textures() -> PathBuf {
-    const FILES: [(&str, &[u8]); 2] = [("hedge.png", include_bytes!("../assets/textures/hedge.png")), ("burnout.png", include_bytes!("../assets/textures/burnout.png"))];
-    let dir = data_dir().join("textures");
-    for (name, bytes) in FILES {
+/// The decorative themes, as theme files. Each has its picture next to it under the same name.
+const DECOR: [(&str, &str); 21] = [
+    ("garden", include_str!("../assets/decor/garden.btheme")),
+    ("hedge", include_str!("../assets/decor/hedge.btheme")),
+    ("burnout", include_str!("../assets/decor/burnout.btheme")),
+    ("snowed-in", include_str!("../assets/decor/snowed-in.btheme")),
+    ("cat-nap", include_str!("../assets/decor/cat-nap.btheme")),
+    ("cherry-blossom", include_str!("../assets/decor/cherry-blossom.btheme")),
+    ("mossy-log", include_str!("../assets/decor/mossy-log.btheme")),
+    ("coral-reef", include_str!("../assets/decor/coral-reef.btheme")),
+    ("castle", include_str!("../assets/decor/castle.btheme")),
+    ("bookshelf", include_str!("../assets/decor/bookshelf.btheme")),
+    ("night-city", include_str!("../assets/decor/night-city.btheme")),
+    ("campfire", include_str!("../assets/decor/campfire.btheme")),
+    ("haunted", include_str!("../assets/decor/haunted.btheme")),
+    ("paper-files", include_str!("../assets/decor/paper-files.btheme")),
+    ("candy-cane", include_str!("../assets/decor/candy-cane.btheme")),
+    ("notebook", include_str!("../assets/decor/notebook.btheme")),
+    ("corkboard", include_str!("../assets/decor/corkboard.btheme")),
+    ("airmail", include_str!("../assets/decor/airmail.btheme")),
+    ("fairy-lights", include_str!("../assets/decor/fairy-lights.btheme")),
+    ("film-strip", include_str!("../assets/decor/film-strip.btheme")),
+    ("blueprint", include_str!("../assets/decor/blueprint.btheme")),
+];
+
+/// Where the pictures of the decorative themes are kept on this computer.
+fn decor_dir() -> PathBuf {
+    data_dir().join("decor")
+}
+
+/// Write the pictures of the decorative themes to `%APPDATA%\\Bounds\\decor`, where themes (and the copies
+/// people make of them) find them. Only the desktop part of Bounds calls this, so only it carries them.
+pub fn install_pictures() {
+    const PICTURES: [(&str, &[u8]); 21] = [
+        ("garden.png", include_bytes!("../assets/decor/garden.png")),
+        ("hedge.png", include_bytes!("../assets/decor/hedge.png")),
+        ("burnout.png", include_bytes!("../assets/decor/burnout.png")),
+        ("snowed-in.png", include_bytes!("../assets/decor/snowed-in.png")),
+        ("cat-nap.png", include_bytes!("../assets/decor/cat-nap.png")),
+        ("cherry-blossom.png", include_bytes!("../assets/decor/cherry-blossom.png")),
+        ("mossy-log.png", include_bytes!("../assets/decor/mossy-log.png")),
+        ("coral-reef.png", include_bytes!("../assets/decor/coral-reef.png")),
+        ("castle.png", include_bytes!("../assets/decor/castle.png")),
+        ("bookshelf.png", include_bytes!("../assets/decor/bookshelf.png")),
+        ("night-city.png", include_bytes!("../assets/decor/night-city.png")),
+        ("campfire.png", include_bytes!("../assets/decor/campfire.png")),
+        ("haunted.png", include_bytes!("../assets/decor/haunted.png")),
+        ("paper-files.png", include_bytes!("../assets/decor/paper-files.png")),
+        ("candy-cane.png", include_bytes!("../assets/decor/candy-cane.png")),
+        ("notebook.png", include_bytes!("../assets/decor/notebook.png")),
+        ("corkboard.png", include_bytes!("../assets/decor/corkboard.png")),
+        ("airmail.png", include_bytes!("../assets/decor/airmail.png")),
+        ("fairy-lights.png", include_bytes!("../assets/decor/fairy-lights.png")),
+        ("film-strip.png", include_bytes!("../assets/decor/film-strip.png")),
+        ("blueprint.png", include_bytes!("../assets/decor/blueprint.png")),
+    ];
+    let dir = decor_dir();
+    for (name, bytes) in PICTURES {
         let p = dir.join(name);
-        if std::fs::metadata(&p).map(|m| m.len() as usize).ok() != Some(bytes.len()) {
+        if std::fs::read(&p).ok().as_deref() != Some(bytes) {
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(&p, bytes);
         }
     }
-    dir
 }
 
 pub fn themes_dir() -> PathBuf {
@@ -349,6 +420,7 @@ impl Theme {
             one_line(&self.title_font), self.title_size, b(self.title_bold), one_line(&self.label_font), self.label_size, one_line(&self.image), self.image_fit, self.image_opacity
         ) + &format!("title_italic={}\ntitle_underline={}\nlabel_bold={}\nlabel_italic={}\nlabel_underline={}\nheader_h={}\nheader_image={}\nheader_fit={}\nheader_opacity={}\n", b(self.title_italic), b(self.title_underline), b(self.label_bold), b(self.label_italic), b(self.label_underline), self.header_h, one_line(&self.header_image), self.header_fit, self.header_opacity)
             + &format!("top_image={}\ntop_flip={}\ntop_image_alt={}\ntop_height={}\ntop_over={}\ntop_mode={}\ntop_cap={}\ntop_cap_r={}\ntop_side={}\nkeep_hover={}\nkeep_buttons={}\nbuttons={}\n", one_line(&self.top_image), self.top_flip, one_line(&self.top_image_alt), self.top_height, self.top_over, self.top_mode, self.top_cap, self.top_cap_r, self.top_side, b(self.keep_hover), b(self.keep_buttons), b(self.buttons))
+            + &frame_text(&self.frame)
             + &format!("opac={}\n", self.opac.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))
     }
 
@@ -406,6 +478,20 @@ impl Theme {
                 "top_cap_r" => t.top_cap_r = n().clamp(0, 4000),
                 "top_cap" => t.top_cap = n().clamp(0, 2000),
                 "top_side" => t.top_side = n().clamp(0, 300),
+                "frame_image" => t.frame.image = v.to_string(),
+                "frame_slice" => t.frame.slice = four(v, 8000),
+                "frame_out" => t.frame.out = four(v, 2000),
+                "frame_size" => t.frame.size = n().clamp(2, 800),
+                "frame_fill" => {
+                    let (a, d) = v.split_once(',').unwrap_or((v, v));
+                    t.frame.across = Fill::from_number(a.trim().parse().unwrap_or(0));
+                    t.frame.down = Fill::from_number(d.trim().parse().unwrap_or(0));
+                }
+                "frame_lap" => {
+                    let l = four(v, 1000);
+                    t.frame.lap = [l[0], l[1]];
+                }
+                "frame_middle" => t.frame.middle = n() != 0,
                 "keep_hover" => t.keep_hover = n() != 0,
                 "keep_buttons" => t.keep_buttons = n() != 0,
                 "buttons" => t.buttons = n() != 0,
@@ -421,6 +507,97 @@ impl Theme {
             t.name = id.to_string();
         }
         t
+    }
+}
+
+/// The border's lines in a theme file (none for a theme without one).
+fn frame_text(f: &Frame) -> String {
+    if f.image.is_empty() {
+        return String::new();
+    }
+    let four = |v: [i32; 4]| v.map(|n| n.to_string()).join(",");
+    format!("frame_image={}\nframe_slice={}\nframe_out={}\nframe_size={}\nframe_fill={},{}\nframe_lap={},{}\nframe_middle={}\n", one_line(&f.image), four(f.slice), four(f.out), f.size, f.across as i32, f.down as i32, f.lap[0], f.lap[1], f.middle as i32)
+}
+
+/// Four numbers with commas between them: left, top, right, bottom.
+fn four(s: &str, most: i32) -> [i32; 4] {
+    let mut out = [0; 4];
+    for (o, p) in out.iter_mut().zip(s.split(',')) {
+        *o = p.trim().parse::<i32>().unwrap_or(0).clamp(0, most);
+    }
+    out
+}
+
+/// What decorates a bound: a border all the way round, or a picture along the top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Border {
+    frame: Frame,
+    /// A decorative top is this tall (in 96ths of an inch); its own `slice` and `out` are then on-screen sizes
+    /// too, except the ends, which are pixels of the picture. 0: a border, sized by `frame.size`.
+    top_height: i32,
+    /// For a drop-down at the top of the screen: 0 upside down, 1 as it is, 2 `alt` hanging below.
+    pub flip: u8,
+    pub alt: String,
+}
+
+impl Border {
+    /// The picture to use, for a bound that is a drop-down at the top of the screen or is not.
+    pub fn picture(&self, dropdown: bool) -> &str {
+        if dropdown && self.flip == 2 && !self.alt.is_empty() {
+            &self.alt
+        } else {
+            &self.frame.image
+        }
+    }
+
+    /// The border ready to draw at a display scaling, from its picture's pixels.
+    pub fn art(&self, src: &Pic, dpi: i32, dropdown: bool) -> Option<Art> {
+        let art = if self.top_height > 0 {
+            let k = (self.top_height * dpi / 96).max(1) as f32 / src.h.max(1) as f32;
+            let back = |v: i32| ((v * dpi / 96) as f32 / k).round() as i32;
+            let f = Frame { slice: [self.frame.slice[0], src.h, self.frame.slice[2], 0], out: self.frame.out.map(back), ..self.frame.clone() };
+            Art::new(src, &f, k)?
+        } else {
+            let k = self.frame.size.max(1) as f32 / 100.0 * dpi as f32 / 96.0;
+            if dropdown && self.flip == 2 && !self.alt.is_empty() {
+                // A border's own picture is drawn the way it hangs: the same cuts, top and bottom swapped.
+                let swap = |v: [i32; 4]| [v[0], v[3], v[2], v[1]];
+                return Art::new(src, &Frame { slice: swap(self.frame.slice), out: swap(self.frame.out), ..self.frame.clone() }, k);
+            }
+            Art::new(src, &self.frame, k)?
+        };
+        Some(match (dropdown, self.flip) {
+            (true, 2) if !self.alt.is_empty() => art.at_bottom(),
+            (true, 1) | (false, _) => art,
+            _ => art.upside_down(),
+        })
+    }
+
+    /// How far it sticks out on the left, top, right and bottom at a display scaling.
+    pub fn overhang(&self, dpi: i32) -> [i32; 4] {
+        let size = if self.top_height > 0 { 100 } else { self.frame.size };
+        self.frame.out.map(|v| v * size / 100 * dpi / 96)
+    }
+
+    /// Something that differs whenever the art would.
+    pub fn key(&self, dpi: i32, dropdown: bool) -> String {
+        let f = &self.frame;
+        format!("{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{dropdown}|{dpi}", self.picture(dropdown), f.slice, f.out, f.size, f.across, f.down, f.lap, f.middle, self.top_height, self.flip)
+    }
+}
+
+impl Theme {
+    pub fn border(&self) -> Option<Border> {
+        if !self.frame.image.is_empty() {
+            return Some(Border { frame: self.frame.clone(), top_height: 0, flip: self.top_flip, alt: self.top_image_alt.clone() });
+        }
+        if self.top_image.is_empty() && self.top_image_alt.is_empty() {
+            return None;
+        }
+        let ends = if self.top_mode >= 2 { (self.top_cap, if self.top_cap_r > 0 { self.top_cap_r } else { self.top_cap }) } else { (0, 0) };
+        let across = if matches!(self.top_mode, 1 | 3) { Fill::Repeat } else { Fill::Stretch };
+        let frame = Frame { image: self.top_image.clone(), slice: [ends.0, 0, ends.1, 0], out: [self.top_side, self.top_over.min(self.top_height), self.top_side, 0], across, ..Default::default() };
+        Some(Border { frame, top_height: self.top_height, flip: self.top_flip, alt: self.top_image_alt.clone() })
     }
 }
 
@@ -457,7 +634,9 @@ pub fn load_all() -> Vec<Theme> {
             }
             let id = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             if let (true, Ok(t)) = (safe_id(&id), std::fs::read_to_string(&p)) {
-                mine.push(Theme::parse(&id, &t));
+                let mut t = Theme::parse(&id, &t);
+                t.fix_old_colour();
+                mine.push(t);
             }
         }
     }
@@ -546,9 +725,9 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The theme's pictures (body, title bar, decorative top and its drop-down twin), by field name.
-fn picture_fields(t: &mut Theme) -> [(&'static str, &mut String); 4] {
-    [("image", &mut t.image), ("header_image", &mut t.header_image), ("top_image", &mut t.top_image), ("top_image_alt", &mut t.top_image_alt)]
+/// The theme's pictures (body, title bar, decorative top and its drop-down twin, border), by field name.
+fn picture_fields(t: &mut Theme) -> [(&'static str, &mut String); 5] {
+    [("frame_image", &mut t.frame.image), ("image", &mut t.image), ("header_image", &mut t.header_image), ("top_image", &mut t.top_image), ("top_image_alt", &mut t.top_image_alt)]
 }
 
 /// The pictures a theme uses that are no longer on this computer.
@@ -614,6 +793,38 @@ fn unpack_pictures(t: &mut Theme, text: &str, dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_the_border_editor_sets_is_kept() {
+        let mut t = Theme::blank("mine");
+        t.frame = Frame { image: "a.png".into(), slice: [11, 22, 33, 44], out: [1, 2, 3, 4], size: 55, across: Fill::Fit, down: Fill::Repeat, lap: [5, 6], middle: true };
+        (t.top_flip, t.top_image_alt) = (2, "b.png".into());
+        let back = Theme::parse("mine", &t.to_text());
+        assert_eq!((&back.frame, back.top_flip, &back.top_image_alt), (&t.frame, 2, &t.top_image_alt));
+    }
+
+    #[test]
+    fn a_border_can_have_its_own_drop_down_picture() {
+        let mut t = Theme::blank("mine");
+        t.frame = Frame { image: "a.png".into(), slice: [10, 12, 10, 8], out: [2, 9, 2, 1], size: 100, ..Default::default() };
+        t.top_flip = 2;
+        // Every row its own colour, to see which part of the picture ends up where.
+        let src = Pic { px: (0..900).map(|i| 0xFF000000 | (i as u32 / 30)).collect(), w: 30, h: 30 };
+        // None chosen yet: the one picture, upside down.
+        let b = t.border().unwrap();
+        assert_eq!((b.picture(true), b.art(&src, 96, true).unwrap().cut), ("a.png", [10, 8, 10, 12]));
+        t.top_image_alt = "b.png".into();
+        let b = t.border().unwrap();
+        assert_eq!((b.picture(false), b.picture(true)), ("a.png", "b.png"));
+        // Cut with the same numbers, top and bottom swapped; the picture itself is not turned.
+        let hung = b.art(&src, 96, true).unwrap();
+        assert_eq!((hung.cut, hung.out), ([10, 8, 10, 12], [2, 1, 2, 9]));
+        assert_eq!(b.art(&src, 96, false).unwrap().cut, [10, 12, 10, 8]);
+        let (w, _, _) = hung.whole(60, 60);
+        let row = |y: i32| w.px[(y * w.w) as usize] & 255;
+        assert_eq!((row(0), row(7), row(w.h - 12), row(w.h - 1)), (0, 7, 18, 29));
+        assert_ne!(b.key(96, true), b.key(96, false));
+    }
 
     #[test]
     fn a_theme_file_can_only_unpack_pictures() {
@@ -689,10 +900,36 @@ mod tests {
     #[test]
     fn every_built_in_skin_shares_one_bar_height_and_roundness() {
         for t in Theme::builtins() {
-            assert_eq!((t.header_h, t.radius), (DEFAULT_HEADER_H, DEFAULT_RADIUS), "{}", t.id);
+            let radius = if t.border().is_some() { 0 } else { DEFAULT_RADIUS };
+            assert_eq!((t.header_h, t.radius), (DEFAULT_HEADER_H, radius), "{}", t.id);
         }
         let n = Theme::blank("New");
         assert_eq!((n.header_h, n.radius), (27, 4));
+    }
+
+    #[test]
+    fn decorative_themes_are_whole_and_readable() {
+        let all = Theme::builtins();
+        let mut ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len(), "two themes share an id");
+        let decor: Vec<&Theme> = all.iter().filter(|t| category(t) == 1).collect();
+        assert_eq!(decor.len(), DECOR.len());
+        let lum = |x: u32| 0.299 * ((x >> 16) & 255) as f32 + 0.587 * ((x >> 8) & 255) as f32 + 0.114 * (x & 255) as f32;
+        for t in decor {
+            assert!(safe_id(&t.id) && !t.name.is_empty() && t.name != t.id, "{}", t.id);
+            for under in [t.body, t.band, t.sel] {
+                assert!((lum(t.text) - lum(under)).abs() > 90.0, "{}: text too close to what is under it", t.id);
+            }
+            let f = &t.frame;
+            assert!(f.image.ends_with(&format!("{}.png", t.id)) && f.size == 40, "{}", t.id);
+            for i in 0..4 {
+                assert!(f.out[i] <= f.slice[i], "{}: side {i} sticks out further than it is wide", t.id);
+            }
+            // Room for the title: the art along the top may hang over the sides of the bar, not fill it.
+            assert!(t.border().unwrap().overhang(96).iter().all(|v| (0..=110).contains(v)), "{}", t.id);
+        }
     }
 
     #[test]
@@ -712,6 +949,11 @@ mod tests {
             let lum = |x: u32| 0.299 * ((x >> 16) & 255) as f32 + 0.587 * ((x >> 8) & 255) as f32 + 0.114 * (x & 255) as f32;
             assert!((lum(t.text) - lum(t.body)).abs() > 90.0, "{name}: text too close to the body");
             assert!(t.id.starts_with("colour-") && safe_id(&t.id));
+            assert_eq!(t.shadow, lum(t.text) > lum(t.body), "{name}: a black shadow only helps light names");
+            // The same look as an older version saved it.
+            let mut old = Theme { shadow: true, ..t.clone() };
+            old.fix_old_colour();
+            assert_eq!(old.shadow, t.shadow, "{name}");
         }
     }
 

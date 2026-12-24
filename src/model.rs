@@ -89,7 +89,27 @@ pub fn parse(t: &str) -> Vec<BoundData> {
             _ => {}
         }
     }
+    regroup(&mut out);
     out
+}
+
+/// Make every tab group whole: its first bound has no group number, the others have the first one's.
+/// Versions up to 0.3.1 could save the first bound with its own number, or a group whose first bound was
+/// deleted; at the next start such a group fell apart, or did not show at all.
+pub fn regroup(bounds: &mut [BoundData]) {
+    for b in bounds.iter_mut().filter(|b| b.tab == b.id) {
+        b.tab = 0;
+    }
+    for i in 0..bounds.len() {
+        let lost = bounds[i].tab;
+        if lost != 0 && !bounds.iter().any(|b| b.id == lost && b.tab == 0) {
+            let first = bounds[i].id;
+            bounds[i].tab = 0;
+            for b in bounds[i + 1..].iter_mut().filter(|b| b.tab == lost) {
+                b.tab = first;
+            }
+        }
+    }
 }
 
 pub fn save(bounds: &[BoundData]) {
@@ -118,4 +138,19 @@ pub fn to_text(bounds: &[BoundData]) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first bound of a tab group is the one without a group number, whatever an older version wrote.
+    #[test]
+    fn a_tab_group_stays_together() {
+        let tabs = |t: &str| parse(t).iter().map(|b| (b.id, b.tab)).collect::<Vec<_>>();
+        assert_eq!(tabs("[bound 3]\ntab=3\n[bound 4]\ntab=3\n[bound 7]\ntab=0\n"), [(3, 0), (4, 3), (7, 0)]);
+        assert_eq!(tabs("[bound 3]\ntab=0\n[bound 4]\ntab=3\n"), [(3, 0), (4, 3)]);
+        // The first bound was deleted: the next one takes its place.
+        assert_eq!(tabs("[bound 4]\ntab=3\n[bound 7]\ntab=0\n[bound 5]\ntab=3\n[bound 6]\ntab=3\n"), [(4, 0), (7, 0), (5, 4), (6, 4)]);
+    }
 }

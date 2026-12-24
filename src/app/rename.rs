@@ -1,6 +1,18 @@
 //! Renaming a bound or an item in place.
 use super::*;
 
+// 32-bit Windows has these two only under their older names.
+#[cfg(target_pointer_width = "32")]
+#[allow(non_snake_case)]
+unsafe fn GetWindowLongPtrW(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> isize {
+    unsafe { GetWindowLongW(hwnd, index) as isize }
+}
+#[cfg(target_pointer_width = "32")]
+#[allow(non_snake_case)]
+unsafe fn SetWindowLongPtrW(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> isize {
+    unsafe { SetWindowLongW(hwnd, index, value as i32) as isize }
+}
+
 // ---------------------------------------------------------------- rename editor
 
 pub(crate) unsafe extern "system" fn deco_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

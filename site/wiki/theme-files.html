@@ -1,0 +1,88 @@
+<!-- title: Theme files -->
+<!-- description: Every line of a Bounds .btheme file, with its meaning, range and usual value. -->
+<p>A theme is a plain text file with the ending <code>.btheme</code> and one <code>name=value</code> on each line. Yours are in <code>%APPDATA%\Bounds\themes</code>. You rarely need to edit one by hand, but nothing stops you.</p>
+<ul>
+<li>A line that is missing takes its usual value. A line Bounds does not know is ignored.</li>
+<li>Numbers outside the range are brought back into it.</li>
+<li>Colours are <code>#rrggbb</code>. Switches are <code>1</code> for on and <code>0</code> for off.</li>
+<li>After editing a file, exit Bounds and start it again to see the change.</li>
+</ul>
+<p>The smallest useful theme:</p>
+<pre><code>name=Plum
+body=#2a1a2e
+band=#3a2440
+text=#f4eaf6
+alpha=235</code></pre>
+
+<h2>Name and colours</h2>
+<table class="keys">
+<tr><td><code>name</code>, <code>author</code></td><td>Any text.</td></tr>
+<tr><td><code>body</code></td><td>Background.</td></tr>
+<tr><td><code>band</code></td><td>Title bar.</td></tr>
+<tr><td><code>rule</code></td><td>Line under the title bar.</td></tr>
+<tr><td><code>text</code>, <code>dim</code></td><td>Text, and quieter text and buttons.</td></tr>
+<tr><td><code>sel</code>, <code>sel_edge</code></td><td>Selected icon, and the line round it.</td></tr>
+<tr><td><code>tab</code></td><td>Front tab, and things under the pointer.</td></tr>
+<tr><td><code>opac</code></td><td>Ten numbers from 0 to 255 with commas between: the opacity of body, title bar, divider line, text, dim text, selection, selection edge, tab, outline and gradient end, in that order.</td></tr>
+</table>
+
+<h2>Shape and surface</h2>
+<table class="keys">
+<tr><td><code>alpha</code></td><td>Opacity of the background, 0 to 255. Usually 228.</td></tr>
+<tr><td><code>radius</code></td><td>Corner roundness, 0 to 60. Usually 4.</td></tr>
+<tr><td><code>header_h</code></td><td>Height of the title bar, 16 to 90. Usually 27.</td></tr>
+<tr><td><code>shadow</code></td><td>Soft shadow under text.</td></tr>
+<tr><td><code>outline</code>, <code>outline_color</code>, <code>outline_width</code></td><td>The line round the bound: on or off, colour, and width from 1 to 12.</td></tr>
+<tr><td><code>gradient</code>, <code>body2</code>, <code>gradient_horizontal</code></td><td>Blend <code>body</code> into <code>body2</code>, downwards, or across if the last is 1.</td></tr>
+<tr><td><code>band_on_hover</code></td><td>Title bar only under the pointer.</td></tr>
+<tr><td><code>keep_hover</code></td><td>Keep the backing behind the title.</td></tr>
+<tr><td><code>buttons</code>, <code>keep_buttons</code></td><td>Have the menu and close buttons at all, and show them without the pointer.</td></tr>
+</table>
+
+<h2>Fonts</h2>
+<table class="keys">
+<tr><td><code>title_font</code>, <code>label_font</code></td><td>Font name for the title and for icon names. Empty follows Windows.</td></tr>
+<tr><td><code>title_size</code>, <code>label_size</code></td><td>In points, 0 to 48. 0 follows Windows.</td></tr>
+<tr><td><code>title_bold</code>, <code>title_italic</code>, <code>title_underline</code></td><td rowspan="2">Switches.</td></tr>
+<tr><td><code>label_bold</code>, <code>label_italic</code>, <code>label_underline</code></td></tr>
+</table>
+
+<h2>Pictures inside</h2>
+<table class="keys">
+<tr><td><code>image</code>, <code>header_image</code></td><td>Path of the picture behind the icons, and behind the title.</td></tr>
+<tr><td><code>image_fit</code>, <code>header_fit</code></td><td>0 cover, 1 stretch, 2 centre.</td></tr>
+<tr><td><code>image_opacity</code>, <code>header_opacity</code></td><td>0 to 255.</td></tr>
+</table>
+
+<h2>Picture border</h2>
+<p>Explained with pictures in <a href="borders.html">Make a picture border</a>. Four numbers always go left, top, right, bottom, in pixels of the picture.</p>
+<table class="keys">
+<tr><td><code>frame_image</code></td><td>Path of the picture. Without it there is no border.</td></tr>
+<tr><td><code>frame_slice</code></td><td>Four numbers: how far in from each side it is cut.</td></tr>
+<tr><td><code>frame_out</code></td><td>Four numbers: how much of each side sticks out of the bound.</td></tr>
+<tr><td><code>frame_size</code></td><td>Size in percent, 2 to 800.</td></tr>
+<tr><td><code>frame_fill</code></td><td>Two numbers, for the top and bottom and for the sides: 0 stretch, 1 whole tiles, 2 repeat.</td></tr>
+<tr><td><code>frame_lap</code></td><td>Two numbers: the soft join across and down.</td></tr>
+<tr><td><code>frame_middle</code></td><td>Fill the bound with the middle of the picture.</td></tr>
+</table>
+
+<h2>Decorative top</h2>
+<p>Used only when there is no <code>frame_image</code>.</p>
+<table class="keys">
+<tr><td><code>top_image</code></td><td>Path of the picture.</td></tr>
+<tr><td><code>top_height</code></td><td>Height on screen, 4 to 400.</td></tr>
+<tr><td><code>top_over</code></td><td>How much of that is above the bound, 0 to 300.</td></tr>
+<tr><td><code>top_side</code></td><td>How far it goes past each side, 0 to 300.</td></tr>
+<tr><td><code>top_mode</code></td><td>0 stretch, 1 repeat, 2 keep the ends and stretch the middle, 3 keep the ends and repeat the middle.</td></tr>
+<tr><td><code>top_cap</code>, <code>top_cap_r</code></td><td>Width of the left and right end, in pixels of the picture. A right end of 0 is the same as the left.</td></tr>
+</table>
+
+<h2>Drop-downs</h2>
+<table class="keys">
+<tr><td><code>top_flip</code></td><td>What a border or top does on a bound at the top of the screen: 0 upside down, 1 as it is, 2 use <code>top_image_alt</code>.</td></tr>
+<tr><td><code>top_image_alt</code></td><td>Path of the picture for that position.</td></tr>
+</table>
+
+<h2>Exported themes</h2>
+<p>An exported file has the same lines, plus one <code>embed_</code> line for each picture, such as <code>embed_frame_image=castle.png|</code> followed by the picture as Base64 text. Import unpacks them into your themes folder. Only PNG, JPG, BMP and GIF pictures are accepted, and never outside that folder.</p>
+<p>The decorative themes are ordinary theme files as well. They are <a href="https://github.com/MAGOOSKEE/Bounds/tree/main/assets/decor">in the source</a>, each next to its picture.</p>

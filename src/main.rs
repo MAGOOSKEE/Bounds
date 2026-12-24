@@ -8,6 +8,8 @@ mod icons;
 mod native;
 #[path = "app/desk_icons.rs"]
 mod desk_icons;
+#[path = "app/border.rs"]
+mod border;
 #[path = "app/paint.rs"]
 mod paint;
 #[path = "app/input.rs"]
@@ -68,6 +70,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use model::{data_dir, BoundData};
 
+use border::{deco_destroy, deco_follow, deco_update, deco_window};
 use desk_icons::*;
 use paint::*;
 use input::*;
@@ -120,15 +123,7 @@ struct Style {
     header_image: String,
     header_fit: u8,
     header_opacity: u8,
-    top_image: String,
-    top_flip: u8,
-    top_image_alt: String,
-    top_height: i32,
-    top_over: i32,
-    top_mode: u8,
-    top_cap: i32,
-    top_cap_r: i32,
-    top_side: i32,
+    border: Option<theme::Border>,
     keep_hover: bool,
     keep_buttons: bool,
     buttons: bool,
@@ -172,15 +167,7 @@ fn style_from(t: &Theme) -> Style {
         header_image: t.header_image.clone(),
         header_fit: t.header_fit,
         header_opacity: t.header_opacity,
-        top_image: t.top_image.clone(),
-        top_flip: t.top_flip,
-        top_image_alt: t.top_image_alt.clone(),
-        top_height: t.top_height,
-        top_over: t.top_over.min(t.top_height),
-        top_mode: t.top_mode,
-        top_cap: t.top_cap,
-        top_cap_r: if t.top_cap_r > 0 { t.top_cap_r } else { t.top_cap },
-        top_side: t.top_side,
+        border: t.border(),
         keep_hover: t.keep_hover,
         keep_buttons: t.keep_buttons,
         buttons: t.buttons,
@@ -334,8 +321,9 @@ fn make_item(abs: *mut ITEMIDLIST, px: i32) -> Item {
             std::mem::size_of::<SHFILEINFOW>() as u32,
             SHGFI_PIDL | SHGFI_DISPLAYNAME | SHGFI_ATTRIBUTES,
         );
-        let n = sfi.szDisplayName.iter().position(|&c| c == 0).unwrap_or(0);
-        Item { name: String::from_utf16_lossy(&sfi.szDisplayName[..n]), parse: parsing_name(abs), pidl: abs, icon: shell_icon(abs, px), folder: sfi.dwAttributes & 0x2000_0000 != 0 }
+        let name = sfi.szDisplayName; // copied out: the structure is packed on 32-bit Windows
+        let n = name.iter().position(|&c| c == 0).unwrap_or(0);
+        Item { name: String::from_utf16_lossy(&name[..n]), parse: parsing_name(abs), pidl: abs, icon: shell_icon(abs, px), folder: sfi.dwAttributes & 0x2000_0000 != 0 }
     }
 }
 
@@ -822,7 +810,7 @@ fn label_shadow(w: i32, h: i32) -> Vec<u8> {
             std::ptr::write_bytes(bits as *mut u8, 0, n * 4);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, rgb(255, 255, 255));
-            for (text, r, fmt, font) in &jobs {
+            for (text, r, fmt, font) in jobs.iter().filter(|j| !j.0.is_empty()) {
                 SelectObject(dc, HFONT(*font as *mut c_void).into());
                 let mut wv: Vec<u16> = text.encode_utf16().collect();
                 let mut rr = RECT { left: r.left + 1, top: r.top + 1, right: r.right + 1, bottom: r.bottom + 1 };
@@ -1147,13 +1135,18 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
                 }
             }
         }
+        // A picture border keeps its own see-through parts: what is under it is the bound's background.
+        let border = border::inside_pixels(hwnd, w, h);
         for y in 0..h as usize {
             let surf = if band && (y as i32) < title_h { a_band } else { a_body } as u32;
             for x in 0..w as usize {
                 let i = y * w as usize + x;
                 let c = p1[i];
                 let bg = (c ^ p0[i]) & 0x00FF_FFFF == 0;
-                let a0 = if bg && !hl[i] { surf } else { 255 };
+                let solid = !bg || hl[i];
+                let f = if solid { 0 } else { border.as_ref().map(|p| p.px[i]).unwrap_or(0) };
+                let fa = f >> 24;
+                let a0 = if solid { 255 } else { fa + surf * (255 - fa) / 255 };
                 let (mut a, mut keep) = (a0, 255u32);
                 if bg && !shadow.is_empty() && shadow[i] > 0 {
                     // Thin strokes blur to a faint haze, so the blurred shape is boosted a little: about as
@@ -1162,7 +1155,17 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
                     keep = 255 - k;
                     a = (a0 * keep + 255 * k) / 255;
                 }
-                let pm = |sh: u32| (((((c >> sh) & 0xFF) * a0 * keep / 255) + 127) / 255) << sh;
+                let pm = |sh: u32| {
+                    let v = (c >> sh) & 0xFF;
+                    let v = if fa == 0 {
+                        (v * a0 + 127) / 255
+                    } else {
+                        // The picture as it is, and the background showing through it at its own strength.
+                        let p = (f >> sh) & 0xFF;
+                        (p + (v.saturating_sub(p) * surf + 127) / 255).min(a0)
+                    };
+                    ((v * keep + 127) / 255) << sh
+                };
                 p1[i] = (a << 24) | pm(16) | pm(8) | pm(0);
             }
         }
@@ -1916,21 +1919,16 @@ fn main() {
         log(&format!("start: monitors {} -> bounds layout {how}", layouts::geom_key(&mons)));
         let next_id = data.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         keep_on_monitors(&mut data, &mons);
-        let leaders: Vec<u32> = data.iter().filter(|d| d.tab == 0 || !data.iter().any(|o| o.id == d.tab)).map(|d| d.id).collect();
-        let mut data2 = data;
-        for d in data2.iter_mut() {
-            if d.tab != 0 && !leaders.contains(&d.tab) && !leaders.contains(&d.id) {
-                d.tab = 0;
-            }
-        }
+        model::regroup(&mut data);
         DERIVED_BASE.with(|d| {
             let mut d = d.borrow_mut();
             if d.is_some() {
-                *d = Some(layout_fingerprint(&data2));
+                *d = Some(layout_fingerprint(&data));
             }
         });
+        theme::install_pictures();
         APP.with(|a| {
-            *a.borrow_mut() = Some(App { data: data2, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], themes: theme::load_all(), max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
+            *a.borrow_mut() = Some(App { data, wins: vec![], desk: vec![], title_font, label_font, fonts: vec![], themes: theme::load_all(), max_dpi: 96, icon_px: desktop_icon_px(), quick_hidden: false, next_id });
         });
         app(rebuild_fonts);
         // The very first start: keep the desktop exactly as it was, before Bounds moves a single icon.
@@ -2010,6 +2008,27 @@ mod tests {
     }
 
     /// Probe: are the pixels the shell's image list icons hand over already multiplied by their alpha?
+    /// The tray showed Windows' blank icon in 0.3.0 and 0.3.1: the wrong resource number was asked for.
+    /// Clearing a bound's name in the settings used to stop Bounds: DrawText reads from the (missing) text.
+    #[test]
+    fn a_bound_without_a_title_can_be_drawn() {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            for shadow in [false, true] {
+                let mut r = RECT { left: 0, top: 0, right: 120, bottom: 27 };
+                paint::text_at(dc, "", &mut r, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, rgb(1, 2, 3), shadow);
+                assert_eq!((r.left, r.right), (0, 120));
+            }
+            let _ = DeleteDC(dc);
+        }
+    }
+
+    #[test]
+    fn the_tray_icon_is_the_logo() {
+        let blank = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() };
+        assert_ne!(logo_icon(), blank);
+    }
+
     #[test]
     #[ignore]
     fn probe_shell_icon_alpha() {

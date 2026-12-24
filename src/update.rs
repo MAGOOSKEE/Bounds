@@ -10,9 +10,21 @@ use std::process::Command;
 use crate::model::data_dir;
 
 pub const DEFAULT_REPO: &str = "MAGOOSKEE/bounds";
-pub const ASSET: &str = "bounds.exe";
-pub const SETTINGS_ASSET: &str = "bounds-settings.exe";
-pub const RECOVER_ASSET: &str = "bounds-recover.exe";
+/// The names of the programs in a release. Those for x64 have no ending: versions up to 0.3.1 look for these names.
+macro_rules! asset {
+    ($name:literal) => {
+        if cfg!(target_arch = "aarch64") {
+            concat!($name, "-arm64.exe")
+        } else if cfg!(target_arch = "x86") {
+            concat!($name, "-x86.exe")
+        } else {
+            concat!($name, ".exe")
+        }
+    };
+}
+pub const ASSET: &str = asset!("bounds");
+pub const SETTINGS_ASSET: &str = asset!("bounds-settings");
+pub const RECOVER_ASSET: &str = asset!("bounds-recover");
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -313,8 +325,8 @@ pub fn install_and_restart(staged: &PathBuf, reopen_settings: bool) -> Result<()
     }
     let _ = std::fs::remove_file(staged);
     // The settings and recovery programs sit next to the app; swap them too if they were downloaded.
-    swap_beside(&staged_settings_path(), &exe.with_file_name(SETTINGS_ASSET));
-    swap_beside(&staged_recover_path(), &exe.with_file_name(RECOVER_ASSET));
+    swap_beside(&staged_settings_path(), &exe.with_file_name("bounds-settings.exe"));
+    swap_beside(&staged_recover_path(), &exe.with_file_name("bounds-recover.exe"));
     let mut next = Command::new(&exe);
     next.arg("--after-update");
     if reopen_settings {
@@ -345,7 +357,7 @@ pub fn refresh_recovery(repo: &str) -> Result<bool, String> {
     if store_managed() {
         return Err(STORE_MSG.into());
     }
-    let target = exe_path().ok_or("cannot find the running program")?.with_file_name(RECOVER_ASSET);
+    let target = exe_path().ok_or("cannot find the running program")?.with_file_name("bounds-recover.exe");
     if !target.exists() {
         return Ok(false); // the two programs on their own
     }
@@ -382,6 +394,14 @@ pub fn cleanup_old() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_processor_type_has_its_own_files() {
+        let end = if cfg!(target_arch = "aarch64") { "-arm64.exe" } else if cfg!(target_arch = "x86") { "-x86.exe" } else { ".exe" };
+        for (asset, name) in [(ASSET, "bounds"), (SETTINGS_ASSET, "bounds-settings"), (RECOVER_ASSET, "bounds-recover")] {
+            assert_eq!(asset, format!("{name}{end}"));
+        }
+    }
 
     #[test]
     fn versions_compare_numerically() {

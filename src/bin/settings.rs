@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use bounds_core::theme::{self, Theme};
+use bounds_core::frame::{Fill, Frame, Pic};
+use bounds_core::theme::{self, Border, Theme};
 use bounds_core::{credits, integration, ipc, layouts, model, settings, sort, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
@@ -159,63 +160,84 @@ fn color_slots(t: &Theme) -> Vec<ColorSlot> {
     SLOTS.iter().enumerate().map(|(i, (k, l))| ColorSlot { key: (*k).into(), label: (*l).into(), value: to_color(theme_color(t, i)), hex: hex_of(theme_color(t, i)).into(), opacity: t.opac[i] as f32 }).collect()
 }
 
-/// A decorative top laid out `w` x `h` the way a bound draws it (stretch, repeat, or fixed ends
-/// with a stretched or repeated middle), for the previews.
-fn texture_strip(path: &str, mode: u8, cap_l: i32, cap_r: i32, w: u32, h: u32) -> Option<slint::Image> {
-    use slint::{Rgba8Pixel, SharedPixelBuffer};
-    if path.is_empty() || w == 0 || h == 0 {
-        return None;
-    }
+/// A picture's pixels, premultiplied as the borders want them.
+fn pixels(path: &str) -> Option<Pic> {
     let src = slint::Image::load_from_path(std::path::Path::new(path)).ok()?.to_rgba8()?;
-    let (sw, sh) = (src.width() as f32, src.height() as f32);
-    let px = src.as_slice();
-    let k = h as f32 / sh;
-    let cap_r = if cap_r > 0 { cap_r } else { cap_l };
-    let (cl, cr) = ((cap_l as f32).clamp(0.0, sw / 2.0), (cap_r as f32).clamp(0.0, sw / 2.0));
-    let (ol, or) = ((cl * k).min(w as f32 / 2.0), (cr * k).min(w as f32 / 2.0));
-    let mid_src = (sw - cl - cr).max(1.0);
-    let mid_out = (w as f32 - ol - or).max(1.0);
-    // Output x -> source x.
-    let map = |x: f32| -> f32 {
-        match mode {
-            1 => (x % (sw * k)) / k,
-            2 | 3 => {
-                if x < ol {
-                    x / k
-                } else if x >= w as f32 - or {
-                    sw - cr + (x - (w as f32 - or)) / k
-                } else if mode == 2 {
-                    cl + (x - ol) * mid_src / mid_out
-                } else {
-                    cl + ((x - ol) % (mid_src * k)) / k
-                }
-            }
-            _ => x * sw / w as f32,
-        }
-    };
-    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
-    let o = out.make_mut_slice();
-    for y in 0..h {
-        let sy = ((y as f32 + 0.5) / k - 0.5).clamp(0.0, sh - 1.0);
-        let (y0, fy) = (sy.floor() as usize, sy.fract());
-        let y1 = (y0 + 1).min(sh as usize - 1);
-        for x in 0..w {
-            let sx = (map(x as f32 + 0.5) - 0.5).clamp(0.0, sw - 1.0);
-            let (x0, fx) = (sx.floor() as usize, sx.fract());
-            let x1 = (x0 + 1).min(sw as usize - 1);
-            let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-            for (xx, yy, wgt) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] {
-                let p = px[yy * sw as usize + xx];
-                let pa = p.a as f32 * wgt;
-                r += p.r as f32 * pa;
-                g += p.g as f32 * pa;
-                b += p.b as f32 * pa;
-                a += pa;
-            }
-            o[(y * w + x) as usize] = if a > 0.0 { Rgba8Pixel { r: (r / a) as u8, g: (g / a) as u8, b: (b / a) as u8, a: a.round().min(255.0) as u8 } } else { Rgba8Pixel { r: 0, g: 0, b: 0, a: 0 } };
-        }
+    let pre = |v: u8, a: u8| (v as u32 * a as u32 + 127) / 255;
+    let px = src.as_slice().iter().map(|p| (p.a as u32) << 24 | pre(p.r, p.a) << 16 | pre(p.g, p.a) << 8 | pre(p.b, p.a)).collect();
+    Some(Pic { px, w: src.width() as i32, h: src.height() as i32 })
+}
+
+/// A border as the previews show it: a picture `w` x `h` with it, and how far the bound lies from each side.
+#[derive(Clone)]
+struct Framed {
+    image: slint::Image,
+    room: [f32; 4],
+}
+
+/// The bound a preview shows its border round.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sample {
+    /// Its size (0: as big as fits).
+    w: i32,
+    h: i32,
+    /// A drop-down at the top of the screen.
+    dropdown: bool,
+}
+
+/// When a picture was last changed (0: it is not there), so an edited one is read again.
+fn changed_at(path: &str) -> u64 {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// `border` drawn at `zoom` round a bound in a picture of `w` x `h`, for a display scaling of `scale`.
+/// The desktop draws it with the same code.
+fn framed(border: &Border, sample: Sample, w: i32, h: i32, zoom: f32, scale: f32) -> Option<Framed> {
+    thread_local! {
+        static DONE: RefCell<std::collections::HashMap<String, Option<Framed>>> = RefCell::default();
+        static SOURCE: RefCell<Option<(String, Rc<Pic>)>> = const { RefCell::new(None) };
     }
-    Some(slint::Image::from_rgba8(out))
+    let dpi = (96.0 * zoom * scale).round() as i32;
+    let path = border.picture(sample.dropdown);
+    let stamp = format!("{path}|{}", changed_at(path));
+    let key = format!("{}|{stamp}|{sample:?}|{w}x{h}|{scale}", border.key(dpi, sample.dropdown));
+    if let Some(done) = DONE.with(|m| m.borrow().get(&key).cloned()) {
+        return done;
+    }
+    let make = || {
+        let src = SOURCE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.as_ref().map(|(p, _)| *p != stamp).unwrap_or(true) {
+                *s = Some((stamp.clone(), Rc::new(pixels(path)?)));
+            }
+            s.as_ref().map(|(_, p)| p.clone())
+        })?;
+        let art = border.art(&src, dpi, sample.dropdown)?;
+        let (full_w, full_h) = ((w as f32 * scale) as i32, (h as f32 * scale) as i32);
+        let (most_w, most_h) = ((full_w - art.out[0] - art.out[2]).max(40), (full_h - art.out[1] - art.out[3]).max(20));
+        let size = |v: i32, most: i32| if v > 0 { ((v as f32 * zoom * scale) as i32).min(most) } else { most };
+        let (bw, bh) = (size(sample.w, most_w), size(sample.h, most_h));
+        let (pic, l, t) = art.whole(bw, bh);
+        let (x, y) = ((full_w - pic.w) / 2, if sample.h > 0 { (full_h - pic.h) / 2 } else { (full_h - pic.h).max(0) });
+        let mut all = Pic::blank(full_w, full_h);
+        all.lay(&pic, x, y);
+        let room = [x + l, y + t, full_w - x - l - bw, full_h - y - t - bh].map(|v| v as f32 / scale);
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(full_w as u32, full_h as u32);
+        for (o, p) in buf.make_mut_slice().iter_mut().zip(&all.px) {
+            *o = slint::Rgba8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8, a: (p >> 24) as u8 };
+        }
+        Some(Framed { image: slint::Image::from_rgba8_premultiplied(buf), room })
+    };
+    let done = make();
+    DONE.with(|m| {
+        let mut m = m.borrow_mut();
+        // (Dragging a slider in the editor leaves many behind.)
+        if m.len() > 120 {
+            m.clear();
+        }
+        m.insert(key, done.clone());
+    });
+    done
 }
 
 fn theme_detail(t: &Theme) -> String {
@@ -245,12 +267,6 @@ fn theme_detail(t: &Theme) -> String {
         if t.title_italic { ", italic" } else { "" },
         extra.join(", ")
     )
-}
-
-/// The decorative top as a library tile draws it (60% size, on a tile of the default window width).
-fn tile_top(t: &Theme) -> Option<slint::Image> {
-    let h = ((t.top_height as f32) * 0.6).round().max(1.0) as u32;
-    texture_strip(&t.top_image, t.top_mode, t.top_cap, t.top_cap_r, 211, h)
 }
 
 fn settings_to_ui(ui: &SettingsWindow, st: &settings::Settings) {
@@ -321,9 +337,9 @@ fn themes_in_use() -> std::collections::HashSet<String> {
     model::load().into_iter().map(|b| b.theme).collect()
 }
 
-fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
+fn theme_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
     let used = themes_in_use();
-    let mut seen = [0i32; 3];
+    let mut seen = [0i32; theme::CATEGORIES];
     all.iter()
         .map(|t| {
             let cat = theme::category(t);
@@ -331,7 +347,9 @@ fn theme_cards(all: &[Theme]) -> Vec<ThemeCard> {
             seen[cat] += 1;
             (t, cat as i32, slot)
         })
-        .map(|(t, cat, slot)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), top: tile_top(t).unwrap_or_default(), has_top: !t.top_image.is_empty(), top_h: t.top_height, top_over: t.top_over.min(t.top_height), top_side: t.top_side, title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id) })
+        .map(|(t, cat, slot)| (t, cat, slot, t.border().and_then(|b| framed(&b, Sample::default(), 211, 132, 0.6, scale))))
+        .map(|(t, cat, slot, top)| (t, cat, slot, top.as_ref().map(|f| f.room).unwrap_or_default(), top))
+        .map(|(t, cat, slot, room, top)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), has_top: top.is_some(), top: top.map(|f| f.image).unwrap_or_default(), room_l: room[0], room_t: room[1], room_r: room[2], room_b: room[3], title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id) })
         .collect()
 }
 
@@ -389,6 +407,8 @@ fn theme_to_ui(ui: &SettingsWindow, t: &Theme, _fonts: &[String]) {
     ui.set_edit_title_bold(t.title_bold);
     ui.set_edit_image(t.image.clone().into());
     ui.set_edit_header_image(t.header_image.clone().into());
+    ui.set_edit_deco(if !t.frame.image.is_empty() { 2 } else { i32::from(!t.top_image.is_empty() || !t.top_image_alt.is_empty()) });
+    frame_to_ui(ui, &t.frame);
     ui.set_edit_top_image(t.top_image.clone().into());
     ui.set_edit_top_height(t.top_height as f32);
     ui.set_edit_top_over(t.top_over as f32);
@@ -414,18 +434,110 @@ fn theme_to_ui(ui: &SettingsWindow, t: &Theme, _fonts: &[String]) {
     ui.set_picker_reset(ui.get_picker_reset() + 1);
 }
 
-fn load_top_preview(ui: &SettingsWindow) {
-    let path = ui.get_edit_top_image().to_string();
-    // Laid out for the preview bound (328 px wide) exactly as the desktop draws it.
-    let side = ui.get_edit_top_side().round().max(0.0) as u32;
-    let h = ui.get_edit_top_height().round().max(1.0) as u32;
-    let strip = texture_strip(&path, ui.get_edit_top_mode().clamp(0, 3) as u8, ui.get_edit_top_cap().round() as i32, ui.get_edit_top_cap_r().round() as i32, 328 + 2 * side, h);
-    match strip {
-        Some(img) => {
-            ui.set_edit_top_preview(img);
-            ui.set_edit_top_has(true);
+/// Put a border's picture and cuts on the editor's controls.
+fn frame_to_ui(ui: &SettingsWindow, f: &Frame) {
+    ui.set_edit_frame_image(f.image.clone().into());
+    load_frame_picture(ui);
+    ui.set_edit_cut_l(f.slice[0]);
+    ui.set_edit_cut_t(f.slice[1]);
+    ui.set_edit_cut_r(f.slice[2]);
+    ui.set_edit_cut_b(f.slice[3]);
+    ui.set_edit_out_l(f.out[0]);
+    ui.set_edit_out_t(f.out[1]);
+    ui.set_edit_out_r(f.out[2]);
+    ui.set_edit_out_b(f.out[3]);
+    ui.set_edit_frame_size(if f.image.is_empty() { 100.0 } else { f.size as f32 });
+    ui.set_edit_fill_across(f.across as i32);
+    ui.set_edit_fill_down(f.down as i32);
+    ui.set_edit_lap_across(f.lap[0] as f32);
+    ui.set_edit_lap_down(f.lap[1] as f32);
+    ui.set_edit_frame_middle(f.middle);
+}
+
+/// The border as the editor's controls stand (none without a picture).
+fn frame_from_ui(ui: &SettingsWindow) -> Frame {
+    let image = ui.get_edit_frame_image().to_string();
+    if image.is_empty() {
+        return Frame::default();
+    }
+    Frame {
+        image,
+        slice: [ui.get_edit_cut_l(), ui.get_edit_cut_t(), ui.get_edit_cut_r(), ui.get_edit_cut_b()].map(|v| v.max(0)),
+        out: [ui.get_edit_out_l(), ui.get_edit_out_t(), ui.get_edit_out_r(), ui.get_edit_out_b()].map(|v| v.max(0)),
+        size: ui.get_edit_frame_size().round().clamp(2.0, 800.0) as i32,
+        across: Fill::from_number(ui.get_edit_fill_across()),
+        down: Fill::from_number(ui.get_edit_fill_down()),
+        lap: [ui.get_edit_lap_across(), ui.get_edit_lap_down()].map(|v| v.round().max(0.0) as i32),
+        middle: ui.get_edit_frame_middle(),
+    }
+}
+
+/// Show the border's picture in the cut editor.
+fn load_frame_picture(ui: &SettingsWindow) {
+    let path = ui.get_edit_frame_image().to_string();
+    let img = (!path.is_empty()).then(|| slint::Image::load_from_path(std::path::Path::new(&path)).ok()).flatten();
+    let size = img.as_ref().map(|i| i.size()).unwrap_or_default();
+    ui.set_edit_frame_preview(img.unwrap_or_default());
+    ui.set_edit_pic_w(size.width as i32);
+    ui.set_edit_pic_h(size.height as i32);
+}
+
+/// The border or decorative top in the editor, as its controls stand.
+fn border_from_ui(ui: &SettingsWindow, t: &mut Theme) {
+    let deco = ui.get_edit_deco();
+    t.frame = if deco == 2 { frame_from_ui(ui) } else { Frame::default() };
+    t.top_image = ui.get_edit_top_image().to_string();
+    t.top_height = ui.get_edit_top_height().round().clamp(4.0, 400.0) as i32;
+    t.top_over = ui.get_edit_top_over().round().clamp(0.0, 300.0) as i32;
+    t.top_mode = ui.get_edit_top_mode().clamp(0, 3) as u8;
+    t.top_flip = ui.get_edit_top_flip().clamp(0, 2) as u8;
+    t.top_image_alt = ui.get_edit_top_alt().to_string();
+    t.top_cap = ui.get_edit_top_cap().round().max(0.0) as i32;
+    t.top_side = ui.get_edit_top_side().round().clamp(0.0, 300.0) as i32;
+    t.top_cap_r = ui.get_edit_top_cap_r().round().max(0.0) as i32;
+    if deco == 0 {
+        t.top_image.clear();
+        t.top_image_alt.clear();
+    }
+    // A border's own drop-down picture is kept with it; the top's picture is not used beside one.
+    if deco == 2 {
+        t.top_image.clear();
+        if t.frame.image.is_empty() {
+            t.top_image_alt.clear();
         }
-        None => ui.set_edit_top_has(false),
+    }
+}
+
+/// The sample bound the editor's preview shows, for each of its buttons.
+fn sample_of(shape: i32, header_h: i32) -> Sample {
+    match shape {
+        1 => Sample { w: 170, h: 120, dropdown: false },
+        2 => Sample { w: 170, h: 0, dropdown: false },
+        3 => Sample { w: 0, h: header_h, dropdown: false },
+        4 => Sample { w: 0, h: 170, dropdown: true },
+        _ => Sample::default(),
+    }
+}
+
+/// Lay the border out round the editor's sample bound, exactly as the desktop draws it.
+fn load_top_preview(ui: &SettingsWindow) {
+    let mut t = Theme::blank("");
+    border_from_ui(ui, &mut t);
+    let sample = sample_of(ui.get_edit_shape(), ui.get_edit_header_h().round() as i32);
+    let art = t.border().filter(|b| !b.picture(sample.dropdown).is_empty()).and_then(|b| framed(&b, sample, 360, 280, 1.0, ui.window().scale_factor()));
+    let room = art.as_ref().map(|f| f.room).unwrap_or_else(|| {
+        // Nothing round it: the bound alone, in the middle.
+        let gap = |v: i32, most: i32, all: i32| (all - if v > 0 { v.min(most) } else { most }) as f32 / 2.0;
+        let (x, y) = (gap(sample.w, 328, 360), gap(sample.h, 264, 280));
+        [x, y, x, y]
+    });
+    ui.set_edit_room_l(room[0]);
+    ui.set_edit_room_t(room[1]);
+    ui.set_edit_room_r(room[2]);
+    ui.set_edit_room_b(room[3]);
+    ui.set_edit_top_has(art.is_some());
+    if let Some(f) = art {
+        ui.set_edit_top_preview(f.image);
     }
 }
 
@@ -484,15 +596,7 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
     t.title_bold = ui.get_edit_title_bold();
     t.image = ui.get_edit_image().to_string();
     t.header_image = ui.get_edit_header_image().to_string();
-    t.top_image = ui.get_edit_top_image().to_string();
-    t.top_height = ui.get_edit_top_height().round().clamp(4.0, 400.0) as i32;
-    t.top_over = ui.get_edit_top_over().round().clamp(0.0, 300.0) as i32;
-    t.top_mode = ui.get_edit_top_mode().clamp(0, 3) as u8;
-    t.top_flip = ui.get_edit_top_flip().clamp(0, 2) as u8;
-    t.top_image_alt = ui.get_edit_top_alt().to_string();
-    t.top_cap = ui.get_edit_top_cap().round().max(0.0) as i32;
-    t.top_side = ui.get_edit_top_side().round().clamp(0.0, 300.0) as i32;
-    t.top_cap_r = ui.get_edit_top_cap_r().round().max(0.0) as i32;
+    border_from_ui(ui, &mut t);
     t.header_fit = ui.get_edit_header_fit().clamp(0, 2) as u8;
     t.header_opacity = ui.get_edit_header_opacity().round().clamp(10.0, 255.0) as u8;
     t.header_h = ui.get_edit_header_h().round().clamp(16.0, 90.0) as i32;
@@ -518,41 +622,66 @@ fn open_url(url: &str) {
 
 // ---- feature demonstrations (looping GIFs recorded from the desktop by scripts/record_demos.py)
 
-const GIF_WELCOME: &[u8] = include_bytes!("../../assets/demos/welcome.gif");
-const GIF_CREATE: &[u8] = include_bytes!("../../assets/demos/create.gif");
-const GIF_FILL: &[u8] = include_bytes!("../../assets/demos/fill.gif");
-const GIF_PORTAL: &[u8] = include_bytes!("../../assets/demos/portal.gif");
-const GIF_HIDE: &[u8] = include_bytes!("../../assets/demos/hide.gif");
-const GIF_ROLLUP: &[u8] = include_bytes!("../../assets/demos/rollup.gif");
-const GIF_TABS: &[u8] = include_bytes!("../../assets/demos/tabs.gif");
-const GIF_SNAP: &[u8] = include_bytes!("../../assets/demos/snap.gif");
-const GIF_THEMES: &[u8] = include_bytes!("../../assets/demos/themes.gif");
+/// One recording: the name shown under it (when a page has several) and the GIF.
+type Demo = (&'static str, &'static [u8]);
+
+macro_rules! gif {
+    ($name:literal) => {
+        include_bytes!(concat!("../../assets/demos/", $name, ".gif"))
+    };
+}
+
+const WELCOME: Demo = ("Welcome", gif!("welcome"));
+const CREATE: Demo = ("On an empty spot", gif!("create"));
+const GATHER: Demo = ("Around your icons", gif!("gather"));
+const FILL: Demo = ("Fill it", gif!("fill"));
+const RESIZE: Demo = ("Resizing", gif!("resize"));
+const ROLLUP: Demo = ("On the desktop", gif!("rollup"));
+const DOCK: Demo = ("On the taskbar", gif!("dock"));
+const DROPDOWN: Demo = ("At the top of the screen", gif!("dropdown"));
+const TABS: Demo = ("Stacking bounds", gif!("tabs"));
+const TAB_STYLES: Demo = ("Tab styles", gif!("tab-styles"));
+const TITLEBAR: Demo = ("Title bars", gif!("titlebar"));
+const PORTAL: Demo = ("Folder links", gif!("portal"));
+const SNAP: Demo = ("Lining up", gif!("snap"));
+const LAYOUTS: Demo = ("Bringing a layout back", gif!("layouts"));
+const SORT: Demo = ("Sorting", gif!("sort"));
+const HIDE: Demo = ("Hide", gif!("hide"));
+const DECOR: Demo = ("Decorative themes", gif!("decor"));
+const FIT: Demo = ("Any size", gif!("fit"));
+const THEMES: Demo = ("Plain themes", gif!("themes"));
+const COLOURS: Demo = ("One colour", gif!("colours"));
 
 const PAGE_TUTORIAL: i32 = 13;
 
-/// The first-run tutorial: (title, what to do, a tip) and the recording that shows it.
-const TUTORIAL: [(&str, &str, &str, &[u8]); 8] = [
-    ("Draw a bound", "Drag across an empty part of your desktop, then choose Create Bound Here in the little menu that appears. Click its title to give it a name.", "Draw with the right button, or both buttons, instead: Settings, Draw a bound with.", GIF_CREATE),
-    ("Fill it", "Drag icons from your desktop into the bound. Drag them back out to put them on the desktop again.", "Hold Ctrl or Shift to select multiple items like normal, you can even drag select inside a bound.", GIF_FILL),
-    ("Roll it up", "Double-click a bound's title bar to fold it away. Point at the title to peek inside; double-click again to unfold it.", "You can also put rolled-up bounds on the taskbar: they pop upwards when you point at them.", GIF_ROLLUP),
-    ("Stack bounds as tabs", "Drag one bound by its title and drop it on another. Click the tabs to switch between them.", "Right-click a tab and choose Separate bound to take it out again.", GIF_TABS),
-    ("Show a folder", "Drag across the desktop and choose Create Folder Link Here to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", GIF_PORTAL),
-    ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", GIF_SNAP),
-    ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", GIF_HIDE),
-    ("Make it yours", "Pick a theme for your bounds in Personalization, or make your own in the Theme editor.", "That's it. You can come back to this tutorial from Settings at any time.", GIF_THEMES),
+/// The first-run tutorial: (title, what to do, a tip) and the recordings that show it.
+const TUTORIAL: [(&str, &str, &str, &[Demo]); 11] = [
+    ("Draw a bound", "Drag across an empty part of your desktop, then choose Create Bound Here in the little menu that appears. Click its title to give it a name. Drag around some icons instead to make a bound with them in it.", "Draw with the right button, or both buttons, instead: Settings, Draw a bound with.", &[CREATE, GATHER]),
+    ("Fill it", "Drag icons from your desktop into the bound. Drag them back out to put them on the desktop again.", "Hold Ctrl or Shift to select multiple items like normal, you can even drag select inside a bound.", &[FILL]),
+    ("Give it a size", "Drag any side or corner of a bound. It grows and shrinks by whole icon cells, and shows its size beside the pointer.", "Rather have any size at all? Turn off Keep bounds sized to whole icons under Bounds, Layouts.", &[RESIZE]),
+    ("Roll it up", "Double-click a bound's title bar to fold it away. Point at the title to peek inside; double-click again to unfold it.", "How fast it rolls is up to you: Features, Rollup.", &[ROLLUP]),
+    ("Tuck it away", "Put a bound down on the taskbar, or against the top of the screen. It rolls itself up there, and opens when you point at it.", "At the top of the screen its name moves to the bottom, where you can still read it.", &[DOCK, DROPDOWN]),
+    ("Stack bounds as tabs", "Drag one bound by its title and drop it on another. Click the tabs to switch between them.", "Right-click a tab and choose Separate bound to take it out again.", &[TABS]),
+    ("Show a folder", "Drag across the desktop and choose Create Folder Link Here to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", &[PORTAL]),
+    ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", &[SNAP]),
+    ("Let files sort themselves", "Under Features, Sorting, choose a bound for a type of file. New ones that reach your desktop go straight into it.", "Sort the desktop now, on the same page, does it for what is already there.", &[SORT]),
+    ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", &[HIDE]),
+    ("Make it yours", "Pick a theme for your bounds under Look, make a whole look from one colour, or build your own in the Theme editor.", "That's it. You can come back to this tutorial from Home at any time.", &[DECOR, FIT, THEMES, COLOURS]),
 ];
 
-/// Which recording a settings page shows at its top.
-fn demo_for(page: i32, step: i32) -> Option<&'static [u8]> {
+/// The recordings a settings page shows at its top, played in turn.
+fn demos_for(page: i32, step: i32) -> &'static [Demo] {
     match page {
-        0 => Some(GIF_WELCOME),
-        2 => Some(GIF_SNAP),
-        8 => Some(GIF_PORTAL),
-        9 => Some(GIF_HIDE),
-        10 => Some(GIF_ROLLUP),
-        11 => Some(GIF_TABS),
-        PAGE_TUTORIAL => TUTORIAL.get(step.max(0) as usize).map(|t| t.3),
-        _ => None,
+        0 => &[WELCOME],
+        2 => &[SNAP, RESIZE, LAYOUTS],
+        8 => &[PORTAL],
+        9 => &[HIDE],
+        10 => &[ROLLUP, DOCK, DROPDOWN],
+        11 => &[TABS, TAB_STYLES],
+        16 => &[TAB_STYLES, TITLEBAR],
+        17 => &[SORT],
+        PAGE_TUTORIAL => TUTORIAL.get(step.max(0) as usize).map(|t| t.3).unwrap_or_default(),
+        _ => &[],
     }
 }
 
@@ -587,13 +716,34 @@ struct Player {
     /// Play once and stay on the last frame (a GIF without a loop setting).
     once: bool,
     done: bool,
+    /// Frames left in this round, to know when it has been through once.
+    left: usize,
+    frames: usize,
 }
 
 impl Player {
     fn new(bytes: &'static [u8]) -> Option<Player> {
-        let mut p = Player { bytes, dec: None, canvas: vec![], w: 0, h: 0, clear: None, once: false, done: false };
+        let mut p = Player { bytes, dec: None, canvas: vec![], w: 0, h: 0, clear: None, once: false, done: false, left: 0, frames: 0 };
+        p.frames = Player::count(bytes);
         p.open()?;
         Some(p)
+    }
+
+    /// How many frames a recording has (read without decoding the pictures).
+    fn count(bytes: &'static [u8]) -> usize {
+        let mut o = gif::DecodeOptions::new();
+        o.skip_frame_decoding(true);
+        let Ok(mut d) = o.read_info(std::io::Cursor::new(bytes)) else { return 0 };
+        let mut n = 0;
+        while let Ok(Some(_)) = d.next_frame_info() {
+            n += 1;
+        }
+        n
+    }
+
+    /// Whether the recording has been shown to its end.
+    fn ended(&self) -> bool {
+        self.left == 0
     }
 
     fn open(&mut self) -> Option<()> {
@@ -604,6 +754,7 @@ impl Player {
         (self.w, self.h) = (d.width() as usize, d.height() as usize);
         self.canvas = vec![0; self.w * self.h * 4];
         self.clear = None;
+        self.left = self.frames;
         self.dec = Some(d);
         Some(())
     }
@@ -644,6 +795,7 @@ impl Player {
                     }
                 }
             }
+            self.left = self.left.saturating_sub(1);
             if dispose == gif::DisposalMethod::Background {
                 self.clear = Some((l, t, fw, fh));
             }
@@ -654,34 +806,58 @@ impl Player {
     }
 }
 
+/// What `start_demos` is showing.
+#[derive(Default)]
+struct Showing {
+    /// The page (or tutorial step) the recordings belong to; none before the first one.
+    key: Option<i32>,
+    demos: &'static [Demo],
+    current: usize,
+    player: Option<Player>,
+    /// When the next frame is due, in milliseconds.
+    due: u64,
+}
+
 fn start_demos(ui: &SettingsWindow) -> slint::Timer {
     let timer = slint::Timer::default();
     let weak = ui.as_weak();
-    let state: Rc<RefCell<(i32, Option<Player>, u64)>> = Rc::new(RefCell::new((-1, None, 0)));
+    let state = Rc::new(RefCell::new(Showing::default()));
     // Ticks often; shows the next frame once the current one has been up long enough.
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(20), move || {
         let Some(u) = weak.upgrade() else { return };
         let page = u.get_page();
-        // Each tutorial step has its own recording.
+        // Each tutorial step has its own recordings.
         let key = if page == PAGE_TUTORIAL { 1000 + u.get_tutorial_step() } else { page };
         let mut st = state.borrow_mut();
-        if st.0 != key {
-            st.0 = key;
-            st.1 = demo_for(page, u.get_tutorial_step()).and_then(Player::new);
-            st.2 = 0;
-            if let Some(p) = &st.1 {
+        let mut start = None;
+        if st.key != Some(key) {
+            st.key = Some(key);
+            st.demos = demos_for(page, u.get_tutorial_step());
+            let names: Vec<SharedString> = st.demos.iter().map(|d| d.0.into()).collect();
+            u.set_demo_names(ModelRc::from(Rc::new(VecModel::from(names))));
+            u.set_demo_picked(-1);
+            start = Some(0);
+        } else if u.get_demo_picked() >= 0 && u.get_demo_picked() as usize != st.current {
+            start = Some(u.get_demo_picked() as usize);
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        if start.is_none() && now < st.due {
+            return;
+        }
+        if start.is_none() && st.demos.len() > 1 && u.get_demo_picked() < 0 && st.player.as_ref().is_some_and(|p| p.ended()) {
+            start = Some((st.current + 1) % st.demos.len());
+        }
+        if let Some(i) = start {
+            st.current = i;
+            st.player = st.demos.get(i).and_then(|d| Player::new(d.1));
+            u.set_demo_current(i as i32);
+            if let Some(p) = &st.player {
                 u.set_demo_aspect(p.w as f32 / p.h.max(1) as f32);
             }
         }
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        if now < st.2 {
-            return;
-        }
-        if let Some(p) = st.1.as_mut() {
-            if let Some((img, ms)) = p.next() {
-                u.set_demo_frame(img);
-                st.2 = now + ms;
-            }
+        if let Some((img, ms)) = st.player.as_mut().and_then(Player::next) {
+            u.set_demo_frame(img);
+            st.due = now + ms;
         }
     });
     timer
@@ -720,6 +896,7 @@ fn main() {
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
         ui.set_page(n.clamp(0, 17));
     }
+    ui.on_file_name(|p| std::path::Path::new(p.as_str()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into());
     ui.set_version(update::current_version().into());
     settings_to_ui(&ui, &st);
     ui.set_start_with_windows(integration::start_with_windows());
@@ -1010,8 +1187,8 @@ fn main() {
             move || {
                 if let Some(u) = weak.upgrade() {
                     let all = theme::load_all();
-                    u.set_themes(ModelRc::from(Rc::new(VecModel::from(theme_cards(&all)))));
-                    let mut counts = [0i32; 3];
+                    u.set_themes(ModelRc::from(Rc::new(VecModel::from(theme_cards(&all, u.window().scale_factor())))));
+                    let mut counts = [0i32; theme::CATEGORIES];
                     for t in &all {
                         counts[theme::category(t)] += 1;
                     }
@@ -1184,7 +1361,7 @@ fn main() {
             });
         }
         {
-            let weak = ui.as_weak();
+            let (weak, toast) = (ui.as_weak(), toast.clone());
             ui.on_theme_browse_image(move |which| {
                 let Some(path) = rfd::FileDialog::new().add_filter("Pictures", &["png", "jpg", "jpeg", "bmp", "gif"]).set_title("Choose a background picture").pick_file() else { return };
                 if let Some(u) = weak.upgrade() {
@@ -1193,6 +1370,15 @@ fn main() {
                         load_header_preview(&u);
                     } else if which.as_str() == "topalt" {
                         u.set_edit_top_alt(path.display().to_string().into());
+                        load_top_preview(&u);
+                    } else if which.as_str() == "frame" {
+                        let path = path.display().to_string();
+                        let Some(pic) = pixels(&path) else {
+                            toast("That picture could not be read.");
+                            return;
+                        };
+                        frame_to_ui(&u, &Frame::suggest(&path, &pic));
+                        load_top_preview(&u);
                     } else if which.as_str() == "top" {
                         u.set_edit_top_image(path.display().to_string().into());
                         load_top_preview(&u);
@@ -1212,9 +1398,14 @@ fn main() {
                         u.set_edit_header_has(false);
                     } else if which.as_str() == "topalt" {
                         u.set_edit_top_alt(SharedString::new());
+                        load_top_preview(&u);
                     } else if which.as_str() == "top" {
                         u.set_edit_top_image(SharedString::new());
-                        u.set_edit_top_has(false);
+                        load_top_preview(&u);
+                    } else if which.as_str() == "frame" {
+                        u.set_edit_frame_image(SharedString::new());
+                        load_frame_picture(&u);
+                        load_top_preview(&u);
                     } else {
                         u.set_edit_image(SharedString::new());
                         u.set_edit_has_image(false);
@@ -1223,12 +1414,56 @@ fn main() {
             });
         }
         {
+            let (weak, toast) = (ui.as_weak(), toast.clone());
+            ui.on_theme_suggest_cuts(move || {
+                let Some(u) = weak.upgrade() else { return };
+                let path = u.get_edit_frame_image().to_string();
+                match pixels(&path) {
+                    Some(pic) => {
+                        frame_to_ui(&u, &Frame::suggest(&path, &pic));
+                        load_top_preview(&u);
+                    }
+                    None => toast("That picture could not be read."),
+                }
+            });
+        }
+        {
+            // The picture was changed in a paint program: show it again here and on the desktop.
+            let (weak, toast) = (ui.as_weak(), toast.clone());
+            ui.on_theme_reload_pictures(move || {
+                let Some(u) = weak.upgrade() else { return };
+                load_frame_picture(&u);
+                load_preview_image(&u);
+                load_header_preview(&u);
+                load_top_preview(&u);
+                ipc::send("reload-themes");
+                toast("Pictures read again.");
+            });
+        }
+        {
+            // A copy of the border's picture to draw over.
+            let (weak, toast) = (ui.as_weak(), toast.clone());
+            ui.on_theme_save_picture(move || {
+                let Some(u) = weak.upgrade() else { return };
+                let from = std::path::PathBuf::from(u.get_edit_frame_image().as_str());
+                let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "border.png".into());
+                let ext = from.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "png".into());
+                let Some(to) = rfd::FileDialog::new().add_filter("Picture", &[ext.as_str()]).set_file_name(name).set_title("Save a copy of this picture").save_file() else { return };
+                // (Saving over itself would empty it.)
+                if to == from {
+                    return;
+                }
+                match std::fs::copy(&from, &to) {
+                    Ok(_) => toast("Picture saved. Draw over it, then use Choose picture to bring it back."),
+                    Err(e) => toast(&format!("Could not save the picture: {e}")),
+                }
+            });
+        }
+        {
             let weak = ui.as_weak();
             ui.on_theme_edited(move || {
                 if let Some(u) = weak.upgrade() {
-                    if !u.get_edit_top_image().is_empty() {
-                        load_top_preview(&u);
-                    }
+                    load_top_preview(&u);
                 }
             });
         }

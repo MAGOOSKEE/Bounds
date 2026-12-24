@@ -1,6 +1,7 @@
 //! Shared by the Bounds app and its settings window.
 #![allow(clippy::type_complexity, clippy::too_many_arguments, clippy::manual_checked_ops)]
 pub mod credits;
+pub mod frame;
 pub mod crash;
 pub mod integration;
 pub mod ipc;

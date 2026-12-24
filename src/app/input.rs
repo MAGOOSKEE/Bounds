@@ -757,6 +757,7 @@ pub(crate) fn redraw_if_graphics_lost() {
     if !use_comp() || !comp::lost() {
         return;
     }
+    border::deco_redraw_all();
     if !comp::reset() {
         return; // no device to be had yet: the next look tries again
     }
@@ -1075,7 +1076,8 @@ pub(crate) fn new_tab(hwnd: HWND) {
         let id = a.next_id;
         a.next_id += 1;
         for m in members(a, group) {
-            a.data[m].tab = group;
+            // (The first bound of a group has no group number: that is how it is found again at the next start.)
+            a.data[m].tab = if a.data[m].id == group { 0 } else { group };
         }
         let mut d = BoundData::new(id, "New tab", leader.x, leader.y);
         d.w = leader.w;
@@ -1110,7 +1112,7 @@ pub(crate) fn tear_off(hwnd: HWND, tab: usize) {
         let rest: Vec<usize> = mem.iter().cloned().filter(|m| a.data[*m].id != id).collect();
         let new_leader = a.data[rest[0]].id;
         for m in &rest {
-            a.data[*m].tab = if rest.len() == 1 { 0 } else { new_leader };
+            a.data[*m].tab = if a.data[*m].id == new_leader { 0 } else { new_leader };
         }
         a.wins[wi].group = new_leader;
         if a.wins[wi].active == id {

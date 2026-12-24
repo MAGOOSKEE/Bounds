@@ -825,6 +825,20 @@ pub fn load_bitmap_alpha(path: &Path) -> Option<(HBITMAP, i32, i32)> {
     load_with(path, &GUID_WICPixelFormat32bppPBGRA)
 }
 
+/// A picture's pixels with their transparency (premultiplied BGRA).
+pub fn load_pixels(path: &Path) -> Option<crate::frame::Pic> {
+    let (bmp, w, h) = load_bitmap_alpha(path)?;
+    let mut px = vec![0u32; (w * h) as usize];
+    unsafe {
+        let dc = GetDC(None);
+        let mut bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+        let rows = GetDIBits(dc, bmp, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        let _ = DeleteObject(bmp.into());
+        (rows == h).then_some(crate::frame::Pic { px, w, h })
+    }
+}
+
 fn load_with(path: &Path, format: &windows::core::GUID) -> Option<(HBITMAP, i32, i32)> {
     let f = factory()?;
     let wp: Vec<u16> = path.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();

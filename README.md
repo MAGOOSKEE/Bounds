@@ -4,17 +4,21 @@
 
 **Group your desktop icons into bounds, show any folder on the desktop, and make it all look the way you like.**
 
+<a href="https://apps.microsoft.com/detail/9P6X27P7QH4D?referrer=appbadge&amp;mode=full"><picture><source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/en-us%20light.svg"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Download Bounds from the Microsoft Store"></picture></a>
+
 [![Latest release](https://img.shields.io/github/v/release/MAGOOSKEE/bounds?label=release&color=e0793f)](https://github.com/MAGOOSKEE/bounds/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/MAGOOSKEE/bounds/total?color=e0793f)](https://github.com/MAGOOSKEE/bounds/releases)
 [![Release build](https://github.com/MAGOOSKEE/bounds/actions/workflows/release.yml/badge.svg)](https://github.com/MAGOOSKEE/bounds/actions/workflows/release.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-e0793f)](#download)
 [![Size](https://img.shields.io/badge/running%20size-about%201%20MB-e0793f)](#light-by-design)
-[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL%203.0-lightgrey)](LICENSE)
 
-[Download](https://github.com/MAGOOSKEE/bounds/releases/latest) ·
+[GitHub download](https://github.com/MAGOOSKEE/bounds/releases/latest) ·
 [See it](#see-it) ·
 [A look around](#a-look-around) ·
 [Features](#features) ·
+[Wiki](https://magooskee.github.io/Bounds/wiki/) ·
+[Theming guide](https://magooskee.github.io/Bounds/wiki/theming.html) ·
 [What's new](CHANGELOG.md)
 
 <img src="assets/demos/welcome.gif" width="100%" alt="A bound being drawn on the desktop and named Bounds, with Welcome! in the middle.">
@@ -23,29 +27,45 @@
 
 - **Draw a bound, drop icons in.** Only the icons you put in a bound leave the desktop; everything else stays where it was.
 - **Make it yours.** Themes, one-colour looks, see-through backgrounds, fonts and pictures.
-- **Free for non-commercial use.** No account, no cloud, no telemetry.
+- **Free for all use.** At home and at work, and open source. No account, no cloud, no telemetry.
 
 ## See it
 
 <table>
   <tr>
     <td width="50%"><img src="assets/demos/create.gif" alt="Dragging across the desktop, choosing Create Bound Here and naming it."></td>
-    <td width="50%"><img src="assets/demos/fill.gif" alt="Dragging icons from the desktop into a bound."></td>
+    <td width="50%"><img src="assets/demos/fill.gif" alt="Dragging three icons from the desktop into a bound."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Draw a bound</b>: drag, pick Create Bound Here, name it</sub></td>
     <td align="center"><sub><b>Fill it</b>: drag icons in, drag them back out</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/rollup.gif" alt="A bound rolling up into its title bar and opening on hover."></td>
-    <td><img src="assets/demos/tabs.gif" alt="One bound dropped on another, becoming tabs."></td>
+    <td><img src="assets/demos/gather.gif" alt="Selecting six scattered icons and making a bound of them."></td>
+    <td><img src="assets/demos/sort.gif" alt="New files on the desktop going into the bounds for pictures, documents, music and folders."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Gather icons</b>: select them, and a bound takes them in</sub></td>
+    <td align="center"><sub><b>Sort by type</b>: new files find their own bound</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/rollup.gif" alt="A bound rolling up into its title bar and opening when the pointer comes."></td>
+    <td><img src="assets/demos/tabs.gif" alt="Two bounds dropped on a third, becoming tabs."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Roll up</b>: fold into the title bar, peek on hover</sub></td>
     <td align="center"><sub><b>Tabs</b>: drop one bound on another</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/portal.gif" alt="A folder link opening a folder in place."></td>
+    <td><img src="assets/demos/dock.gif" alt="A bound with a night skyline put down on the taskbar, rolling itself up and opening when the pointer comes."></td>
+    <td><img src="assets/demos/dropdown.gif" alt="A bound with fairy lights put against the top of the screen, rolling up and dropping down."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Taskbar</b>: a bound put on it rolls up by itself</sub></td>
+    <td align="center"><sub><b>Top of the screen</b>: rolls up, drops down, name at the bottom</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/portal.gif" alt="A folder link opening folders in place."></td>
     <td><img src="assets/demos/snap.gif" alt="A bound snapping next to another, keeping the gap."></td>
   </tr>
   <tr>
@@ -53,12 +73,28 @@
     <td align="center"><sub><b>Snapping</b>: lines up and keeps your gap</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show the bounds."></td>
-    <td><img src="assets/demos/textures.gif" alt="A bound switching between the Garden and Burnout themes."></td>
+    <td><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide everything on it and to bring it back."></td>
+    <td><img src="assets/demos/layouts.gif" alt="Bounds moved about, and put back where they were by restoring a saved layout."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Hide</b>: double-click the desktop to clear it</sub></td>
-    <td align="center"><sub><b>Decorative tops</b>: a hedge, a burnout, or your own</sub></td>
+    <td align="center"><sub><b>Layouts</b>: save how things are, and get it back</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/decor.gif" alt="One bound going through the Castle, Cat Nap, Night City, Candy Cane, Campfire, Coral Reef, Bookshelf and Cherry Blossom themes."></td>
+    <td><img src="assets/demos/fit.gif" alt="A bound with a castle around it being resized; the towers keep their shape."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Decorative themes</b>: 21 of them, or draw your own</sub></td>
+    <td align="center"><sub><b>Picture borders</b>: fit a bound of any size</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/themes.gif" alt="One bound going through the Dark, Glass, Light, Sunset, Midnight and Paper themes."></td>
+    <td><img src="assets/demos/colours.gif" alt="One bound changing its whole look as a single colour is picked."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Plain themes</b>: a library you can add to</sub></td>
+    <td align="center"><sub><b>One colour</b>: pick it, the whole look follows</sub></td>
   </tr>
   <tr>
     <td><img src="assets/demos/tab-styles.gif" alt="One tabbed bound switching between the Rounded, Segmented, Flat and Menu Only tab styles."></td>
@@ -69,32 +105,19 @@
     <td align="center"><sub><b>Title bars</b>: always, on mouseover, or never</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/colours.gif" alt="One bound changing its whole look as a single colour is picked."></td>
     <td><img src="assets/demos/resize.gif" alt="Resizing a bound by a corner and a side, with its size in icon cells beside the pointer."></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>One colour</b>: pick it, the whole look follows</sub></td>
-    <td align="center"><sub><b>Resize in cells</b>: any size, snapping to whole cells, shown as you drag</sub></td>
-  </tr>
-  <tr>
-    <td><img src="assets/demos/dock.gif" alt="A bound put down on the taskbar rolls itself up and opens upwards when the pointer comes."></td>
-    <td><img src="docs/images/restore-dialog.png" alt="The dialog that asks before restoring a layout, with a choice to save the current setup first."></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Taskbar</b>: a bound put on it rolls up by itself</sub></td>
-    <td align="center"><sub><b>Snapshots</b>: restoring asks first, and can save what you have</sub></td>
-  </tr>
-  <tr>
-    <td><img src="assets/demos/dropdown.gif" alt="A bound put against the top of the screen rolling up, then dropping down with its label at the bottom."></td>
     <td><img src="docs/images/simple-editor.png" alt="The Simple Theme Editor: swatches, hue, saturation, brightness and opacity sliders, and a live preview."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Top of the screen</b>: rolls up, drops down, label at the bottom</sub></td>
+    <td align="center"><sub><b>Resize in cells</b>: any size, snapping to whole cells, shown as you drag</sub></td>
     <td align="center"><sub><b>Simple Theme Editor</b>: one colour makes the whole look</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/themes-night.webp" alt="Six bounds in the Castle, Campfire, Night City, Fairy Lights, Blueprint and Candy Cane themes." width="100%"></td>
   </tr>
 </table>
 
-<sub>Recorded from a real desktop by [`scripts/record_demos.py`](scripts/record_demos.py), which also makes the pictures below.</sub>
+<sub>Filmed on a real Windows 11 desktop by [`scripts/record_demos.py`](scripts/record_demos.py).</sub>
 
 ## A look around
 
@@ -121,10 +144,11 @@
 
 | Get | What it is |
 |---|---|
+| [**Microsoft Store**](https://apps.microsoft.com/detail/9P6X27P7QH4D) | No SmartScreen warning, and the Store keeps it up to date. It cannot add **Configure Bounds** to the desktop menu. |
 | [**`Bounds-…-setup.exe`**](https://github.com/MAGOOSKEE/bounds/releases/latest) | The setup program: installs Bounds, can start it with Windows and adds **Configure Bounds** to the desktop menu. |
 | [`bounds.exe` + `bounds-settings.exe`](https://github.com/MAGOOSKEE/bounds/releases/latest) | The two programs on their own. Keep them in the same folder. |
 
-Windows 10 and 11. Not signed yet: if SmartScreen asks, choose **More info**, then **Run anyway**.
+Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an ARM processor (such as Snapdragon) and `x86` for 32-bit Windows; the Microsoft Store picks the right one by itself. The GitHub downloads are not signed yet: if SmartScreen asks, choose **More info**, then **Run anyway**.
 
 ## Features
 
@@ -151,12 +175,12 @@ Windows 10 and 11. Not signed yet: if SmartScreen asks, choose **More info**, th
 <details>
 <summary><b>Look and feel</b></summary>
 
-- A library of themes, built in and your own, with a visual editor for colours, fonts, outlines, gradients and pictures.
+- 33 themes, 21 of them with a drawn border, and a visual editor for your own: colours, fonts, outlines, gradients and pictures.
 - Pick one colour in the Simple Theme Editor (sliders or a graphical picker, with opacity) and the whole look follows it.
 - Choose how tabs look and when title bars show.
 - Menus that follow Windows' dark mode.
 - See-through backgrounds while icons and names stay solid.
-- Decorative tops: a picture along the top of a bound that can hang over its edges.
+- Picture borders that go all the way round a bound, or only along the top, and stick out of it. Any PNG with a see-through middle will do.
 
 </details>
 
@@ -211,18 +235,23 @@ program in the install folder (also on the Start menu).
 cargo build --release            # target\release\bounds.exe and bounds-settings.exe
 cargo test --release
 .\scripts\build_installer.ps1    # needs Inno Setup 6; writes dist\Bounds-<version>-windows-x86_64-setup.exe
+.\scripts\build_installer.ps1 -Arch arm64 -Programs <folder>   # the same for programs built with --target aarch64-pc-windows-msvc (x86: i686-pc-windows-msvc)
 .\scripts\build_msix.ps1 -TestSign   # Microsoft Store package (MSIX); see the top of the script for the Store identity
 .\scripts\build_site.ps1           # the website in site\, assembled into dist\site
-python scripts\record_demos.py target\release\bounds.exe   # re-record the demonstration GIFs
+python scripts\record_demos.py target\release\bounds.exe   # film the demonstration GIFs again (in a virtual machine: it uses the mouse and the desktop)
 ```
 
 To release, add the version's notes to [CHANGELOG.md](CHANGELOG.md) and push a tag such as `v0.2.0`: the `release`
-workflow tests, builds the programs and the setup program, and publishes them with those notes.
+workflow tests, builds the programs and the setup programs for x64, ARM64 and 32-bit Windows, and publishes them with those
+notes. Started by hand, it builds the same files without publishing them.
 
 </details>
 
 ## Licence
 
-[PolyForm Noncommercial License 1.0.0](LICENSE): free for any non-commercial use. Third-party components are listed
-in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); the icons are Google Material Symbols (Apache-2.0) and the
-interface font is Lexend (SIL Open Font License).
+Copyright (C) 2026 MAGOOSKEE. Bounds is free software under the [GNU General Public License 3.0](LICENSE): use it for
+anything, change it and share it. If you pass on a changed version, pass on its source under the same licence. It comes
+without any warranty. Versions up to 0.3.1 were released under the PolyForm Noncommercial License 1.0.0.
+
+Third-party components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); the icons are Google Material
+Symbols (Apache-2.0) and the interface font is Lexend (SIL Open Font License).

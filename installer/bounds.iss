@@ -8,6 +8,16 @@
   #error StageDir is not set: build with scripts\build_installer.ps1
 #endif
 
+; Which Windows this setup is for: x64 (also runs on ARM), arm64 or x86 (32-bit Windows only).
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#if Arch == "x64"
+  #define ArchName "x86_64"
+#else
+  #define ArchName Arch
+#endif
+
 [Setup]
 ; Never change AppId: it is how an update finds the installed copy.
 AppId={{B0D4E5A2-6C1F-4B7E-9A38-5D2C71E0F4A6}
@@ -19,8 +29,15 @@ VersionInfoVersion={#AppVersion}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Bounds
 DisableProgramGroupPage=yes
+#if Arch == "x64"
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#elif Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x86os
+#endif
 MinVersion=10.0
 ; The single-instance mutex in src\main.rs: Setup asks to close a running Bounds first.
 AppMutex=Local\Bounds.SingleInstance
@@ -28,7 +45,7 @@ LicenseFile={#StageDir}\LICENSE
 SetupIconFile={#StageDir}\bounds.ico
 UninstallDisplayIcon={app}\bounds.exe
 OutputDir=..\dist
-OutputBaseFilename=Bounds-{#AppVersion}-windows-x86_64-setup
+OutputBaseFilename=Bounds-{#AppVersion}-windows-{#ArchName}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
