@@ -1,6 +1,7 @@
 //! Custom widgets on the desktop: running their scripts when it is time to, drawing what they ask for, and getting
 //! in the background what the user has allowed them. What a script may do at all is decided in `script.rs`.
 use super::*;
+use bounds_core::integration::path_for_others;
 use bounds_core::script::{self, Answers, Color, Fault, Header, Kind, Machine, Memory, Moment, Shape, Stage, Value, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
@@ -750,8 +751,8 @@ pub(crate) fn clicked(hwnd: HWND, x: i32, y: i32) {
     invalidate(hwnd);
     for what in opens {
         log("a widget opens something after a click");
-        let w = wide(&script::to_open(&what).unwrap_or_default());
-        let dir = wide(&script::folder().to_string_lossy());
+        let w = wide(&path_for_others(script::to_open(&what).unwrap_or_default().as_ref()).to_string_lossy());
+        let dir = wide(&path_for_others(&script::folder()).to_string_lossy());
         // (Windows answers with 32 or less if it did not work.)
         if unsafe { ShellExecuteW(None, w!("open"), PCWSTR(w.as_ptr()), PCWSTR::null(), PCWSTR(dir.as_ptr()), SW_SHOWNORMAL) }.0 as usize <= 32 {
             message_box(&format!("Windows could not open this for the widget:\n\n{what}"), "Bounds", MB_OK | MB_ICONWARNING);
@@ -855,7 +856,7 @@ pub(crate) fn menu_chosen(widget: &str, id: usize) {
 
 /// (In Notepad: on many PCs a `.lua` file has no program, and on some it would be run.)
 fn edit(file: &str) {
-    let p = wide(&format!("\"{}\"", script::folder().join(format!("{file}.lua")).display()));
+    let p = wide(&format!("\"{}\"", path_for_others(&script::folder().join(format!("{file}.lua"))).display()));
     unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), PCWSTR(p.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL) };
 }
 

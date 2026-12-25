@@ -757,7 +757,7 @@ fn diagnose() {
     let text = out.join("\r\n");
     let _ = std::fs::write(&path, &text);
     // Show it in Notepad (no dialog of our own).
-    let _ = std::process::Command::new("notepad.exe").arg(&path).spawn();
+    let _ = std::process::Command::new("notepad.exe").arg(bounds_core::integration::path_for_others(&path)).spawn();
 }
 
 fn decide_renderer(parent: HWND) {

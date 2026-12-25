@@ -1,6 +1,6 @@
 //! Windows integration switches that live in the registry (current user only).
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -27,6 +27,27 @@ pub fn is_packaged() -> bool {
         // ERROR_INSUFFICIENT_BUFFER (122) when there is a package; APPMODEL_ERROR_NO_PACKAGE (15700) when not.
         unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) == 122 }
     })
+}
+
+/// Where other programs find one of Bounds' own files or folders. Windows keeps what a packaged app makes in
+/// `%APPDATA%` in a private folder of that app; only the app itself sees it under the usual path.
+pub fn path_for_others(p: &Path) -> PathBuf {
+    let ours = std::env::var_os("APPDATA").is_some_and(|a| p.starts_with(a));
+    if !is_packaged() || !ours {
+        return p.to_path_buf();
+    }
+    // (An open file knows where it really lies.)
+    std::fs::canonicalize(p).map_or_else(|_| p.to_path_buf(), |real| plain(&real))
+}
+
+/// A path without the `\\?\` Windows puts in front, which Explorer and Notepad cannot read.
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match (s.strip_prefix(r"\\?\UNC\"), s.strip_prefix(r"\\?\")) {
+        (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
+        (_, Some(rest)) => PathBuf::from(rest),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// The packaged build's start-up task (declared in the package manifest). Windows only lets the package's main
@@ -332,6 +353,15 @@ pub fn set_desktop_shortcut(on: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_programs_get_paths_they_can_read() {
+        assert_eq!(plain(Path::new(r"\\?\C:\Users\A\Bounds")), Path::new(r"C:\Users\A\Bounds"));
+        assert_eq!(plain(Path::new(r"\\?\UNC\server\home\Bounds")), Path::new(r"\\server\home\Bounds"));
+        assert_eq!(plain(Path::new(r"C:\Bounds")), Path::new(r"C:\Bounds"));
+        // The installed version has no private folder.
+        assert_eq!(path_for_others(&crate::model::data_dir()), crate::model::data_dir());
+    }
 
     #[test]
     fn install_folders_match_whatever_the_case_or_trailing_slash() {

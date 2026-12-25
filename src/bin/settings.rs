@@ -921,7 +921,7 @@ fn main() {
     ui.set_desktop_menu(integration::desktop_entry());
     ui.set_desktop_menu_possible(integration::desktop_entry_possible());
     ui.set_desktop_shortcut(integration::desktop_shortcut());
-    ui.set_data_dir(model::data_dir().display().to_string().into());
+    ui.set_data_dir(bounds_core::integration::path_for_others(&model::data_dir()).display().to_string().into());
     ui.set_store_build(update::store_managed());
     ui.set_update_status("Not checked yet.".into());
 
@@ -1738,7 +1738,7 @@ fn main() {
     ui.on_open_diagnostics(|| {
         let d = model::data_dir().join("diagnostics");
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::process::Command::new("explorer.exe").arg(d).spawn();
+        let _ = std::process::Command::new("explorer.exe").arg(bounds_core::integration::path_for_others(&d)).spawn();
     });
     {
         let weak = ui.as_weak();
@@ -1754,7 +1754,7 @@ fn main() {
     }
     ui.on_open_url(|u| open_url(&u));
     ui.on_open_folder(|| {
-        let _ = std::process::Command::new("explorer").arg(model::data_dir()).spawn();
+        let _ = std::process::Command::new("explorer").arg(bounds_core::integration::path_for_others(&model::data_dir())).spawn();
     });
     // Keep the lists current while the window is open.
     let last: Rc<RefCell<(String, Vec<(String, String)>)>> = Rc::new(RefCell::new((String::new(), vec![])));

@@ -23,6 +23,7 @@ them after an update. Keep each item to one plain sentence.
 - The settings program is a fifth smaller.
 - “Configure Bounds” brings the settings in front of other windows.
 - Tabs with short names leave their spare room to tabs with long ones, so fewer names are cut short.
+- Fixed: in the Microsoft Store version, the buttons that open a folder of Bounds did not find it.
 - Fixed: with display scaling above 100%, a restored layout made the bounds too big. Layouts you saved before come back right as well.
 - Fixed: with any tab style but Rounded, hidden title bars came back after a restart.
 - Fixed: some names were cut short although there was room for them, mostly on narrow bounds.

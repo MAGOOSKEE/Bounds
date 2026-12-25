@@ -397,7 +397,7 @@ pub(crate) fn on_display_change_inner() {
 }
 
 pub(crate) fn open_path(p: &std::path::Path) {
-    let wp = wide(&p.to_string_lossy());
+    let wp = wide(&bounds_core::integration::path_for_others(p).to_string_lossy());
     unsafe {
         ShellExecuteW(None, w!("open"), PCWSTR(wp.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
     }

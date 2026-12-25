@@ -31,7 +31,7 @@
 <li><b>Start-up entry.</b> If you choose to start Bounds when you sign in, a start-up entry is created for your Windows account (in the Store version, Windows' own start-up setting). You can turn it off in the app's settings or in Windows.</li>
 <li><b>Troubleshooting files.</b> If Bounds stops on an internal error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>. If you turn on diagnostics in the settings it also writes log files to <code>%APPDATA%\Bounds\diagnostics</code>. These stay on your computer and are never uploaded.</li>
 </ul>
-<p>You can delete all of this by uninstalling Bounds and deleting the <code>%APPDATA%\Bounds</code> folder.</p>
+<p>You can delete all of this by uninstalling Bounds and deleting the <code>%APPDATA%\Bounds</code> folder. If Bounds came from the Microsoft Store, Windows keeps that folder in a private place for the app and deletes it when you uninstall.</p>
 
 <h2>Contact with the internet</h2>
 <p>On its own, Bounds contacts only GitHub (github.com and api.github.com, run by GitHub, Inc.), in the first two cases below. The third happens only if you add such a widget and allow it. Bounds uses the <code>curl.exe</code> tool that comes with Windows for all of them.</p>
