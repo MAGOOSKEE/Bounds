@@ -54,6 +54,8 @@ pub(crate) fn target_bound(hwnd: HWND, pt: &POINTL) -> Option<u32> {
 impl IDropTarget_Impl for BoundDrop_Impl {
     fn DragEnter(&self, _data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
         unsafe { *effect = if on_widget(self.hwnd, pt) { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
+        DRAG_OVER.store(self.hwnd.0 as isize, Ordering::Relaxed);
+        hover_watch(); // a rolled-up one opens
         Ok(())
     }
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
@@ -65,10 +67,12 @@ impl IDropTarget_Impl for BoundDrop_Impl {
         Ok(())
     }
     fn DragLeave(&self) -> windows::core::Result<()> {
+        DRAG_OVER.store(0, Ordering::Relaxed);
         set_drop_marker(self.hwnd, None);
         Ok(())
     }
     fn Drop(&self, data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        DRAG_OVER.store(0, Ordering::Relaxed);
         set_drop_marker(self.hwnd, None);
         if drag_from_here(self.hwnd) {
             if let Some(at) = insert_index(self.hwnd, pt) {

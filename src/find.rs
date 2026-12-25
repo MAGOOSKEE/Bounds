@@ -48,7 +48,7 @@ const PLACES: &[Place] = &[
     at(8, "Sort by", "Features, Folder links", "order newest first name type size largest date arrange"),
     at(9, "Hide the desktop", "Features, Hide", "double-click icons show quick ctrl alt h hotkey shortcut"),
     at(10, "Rollup", "Features", "roll fold collapse title bar taskbar speed animation"),
-    at(10, "Open rolled-up bounds under the pointer", "Features, Rollup", "hover peek mouse"),
+    at(10, "Open rolled-up bounds", "Features, Rollup", "hover peek mouse pointer click pause delay under"),
     at(11, "Tabs", "Features", "stack group combine merge switch"),
     at(11, "Switch tabs by pointing", "Features, Tabs", "hover mouse"),
     at(3, "Check for updates", "Updates", "version new download install automatic"),

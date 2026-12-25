@@ -10,7 +10,9 @@ pub struct Settings {
     pub auto_update: bool,
     pub update_repo: String,
     pub snap: bool,
-    pub reveal_hover: bool,
+    /// When a rolled-up bound opens for a look inside: 0 as soon as the pointer is on its title bar, 1 when it has
+    /// stayed there for a moment, 2 on a click, 3 never (only unrolled for good).
+    pub open_on: u32,
     /// Double-click an empty part of the desktop to hide or show everything.
     pub dblclick_hide: bool,
     /// The "Where did your Bounds go?" note has been shown.
@@ -69,7 +71,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0, sort_rules: String::new(), favourites: String::new(), links: true }
+        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, open_on: 0, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0, sort_rules: String::new(), favourites: String::new(), links: true }
     }
 }
 
@@ -100,7 +102,9 @@ pub fn parse(t: &str) -> Settings {
             "auto_update" => s.auto_update = b(),
             "update_repo" => s.update_repo = v.to_string(),
             "snap" => s.snap = b(),
-            "reveal_hover" => s.reveal_hover = b(),
+            // (Up to 0.4.1 there was only on and off. It comes before the newer line.)
+            "reveal_hover" => s.open_on = if b() { 0 } else { 3 },
+            "open_on" => s.open_on = v.parse::<u32>().unwrap_or(0).min(3),
             "dblclick_hide" => s.dblclick_hide = b(),
             "intro_shown" => s.intro_shown = b(),
             "roll_ms" => s.roll_ms = v.parse::<u32>().unwrap_or(400).clamp(40, 2000),
@@ -132,8 +136,8 @@ pub fn save(s: &Settings) {
 
 pub fn to_text(s: &Settings) -> String {
     format!(
-        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\nfavourites={}\nlinks={}\n",
-        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules, s.favourites, s.links as i32
+        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\nopen_on={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\nfavourites={}\nlinks={}\n",
+        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, (s.open_on != 3) as i32, s.open_on, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules, s.favourites, s.links as i32
     )
 }
 
@@ -167,6 +171,14 @@ mod tests {
         }
         assert_eq!(s.favourites, "dark,hedge");
         assert!(s.is_favourite("hedge") && !s.is_favourite("castle") && !s.is_favourite("dar"));
+    }
+
+    #[test]
+    fn how_rolled_up_bounds_open_is_kept_from_older_versions() {
+        assert_eq!((parse("reveal_hover=0\n").open_on, parse("reveal_hover=1\n").open_on, parse("").open_on), (3, 0, 0));
+        for n in 0..4 {
+            assert_eq!(parse(&to_text(&Settings { open_on: n, ..Default::default() })).open_on, n);
+        }
     }
 
     #[test]

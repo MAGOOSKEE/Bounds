@@ -295,7 +295,12 @@ pub(crate) fn band_end(to: POINT) {
 }
 
 pub(crate) static SNAP: AtomicBool = AtomicBool::new(true);
-pub(crate) static REVEAL_HOVER: AtomicBool = AtomicBool::new(true);
+/// When a rolled-up bound opens (`Settings::open_on`).
+pub(crate) static OPEN_ON: AtomicU32 = AtomicU32::new(0);
+/// How long the pointer stays on a title bar before the bound opens, where it is to wait for a moment.
+const PAUSE_MS: u64 = 350;
+/// The bound that something is being dragged over (0: none).
+pub(crate) static DRAG_OVER: AtomicIsize = AtomicIsize::new(0);
 pub(crate) static DIAG: AtomicBool = AtomicBool::new(false);
 pub(crate) static HIDE_MODE: AtomicU32 = AtomicU32::new(0);
 /// How tabs look: 0 menu only, 1 flat, 2 segmented, 3 rounded.
@@ -433,7 +438,7 @@ pub(crate) fn apply_settings() {
     AUTOSAVE.store(st.autosave, Ordering::Relaxed);
     DBLHIDE.store(st.dblclick_hide, Ordering::Relaxed);
     SNAP.store(st.snap, Ordering::Relaxed);
-    REVEAL_HOVER.store(st.reveal_hover, Ordering::Relaxed);
+    OPEN_ON.store(st.open_on, Ordering::Relaxed);
     ROLL_MS.store(st.roll_ms, Ordering::Relaxed);
     DIAG.store(st.diagnostics, Ordering::Relaxed);
     HIDE_MODE.store(st.hide_mode, Ordering::Relaxed);
@@ -509,6 +514,7 @@ pub(crate) fn hover_tick() {
     // movement of the mouse over a bound starts it again.
     let busy = MODAL.with(|m| m.get()) > 0
         || DEMO_CURSOR.lock().map(|d| d.is_some()).unwrap_or(false)
+        || DRAG_OVER.load(Ordering::Relaxed) != 0
         || app(|a| a.wins.iter().any(|w| w.hover_win || w.no_reveal || w.reveal != 0.0 || w.reveal_to != 0.0 || w.drag.is_some())).unwrap_or(true);
     if !busy {
         HOVER_ON.store(false, Ordering::Relaxed);
@@ -527,7 +533,7 @@ pub(crate) fn hover_poll() {
         a.wins
             .iter()
             .filter(|w| a.data.iter().any(|d| d.id == w.group && d.rolled))
-            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.edit.is_some() || w.drag.is_some() || keys::on(w.hwnd)))
+            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.over_since, w.edit.is_some() || w.drag.is_some() || keys::on(w.hwnd)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
@@ -536,7 +542,7 @@ pub(crate) fn hover_poll() {
     }
     let c = cursor_pos();
     let under = unsafe { WindowFromPoint(c) };
-    for (h, to, no_reveal, busy) in items {
+    for (h, to, no_reveal, since, busy) in items {
         let mut r = RECT::default();
         unsafe {
             let _ = GetWindowRect(h, &mut r);
@@ -551,7 +557,22 @@ pub(crate) fn hover_poll() {
                 });
             }
             let strip = header96(h) * dpi_of(h) / 96;
-            if inside && c.y < r.top + strip && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) && (under == h || unsafe { IsChild(h, under).as_bool() }) {
+            let on_bar = inside && c.y < r.top + strip && !no_reveal && (under == h || unsafe { IsChild(h, under).as_bool() });
+            // (With a file in hand there is no clicking: then it opens after a moment.)
+            let wait = match OPEN_ON.load(Ordering::Relaxed) {
+                0 => Some(0),
+                1 => Some(PAUSE_MS),
+                2 if DRAG_OVER.load(Ordering::Relaxed) == h.0 as isize => Some(PAUSE_MS),
+                _ => None,
+            };
+            let now = now_ms();
+            let since = if !on_bar { 0 } else if since == 0 { now.max(1) } else { since };
+            app(|a| {
+                if let Some(wi) = win_index(a, h) {
+                    a.wins[wi].over_since = since;
+                }
+            });
+            if on_bar && wait.is_some_and(|w| now.saturating_sub(since) >= w) {
                 reveal_set(h, 1.0);
             }
         } else if !inside && !busy {

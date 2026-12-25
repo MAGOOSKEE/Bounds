@@ -314,7 +314,7 @@ fn theme_detail(t: &Theme) -> String {
 fn settings_to_ui(ui: &SettingsWindow, st: &settings::Settings) {
     ui.set_create_buttons(st.create_buttons as i32);
     ui.set_snap(st.snap);
-    ui.set_reveal_hover(st.reveal_hover);
+    ui.set_open_on(st.open_on as i32);
     ui.set_roll_ms(st.roll_ms as f32);
     ui.set_diagnostics(st.diagnostics);
     ui.set_hide_mode(st.hide_mode as i32);
@@ -1223,7 +1223,6 @@ fn main() {
                     integration::set_opens_links(v, &exe);
                 }
                 "snap" => { settings::update(|s| s.snap = v); }
-                "reveal_hover" => { settings::update(|s| s.reveal_hover = v); }
                 "dblclick_hide" => { settings::update(|s| s.dblclick_hide = v); }
                 "autosave" => { settings::update(|s| s.autosave = v); }
                 "diagnostics" => { settings::update(|s| s.diagnostics = v); }
@@ -1243,6 +1242,7 @@ fn main() {
             "create_buttons" => { settings::update(|s| s.create_buttons = v.clamp(1, 3) as u32); }
             "max_autosaves" => { settings::update(|s| s.max_autosaves = v.clamp(1, 365) as u32); }
             "roll_ms" => { settings::update(|s| s.roll_ms = v.clamp(40, 2000) as u32); }
+            "open_on" => { settings::update(|s| s.open_on = v.clamp(0, 3) as u32); }
             "hide_mode" => { settings::update(|s| s.hide_mode = v.clamp(0, 2) as u32); }
             "tab_style" => { settings::update(|s| s.tab_style = v.clamp(0, 3) as u32); }
             "titlebar" => { settings::update(|s| s.titlebar = v.clamp(0, 2) as u32); }

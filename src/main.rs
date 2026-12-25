@@ -479,6 +479,8 @@ struct Win {
     tick: u64,
     rest: RECT,
     no_reveal: bool,
+    /// Since when the pointer has been on its title bar while it is rolled up (0: it is not).
+    over_since: u64,
     /// While icons are dragged over their own bound: where they would go.
     drop_at: Option<usize>,
     seg_rects: RefCell<Vec<RECT>>,

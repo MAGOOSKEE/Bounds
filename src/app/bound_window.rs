@@ -29,6 +29,17 @@ pub(crate) fn note_of(hwnd: HWND) -> Option<u32> {
     .flatten()
 }
 
+/// Is this a rolled-up bound that is closed, and that a click on its title bar opens?
+fn opens_on_click(hwnd: HWND) -> bool {
+    OPEN_ON.load(Ordering::Relaxed) == 2
+        && app(|a| {
+            let w = &a.wins[win_index(a, hwnd)?];
+            Some(w.reveal_to == 0.0 && a.data.iter().any(|d| d.id == w.group && d.rolled))
+        })
+        .flatten()
+        .unwrap_or(false)
+}
+
 pub(crate) unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let t0 = std::time::Instant::now();
     let r = unsafe { bound_proc_inner(hwnd, msg, wp, lp) };
@@ -267,7 +278,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 })
                 .flatten();
                 if let Some((true, no_reveal, _)) = rolled_now {
-                    if y < s.l.title_h && !no_reveal && REVEAL_HOVER.load(Ordering::Relaxed) {
+                    if y < s.l.title_h && !no_reveal && OPEN_ON.load(Ordering::Relaxed) == 0 {
                         reveal_set(hwnd, 1.0);
                     }
                 }
@@ -468,6 +479,10 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     if s.locked && s.zone == 0 && y >= s.l.title_h {
                         return LRESULT(0);
                     }
+                    if s.locked && opens_on_click(hwnd) {
+                        reveal_set(hwnd, 1.0);
+                        return LRESULT(0);
+                    }
                     if y < s.l.title_h || s.zone != 0 {
                         if s.locked {
                             return LRESULT(0);
@@ -539,6 +554,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     }
                     check_dpi(hwnd);
                     save_all();
+                } else if msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) < head_px(hwnd) && opens_on_click(hwnd) {
+                    reveal_set(hwnd, 1.0);
                 } else if (d.mode == 0 || d.mode == PRESS) && !d.on_text && d.tab.is_none() && msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) >= head_px(hwnd) {
                     widgets::clicked(hwnd, lo(lp), int_y(hwnd, hi(lp)));
                 } else if d.on_text && msg == WM_LBUTTONUP {

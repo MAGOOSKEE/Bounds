@@ -158,7 +158,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> links;
     in-out property <bool> desktop-shortcut;
     in-out property <bool> snap: true;
-    in-out property <bool> reveal-hover: true;
+    in-out property <int> open-on;
     in-out property <float> roll-ms: 400;
     in-out property <bool> diagnostics;
     in-out property <bool> dblclick-hide: true;
@@ -862,7 +862,7 @@ export component SettingsWindow inherits Window {
                         Tips {
                             tips: [
                                 { lead: "Roll it up", rest: "Double-click the title bar, and again to unroll it. A locked bound stays as it is." },
-                                { lead: "Look inside", rest: "Point at the title. It closes again when you move away." },
+                                { lead: "Look inside", rest: root.open-on == 2 ? "Click the title. It closes again when you move away." : "Point at the title. It closes again when you move away." },
                                 { lead: "Put it on the taskbar", rest: "Move it to the bottom of the screen: it rolls itself up there and opens upwards." },
                                 { lead: "Or at the top of the screen", rest: "There it drops down, with its name at the bottom." },
                             ];
@@ -871,7 +871,11 @@ export component SettingsWindow inherits Window {
                     Group {
                         ToggleRow { label: "Double-click a title bar to roll up"; hint: "The title bar's menu does it too."; checked <=> root.dblclick-roll; toggled(v) => { root.setting-bool("dblclick_roll", v); } }
                         Divider { }
-                        ToggleRow { label: "Open rolled-up bounds under the pointer"; hint: "They slide open while you point at the title bar, and close when you leave."; checked <=> root.reveal-hover; toggled(v) => { root.setting-bool("reveal_hover", v); } }
+                        Row {
+                            label: "Open rolled-up bounds";
+                            hint: root.open-on == 3 ? "Only a double-click unrolls them." : "They close again when the pointer leaves.";
+                            Segment { label: "Open rolled-up bounds"; options: ["When pointed at", "After a pause", "On click", "Never"]; current: root.open-on; picked(i) => { root.open-on = i; root.setting-int("open_on", i); } }
+                        }
                         Divider { }
                         Rectangle {
                             VerticalLayout {
