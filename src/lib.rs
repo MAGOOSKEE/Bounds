@@ -11,6 +11,7 @@ pub mod link;
 pub mod look;
 pub mod model;
 pub mod notice;
+pub mod order;
 pub mod reel;
 pub mod scale;
 pub mod script;

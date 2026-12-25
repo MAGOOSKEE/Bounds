@@ -52,14 +52,31 @@ Done:
 - Bounds without a mouse: Ctrl+Alt+B from anywhere (with Shift where AltGr+B types a character), Tab, Ctrl+Tab, the menu key, typing a name, Backspace, Page Up and Down in a calendar, and a line round the bound that has the keyboard. A screen reader is told which bound it is.
 - Speed, measured in a virtual machine: the bounds show 0.14 s after the start (it was 0.6 s; just after signing in it still waits for the desktop to be complete). At rest Bounds uses 0.9 million processor cycles a second (it was 5.8), because it no longer looks for the pointer all the time. The settings open in under half a second.
 
-Next, in this order:
-- More tests.
-- Translations (waits for an answer: which languages, and who checks them).
+- Small previews of pictures, films and PDFs instead of a plain icon, made on a thread of their own. They follow Explorer's
+  setting for thumbnails and never make OneDrive download a file. (Eleven files in three folder links: under 1 MB more.)
+- A folder link has an order of its own: by name, the newest first, by type or the largest first. The icons of a bound can be
+  sorted the same ways, once. Names are in Explorer's order, with "Part 2" before "Part 10".
+
+Later:
+- Other languages, when there is someone who needs one and can proofread it.
 
 Not tried yet:
 - A PC that really goes to sleep.
 - The graphics card widget with a real card.
 - The look on an ARM64 PC.
 
-## Ideas
-To be written after the work above.
+## Proposals
+Ideas from what people ask for in tools like this one, the most wanted first. None is decided yet.
+
+1. **Bounds in front of your windows.** A shortcut brings all bounds up over whatever is open, slightly darkened behind
+   them; open something or press Esc and they are gone again. By far the most common wish, and the reason many people
+   do not use their desktop. Ctrl+Alt+B already goes to the bounds, but it has to put the windows away first.
+2. **Find anything on the desktop.** Start typing with a bound chosen and see the matches of all bounds and folder links,
+   not only those of this one.
+3. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
+4. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
+5. **More rules for sorting.** By words in the name and by age ("screenshots older than a week"), next to the type.
+6. **More widgets.** What is playing now, with pause and next; the next appointments from a calendar's private link; a
+   picture or a slideshow of a folder; the battery.
+7. **Icons in one colour.** All icons of a bound in the colour of its theme.
+8. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.

@@ -322,6 +322,16 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             widgets::wake();
             LRESULT(1)
         }
+        thumbs::WM_THUMBS => {
+            // (Several usually come in together: they are drawn in one go.)
+            unsafe { SetTimer(Some(hwnd), thumbs::T_THUMBS, 60, None) };
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == thumbs::T_THUMBS => {
+            unsafe { let _ = KillTimer(Some(hwnd), thumbs::T_THUMBS); }
+            thumbs::arrived();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == keys::T_GO => {
             unsafe { let _ = KillTimer(Some(hwnd), keys::T_GO); }
             keys::arrive();

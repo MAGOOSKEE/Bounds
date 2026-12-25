@@ -18,6 +18,8 @@ mod input;
 mod rename;
 #[path = "app/saved_layouts.rs"]
 mod saved_layouts;
+#[path = "app/thumbs.rs"]
+mod thumbs;
 #[path = "app/updating.rs"]
 mod updating;
 #[path = "app/commands.rs"]
@@ -81,6 +83,7 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use bounds_core::order::{arrange, Entry};
 use model::{data_dir, BoundData};
 
 use border::{deco_destroy, deco_follow, deco_update, deco_window};
@@ -208,12 +211,22 @@ struct Item {
     pidl: *mut ITEMIDLIST, // absolute
     icon: HICON,
     folder: bool,
+    /// When it was last changed (a number that grows with time) and how large it is; 0 for what is no file.
+    changed: u64,
+    size: u64,
+}
+
+/// One icon to be drawn: the shell's own, or a small picture of what is in the file.
+#[derive(Clone)]
+enum Picture {
+    Icon(isize),
+    Thumb(std::sync::Arc<Vec<u32>>),
 }
 
 impl Item {
     fn duplicate(&self) -> Item {
         unsafe {
-            Item { name: self.name.clone(), parse: self.parse.clone(), pidl: ILClone(self.pidl), icon: CopyIcon(self.icon).unwrap_or_default(), folder: self.folder }
+            Item { name: self.name.clone(), parse: self.parse.clone(), pidl: ILClone(self.pidl), icon: CopyIcon(self.icon).unwrap_or_default(), folder: self.folder, changed: self.changed, size: self.size }
         }
     }
     fn free(self) {
@@ -329,7 +342,15 @@ fn shell_icon(pidl: *const ITEMIDLIST, px: i32) -> HICON {
     }
 }
 
-fn make_item(abs: *mut ITEMIDLIST, px: i32) -> Item {
+/// When a file in this folder was last changed, and its size: the folder knows, so the disk is not asked again.
+fn found_as(folder: &IShellFolder, child: *const ITEMIDLIST) -> (u64, u64) {
+    let mut f = windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW::default();
+    let known = unsafe { SHGetDataFromIDListW(folder, child, SHGDFIL_FINDDATA, &mut f as *mut _ as *mut c_void, std::mem::size_of_val(&f) as i32) }.is_ok();
+    let whole = |high: u32, low: u32| (high as u64) << 32 | low as u64;
+    if known { (whole(f.ftLastWriteTime.dwHighDateTime, f.ftLastWriteTime.dwLowDateTime), whole(f.nFileSizeHigh, f.nFileSizeLow)) } else { (0, 0) }
+}
+
+fn make_item(abs: *mut ITEMIDLIST, px: i32, (changed, size): (u64, u64)) -> Item {
     unsafe {
         let mut sfi = SHFILEINFOW::default();
         SHGetFileInfoW(
@@ -341,7 +362,7 @@ fn make_item(abs: *mut ITEMIDLIST, px: i32) -> Item {
         );
         let name = sfi.szDisplayName; // copied out: the structure is packed on 32-bit Windows
         let n = name.iter().position(|&c| c == 0).unwrap_or(0);
-        Item { name: String::from_utf16_lossy(&name[..n]), parse: parsing_name(abs), pidl: abs, icon: shell_icon(abs, px), folder: sfi.dwAttributes & 0x2000_0000 != 0 }
+        Item { name: String::from_utf16_lossy(&name[..n]), parse: parsing_name(abs), pidl: abs, icon: shell_icon(abs, px), folder: sfi.dwAttributes & 0x2000_0000 != 0, changed, size }
     }
 }
 
@@ -366,6 +387,7 @@ fn enum_children(folder_abs: Option<*mut ITEMIDLIST>, px: i32) -> Vec<Item> {
             if en.Next(&mut ids, None) != S_OK {
                 break;
             }
+            let found = found_as(&folder, ids[0]);
             let abs = match folder_abs {
                 None => ids[0],
                 Some(p) => {
@@ -374,7 +396,7 @@ fn enum_children(folder_abs: Option<*mut ITEMIDLIST>, px: i32) -> Vec<Item> {
                     c
                 }
             };
-            items.push(make_item(abs, px));
+            items.push(make_item(abs, px, found));
         }
     }
     items
@@ -387,8 +409,13 @@ fn parse_path(path: &str) -> Option<*mut ITEMIDLIST> {
     (!pidl.is_null()).then_some(pidl)
 }
 
-fn sort_items(items: &mut [Item]) {
-    items.sort_by_key(|i| (!i.folder, i.name.to_lowercase()));
+impl Item {
+    /// What it is put in order by. (The ending comes from the file: Explorer may hide it in the name.)
+    fn entry(&self) -> Entry {
+        let file = self.parse.rsplit('\\').next().unwrap_or("");
+        let ending = if self.folder { "" } else { file.rsplit_once('.').map_or("", |n| n.1) };
+        Entry { folder: self.folder, name: self.name.clone(), ending: ending.into(), changed: self.changed, size: self.size }
+    }
 }
 
 // ---------------------------------------------------------------- runtime state
@@ -812,7 +839,7 @@ thread_local! {
     static BG_ONLY: Cell<bool> = const { Cell::new(false) };
     /// Icons to put on a bound's picture once its see-through background is worked out, so their
     /// soft edges and shadows keep their own transparency: (icon handle, x, y, size).
-    static ICON_JOBS: RefCell<Vec<(isize, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+    static ICON_JOBS: RefCell<Vec<(Picture, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
     /// Where item highlights (selection, hover) were drawn: they are solid, but the names on them still get their shadow.
     static HL_RECTS: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
     /// Icons whose names show in full, as Explorer does for the ones you have selected, and keeps
@@ -1231,9 +1258,14 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
             }
         }
         // Icons last, with their own transparency (their soft edges blend with what is behind the bound).
-        let jobs: Vec<(isize, i32, i32, i32)> = ICON_JOBS.with(|j| std::mem::take(&mut *j.borrow_mut()));
-        for (hi, ix, iy, size) in jobs {
-            let Some(px) = icon_pm(HICON(hi as *mut c_void), size) else { continue };
+        let jobs: Vec<(Picture, i32, i32, i32)> = ICON_JOBS.with(|j| std::mem::take(&mut *j.borrow_mut()));
+        for (picture, ix, iy, size) in jobs {
+            let icon = if let Picture::Icon(h) = picture { icon_pm(HICON(h as *mut c_void), size) } else { None };
+            let px: &[u32] = match (&picture, &icon) {
+                (Picture::Thumb(p), _) => p,
+                (_, Some(p)) => p,
+                _ => continue,
+            };
             for ry in 0..size {
                 let y = iy + ry;
                 if y < title_h || y >= h {
@@ -1728,7 +1760,7 @@ fn rebuild_win_items(a: &mut App, wi: usize) {
         }
     };
     if !a.data[di].portal.is_empty() {
-        sort_items(&mut items);
+        arrange(&mut items, a.data[di].order, Item::entry);
     }
     let kept: Vec<String> = a.wins[wi].sel.iter().filter_map(|&i| a.wins[wi].items.get(i).map(|it| it.parse.to_lowercase())).collect();
     let old = std::mem::replace(&mut a.wins[wi].items, items);
@@ -1742,6 +1774,7 @@ fn rebuild_win_items(a: &mut App, wi: usize) {
 
 /// Re-read the desktop and every bound, then make the native icons match.
 fn reload_all() {
+    thumbs::follow_explorer();
     let hwnds = app(|a| {
         let new_desk = {
             let mut v = enum_children(None, a.icon_px * a.max_dpi / 96);

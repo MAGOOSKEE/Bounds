@@ -1,5 +1,6 @@
 //! The tray and bound menus.
 use super::*;
+use bounds_core::order::{Order, ORDERS};
 
 // ---------------------------------------------------------------- menus
 
@@ -132,6 +133,20 @@ pub(crate) fn tab_menu(hwnd: HWND, tab: usize) {
 }
 
 /// The hamburger / title-bar menu for the active bound of a window.
+const ORDER_ID: i32 = 730;
+
+/// The ways to put icons in order, as a menu of their own. `now`: the one in use.
+fn order_menu(menu: HMENU, name: PCWSTR, now: Option<Order>) {
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
+    for (i, (order, _, label)) in ORDERS.iter().enumerate() {
+        let label = wide(label);
+        add(m, ORDER_ID as usize + i, PCWSTR(label.as_ptr()), now == Some(*order));
+    }
+    unsafe {
+        let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, name);
+    }
+}
+
 pub(crate) fn bound_menu(hwnd: HWND) {
     let info = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -216,6 +231,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         if portal {
             add(menu, 4, w!("Open folder in Explorer"), false);
             add(menu, 8, w!("Explore folders in this bound"), explore);
+            order_menu(menu, w!("Sort by"), app(|a| a.data.iter().find(|d| d.id == id).map(|d| d.order)).flatten());
         } else if widgets::kind(&widget) == "custom" {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             for (i, t) in custom::menu_lines(&widget) {
@@ -223,7 +239,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                 add(menu, i, PCWSTR(t.as_ptr()), false);
             }
         } else if widget.is_empty() {
-            add(menu, 5, w!("Sort icons by name"), false);
+            order_menu(menu, w!("Sort icons now"), None);
             if let Ok(kinds) = CreatePopupMenu() {
                 let on = sorting::kinds_of(id);
                 for (i, kind) in bounds_core::sort::KINDS.iter().enumerate() {
@@ -268,12 +284,18 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                 reload_all();
                 save_all();
             }
-            5 => {
+            c if (ORDER_ID..ORDER_ID + ORDERS.len() as i32).contains(&c) => {
+                let order = ORDERS[(c - ORDER_ID) as usize].0;
                 app(|a| {
-                    let names: Vec<(String, String)> = a.desk.iter().map(|i| (i.parse.clone(), i.name.to_lowercase())).collect();
-                    if let Some(d) = a.data.iter_mut().find(|d| d.id == id) {
-                        d.items.sort_by_key(|p| names.iter().find(|(q, _)| q.eq_ignore_ascii_case(p)).map(|(_, n)| n.clone()).unwrap_or_default());
+                    let App { desk, data, .. } = a;
+                    let d = data.iter_mut().find(|d| d.id == id)?;
+                    if d.portal.is_empty() {
+                        // Once, now: after it the icons stay where they are put.
+                        arrange(&mut d.items, order, |p| desk.iter().find(|i| i.parse.eq_ignore_ascii_case(p)).map(|i| i.entry()).unwrap_or_default());
+                    } else {
+                        d.order = order;
                     }
+                    Some(())
                 });
                 reload_all();
                 save_all();

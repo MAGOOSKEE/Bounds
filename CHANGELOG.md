@@ -27,6 +27,9 @@ them after an update. Keep each item to one plain sentence.
 - Icons are sharp at every display scaling.
 - Bounds gives back the memory its drawing needed for a moment: about a third less with many bounds.
 - The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
+- Pictures, films and PDFs show a small preview instead of a plain icon, as they do in Explorer.
+- A folder link can show the newest files first, or sort by type or size: right-click its title bar and choose Sort by.
+- Names are sorted as in Explorer, with “Part 2” before “Part 10”.
 - Use your bounds without a mouse: Ctrl+Alt+B shows the desktop and goes to them, Tab goes to the next one, and a line shows where you are.
 - With the keyboard: Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.
 - The list of widgets in the Create menu shows as many as fit on the screen, and More leads to the rest.

@@ -744,7 +744,11 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 }
                 let ix = r.left + (l.cw - l.icon) / 2;
                 let iy = r.top + (l.s * 4 / 96);
-                ICON_JOBS.with(|j| j.borrow_mut().push((it.icon.0 as isize, ix, iy, l.icon)));
+                let picture = match thumbs::get(&it.parse, it.changed.wrapping_mul(31).wrapping_add(it.size), l.icon) {
+                    Some(p) => Picture::Thumb(p),
+                    None => Picture::Icon(it.icon.0 as isize),
+                };
+                ICON_JOBS.with(|j| j.borrow_mut().push((picture, ix, iy, l.icon)));
                 let editing = matches!(w.edit, Some((_, EditKind::Item(k))) if k == i);
                 if !editing && !expanded.contains(&it.name) {
                     let avail = (r.right - r.left - 4).max(10);

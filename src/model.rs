@@ -1,6 +1,8 @@
 //! Bound data and its on-disk form (`%APPDATA%\Bounds\bounds.ini`).
 use std::path::PathBuf;
 
+use crate::order::Order;
+
 #[derive(Clone, Debug)]
 pub struct BoundData {
     pub id: u32,
@@ -30,6 +32,8 @@ pub struct BoundData {
     /// The widget it shows instead of icons: one of `WIDGETS`, for a note with the name of its file after it
     /// (empty for a normal bound).
     pub widget: String,
+    /// In which order a folder link shows what is in its folder. (In a normal bound the icons stay where they are put.)
+    pub order: Order,
 }
 
 /// The widgets: as written in the bounds file, and as shown to people.
@@ -47,7 +51,7 @@ impl BoundData {
     }
 
     pub fn new(id: u32, title: &str, x: i32, y: i32) -> Self {
-        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0, keep_open: false, bar: 0, cell_w: 0, cell_h: 0, widget: String::new() }
+        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0, keep_open: false, bar: 0, cell_w: 0, cell_h: 0, widget: String::new(), order: Order::Name }
     }
 }
 
@@ -106,6 +110,7 @@ pub fn parse(t: &str) -> Vec<BoundData> {
             }
             "bar" => f.bar = n().clamp(0, 3) as u32,
             "widget" => f.widget = v.to_string(),
+            "order" => f.order = Order::from_file(v),
             "item" => f.items.push(v.to_string()),
             _ => {}
         }
@@ -160,6 +165,9 @@ pub fn to_text(bounds: &[BoundData]) -> String {
         if !f.widget.is_empty() {
             s.push_str(&format!("widget={}\n", f.widget.replace(['\r', '\n'], " ")));
         }
+        if f.order != Order::Name {
+            s.push_str(&format!("order={}\n", f.order.in_file()));
+        }
         for it in &f.items {
             s.push_str(&format!("item={it}\n"));
         }
@@ -190,6 +198,15 @@ mod tests {
         d.bar = 3;
         assert_eq!(parse(&to_text(&[d]))[0].bar, 3);
         assert_eq!(parse("[bound 1]\nbar=9\n[bound 2]\nbar=-1\n").iter().map(|b| b.bar).collect::<Vec<_>>(), [3, 0]);
+    }
+
+    /// The order of a folder link is kept, and the usual one is not written down.
+    #[test]
+    fn the_order_of_a_folder_link_is_kept() {
+        let mut d = BoundData::new(4, "Downloads", 10, 20);
+        assert!(!to_text(std::slice::from_ref(&d)).contains("order="));
+        d.order = Order::Newest;
+        assert_eq!(parse(&to_text(&[d]))[0].order, Order::Newest);
     }
 
     /// The first bound of a tab group is the one without a group number, whatever an older version wrote.
