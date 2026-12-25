@@ -1,4 +1,4 @@
-//! Build step: packs the demonstration GIFs into reels, pre-renders the Material icons into small alpha masks, turns the logo into the
+//! Build step: packs the demonstration GIFs into reels, turns the icons into outlines, the logo into the
 //! program icon (and a PNG for the settings window), and compiles the settings window's UI.
 use resvg::{tiny_skia, usvg};
 use std::path::{Path, PathBuf};
@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 #[path = "src/reel.rs"]
 mod reel;
 
-const ICONS: [&str; 14] = ["menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "favorite", "widget", "clock", "calendar", "note", "system", "custom", "add"];
-const N: u32 = 64;
+const ICONS: [&str; 14] = ["bound", "menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "widget", "clock", "calendar", "note", "system", "custom", "add"];
 const LOGO_SIZES: [u32; 8] = [16, 20, 24, 32, 48, 64, 128, 256];
 
 fn render(svg: &Path, px: u32) -> tiny_skia::Pixmap {
@@ -18,6 +17,84 @@ fn render(svg: &Path, px: u32) -> tiny_skia::Pixmap {
     let s = px as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(s, s), &mut pix.as_mut());
     pix
+}
+
+/// An icon as outlines, which `src/icons.rs` fills at any size. One shape after the other, each made of closed lines
+/// that are filled together: a byte (1: it has the second colour, red in the file; 2: filled by the even-odd rule), a
+/// byte with the number of lines, and for each line the number of its corners and the corners (x and y), all in 16
+/// bits. An icon is 24 * 1024 wide.
+fn outlines(svg: &Path) -> Vec<u8> {
+    fn walk(g: &usvg::Group, f: &mut dyn FnMut(&usvg::Path)) {
+        for n in g.children() {
+            match n {
+                usvg::Node::Group(g) => walk(g, f),
+                usvg::Node::Path(p) => f(p),
+                _ => {}
+            }
+        }
+    }
+    let data = std::fs::read(svg).unwrap_or_else(|_| panic!("missing {}", svg.display()));
+    let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).expect("svg");
+    let k = 24.0 / tree.size().width();
+    let mut out = vec![];
+    let mut shape = |path: &tiny_skia::Path, paint: &usvg::Paint, even_odd: bool| {
+        let lines: Vec<Vec<(f32, f32)>> = corners(path, k).into_iter().filter(|l| l.len() > 2).collect();
+        let second = matches!(paint, usvg::Paint::Color(c) if c.red > 128 && c.green < 128);
+        out.extend([second as u8 | (even_odd as u8) << 1, u8::try_from(lines.len()).unwrap()]);
+        for l in lines {
+            out.extend((l.len() as i16).to_le_bytes());
+            for (x, y) in l {
+                out.extend(((x * 1024.0).round() as i16).to_le_bytes());
+                out.extend(((y * 1024.0).round() as i16).to_le_bytes());
+            }
+        }
+    };
+    walk(tree.root(), &mut |p| {
+        let at = p.abs_transform();
+        if let Some(f) = p.fill() {
+            shape(&p.data().clone().transform(at).unwrap(), f.paint(), f.rule() == usvg::FillRule::EvenOdd);
+        }
+        if let Some(s) = p.stroke() {
+            shape(&p.data().stroke(&s.to_tiny_skia(), 8.0).unwrap().transform(at).unwrap(), s.paint(), false);
+        }
+    });
+    out
+}
+
+/// A path as closed lines with corners, close enough to its curves for an icon of 200 pixels.
+fn corners(path: &tiny_skia::Path, k: f32) -> Vec<Vec<(f32, f32)>> {
+    use tiny_skia::PathSegment::*;
+    let mut lines: Vec<Vec<(f32, f32)>> = vec![];
+    let p = |q: tiny_skia::Point| (q.x * k, q.y * k);
+    let bend = |a: (f32, f32), b: (f32, f32), c: (f32, f32)| (a.0 - 2.0 * b.0 + c.0).hypot(a.1 - 2.0 * b.1 + c.1);
+    let steps = |bend: f32| ((bend / 0.06).sqrt().ceil() as i32).clamp(1, 24);
+    for s in path.segments() {
+        let from = lines.last().and_then(|l| l.last()).copied().unwrap_or_default();
+        match s {
+            MoveTo(a) => lines.push(vec![p(a)]),
+            LineTo(a) => lines.last_mut().unwrap().push(p(a)),
+            QuadTo(b, c) => {
+                let (b, c) = (p(b), p(c));
+                let n = steps(bend(from, b, c));
+                lines.last_mut().unwrap().extend((1..=n).map(|i| {
+                    let (t, u) = (i as f32 / n as f32, 1.0 - i as f32 / n as f32);
+                    let f = |a: f32, b: f32, c: f32| u * u * a + 2.0 * u * t * b + t * t * c;
+                    (f(from.0, b.0, c.0), f(from.1, b.1, c.1))
+                }));
+            }
+            CubicTo(b, c, d) => {
+                let (b, c, d) = (p(b), p(c), p(d));
+                let n = steps(3.0 * bend(from, b, c).max(bend(b, c, d)));
+                lines.last_mut().unwrap().extend((1..=n).map(|i| {
+                    let (t, u) = (i as f32 / n as f32, 1.0 - i as f32 / n as f32);
+                    let f = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
+                    (f(from.0, b.0, c.0, d.0), f(from.1, b.1, c.1, d.1))
+                }));
+            }
+            Close => {}
+        }
+    }
+    lines
 }
 
 /// An icon frame in the classic format: a 32-bit BGRA bitmap (bottom-up, height doubled) and a 1-bit mask.
@@ -137,14 +214,23 @@ fn main() {
 
     pack_demos(&root.join("assets/demos"), &out);
 
-    // Material icons -> alpha masks.
+    // Icons -> outlines. Those for widgets also as lists, sorted by name: the names, and the names with their outlines.
     for name in ICONS {
         let svg = root.join("assets/icons").join(format!("{name}.svg"));
         println!("cargo:rerun-if-changed={}", svg.display());
-        let pix = render(&svg, N);
-        let alpha: Vec<u8> = pix.data().chunks(4).map(|p| p[3]).collect();
-        std::fs::write(out.join(format!("{name}.a8")), alpha).unwrap();
+        std::fs::write(out.join(format!("{name}.icon")), outlines(&svg)).unwrap();
     }
+    let folder = root.join("assets/icons/widgets");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().flatten().filter_map(|f| f.file_name().to_str()?.strip_suffix(".svg").map(String::from)).collect();
+    names.sort();
+    let lists = names.iter().map(|n| {
+        let svg = folder.join(format!("{n}.svg"));
+        println!("cargo:rerun-if-changed={}", svg.display());
+        format!("({n:?}, &{:?}),\n", outlines(&svg))
+    });
+    std::fs::write(out.join("widget_icons.rs"), format!("&[{}]", lists.collect::<String>())).unwrap();
+    std::fs::write(out.join("widget_icon_names.rs"), format!("&{names:?}")).unwrap();
 
     // The logo -> a PNG for the settings window and an .ico for the program.
     let logo = root.join("assets/icons/Logo.svg");

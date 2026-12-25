@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bounds: groups for your Windows desktop icons</title>
 <meta name="description" content="Bounds is a free program for Windows 10 and 11 that puts your desktop icons into named, resizable areas, and can show any folder on the desktop.">
-<meta name="theme-color" content="#121316">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#202225" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="canonical" href="https://magooskee.github.io/Bounds/">
@@ -18,123 +19,108 @@
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top"><div class="wrap">
   <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Bounds</a>
-  <nav aria-label="Main"><a href="#what">What it does</a><a href="store.html">Store</a><a href="wiki/theming.html">Theming guide</a><a href="wiki/">Wiki</a><a href="https://github.com/MAGOOSKEE/Bounds">Source</a><a href="#download">Download</a></nav>
+  <nav aria-label="Main"><a href="store.html">Store</a><a href="wiki/">Wiki</a><a href="wiki/theming.html" class="far">Theming guide</a><a href="https://github.com/MAGOOSKEE/Bounds" class="far">Source</a><a href="#download">Download</a></nav>
 </div></header>
 
 <main id="main">
 <div class="wrap hero">
   <h1>Put your desktop icons into named areas.</h1>
-  <p class="lead">Drag across an empty part of the Windows desktop, choose <b>Create Bound Here</b>, and drag icons into the area that appears. Only those icons leave the desktop; every other icon stays where it was. A bound can also show the contents of a folder.</p>
+  <p class="lead">Drag across an empty part of the Windows desktop, choose <b>Create Bound Here</b>, and drag icons into the area that appears. Every other icon stays where it was. A bound can also show a folder, a clock, a calendar or a note.</p>
   <div class="go">
-    <a class="store" href="https://apps.microsoft.com/detail/9P6X27P7QH4D?referrer=appbadge&amp;mode=full"><img src="https://get.microsoft.com/images/en-us%20light.svg" width="200" height="55" alt="Download Bounds from the Microsoft Store"></a>
-    <a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Download from GitHub</a>
+    <a class="store" href="https://apps.microsoft.com/detail/9P6X27P7QH4D?referrer=appbadge&amp;mode=full"><picture><source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/en-us%20light.svg"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="175" height="48" alt="Download Bounds from the Microsoft Store"></picture></a>
+    <a class="btn" href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Download from GitHub</a>
+    <span class="dim">Windows 10 and 11. Free for all use, and open source.</span>
   </div>
-  <p class="dim" style="font-size:15px">Windows 10 and 11. Free for all use, and open source.</p>
-  <img src="assets/demos/welcome.gif" alt="Dragging across the desktop, choosing Create Bound Here, naming the bound and dropping icons into it." width="800" height="450">
+  <div class="desk" id="desk"><img src="assets/demos/welcome.gif" alt="Dragging across the desktop, choosing Create Bound Here, naming the bound and dropping icons into it." width="800" height="450"></div>
+  <p class="under" id="under" hidden>This one works: drag across it to make a bound, drag icons in and out, double-click a title to roll it up. The real one does a good deal more.</p>
 </div>
 
 <section id="what"><div class="wrap">
   <h2>What it does</h2>
-
-  <div class="row">
-    <div>
-      <h3>Roll a bound up</h3>
-      <p class="dim">Double-click a title bar and the bound folds into it. Point at the bar to look inside; move away and it closes. A bound dropped on the taskbar or the top edge of the screen rolls up by itself and opens towards the middle of the screen.</p>
-    </div>
-    <div class="pic"><img src="assets/demos/rollup.gif" alt="A bound folding into its title bar and opening when the pointer arrives." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row flip">
-    <div>
+  <div class="shows">
+    <article class="bound">
+      <h3>Rolling up</h3>
+      <img src="assets/demos/rollup.gif" alt="A bound folding into its title bar and opening when the pointer arrives." loading="lazy" width="800" height="450">
+      <p>Double-click a title bar and the bound folds into it. Point at the bar to look inside. Dropped on the taskbar or the top of the screen, a bound rolls up by itself.</p>
+    </article>
+    <article class="bound">
       <h3>Tabs</h3>
-      <p class="dim">Drag one bound onto another and they share a place, with a tab each. Pick a tab style (rounded, segmented, flat or menu only) and whether the title bar is always there, only under the pointer, or never.</p>
-    </div>
-    <div class="pic"><img src="assets/demos/tabs.gif" alt="Two bounds dropped on a third, becoming tabs." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row">
-    <div>
+      <img src="assets/demos/tabs.gif" alt="Two bounds dropped on a third, becoming tabs." loading="lazy" width="800" height="450">
+      <p>Drag one bound onto another and they share a place, with a tab each. There are four styles of tab, and title bars can hide until you point at them.</p>
+    </article>
+    <article class="bound">
       <h3>Folder links</h3>
-      <p class="dim">A bound can display a folder. Open folders inside it with a path you can click, drag files out to move them, or press Delete to send them to the Recycle Bin (it asks first).</p>
-    </div>
-    <div class="pic"><img src="assets/demos/portal.gif" alt="A bound showing the Documents folder and opening the School and Travel folders inside it." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row flip">
-    <div>
-      <h3>New files sort themselves</h3>
-      <p class="dim">Choose a bound for pictures, one for documents, one for music, and so on, or for any file ending you like. New files that reach the desktop go straight into it.</p>
-    </div>
-    <div class="pic"><img src="assets/demos/sort.gif" alt="A picture, a document, a song and a folder arrive on the desktop, and each goes into the bound for its type." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row">
-    <div>
-      <h3>Themes, or one colour</h3>
-      <p class="dim">Thirty-four themes come with it: 12 plain ones, and 22 with a border that reaches outside the bound, such as a castle wall or a cat on a cushion. The theme editor changes colours, fonts, outlines, gradients and pictures. Or pick one colour in the simple editor and the title bar, lines, tabs and selection are worked out from it. A theme exports as one file, pictures included.</p>
-      <p><a href="wiki/theming.html">How to make your own</a>, or <a href="store.html#themes">take more from the store</a></p>
-    </div>
-    <div class="pic"><img src="assets/images/themes-day.webp" alt="A desktop with six bounds, each in a different theme: a cat on a cushion, a bookcase, a cherry branch, a notebook, a flower bush and a coral reef." loading="lazy" width="1200" height="675"></div>
-  </div>
-
-  <div class="row flip">
-    <div>
+      <img src="assets/demos/portal.gif" alt="A bound showing the Documents folder and opening the School and Travel folders inside it." loading="lazy" width="800" height="450">
+      <p>A bound can show any folder. Open the folders inside it, drag files out to move them, or press Delete to send them to the Recycle Bin.</p>
+    </article>
+    <article class="bound">
+      <h3>Sorting</h3>
+      <img src="assets/demos/sort.gif" alt="A picture, a document, a song and a folder arrive on the desktop, and each goes into the bound for its type." loading="lazy" width="800" height="450">
+      <p>Choose a bound for pictures, one for documents, one for music, or for any file ending you like. New files that reach the desktop go straight into it.</p>
+    </article>
+    <article class="bound wide">
+      <h3>Themes</h3>
+      <img src="assets/images/themes-day.webp" alt="A desktop with six bounds, each in a different theme: a cat on a cushion, a bookcase, a cherry branch, a notebook, a flower bush and a coral reef." loading="lazy" width="1200" height="675">
+      <p>Thirty-four come with it, and 22 of those have a border that reaches outside the bound, such as a castle wall or a cat on a cushion. Pick one colour and the rest is worked out from it, or change every colour, font and picture yourself.</p>
+      <p><a href="wiki/theming.html">Make your own</a>, or <a href="store.html#themes">take more from the store</a>.</p>
+    </article>
+    <article class="bound">
       <h3>Widgets</h3>
-      <p class="dim">A bound can show the time, a calendar, a note or how busy the PC is. Draw an area, point at <b>Create Widget Here</b> and pick one. If you can write a few lines of Lua you can make your own; a script that wants a website, a file or a program has to ask you first.</p>
-      <p><a href="wiki/widgets.html">About widgets</a>, or <a href="store.html">take more from the store</a></p>
-    </div>
-    <div class="pic"><img src="assets/demos/widgets.gif" alt="Drawing an area, choosing Notes from the list of widgets and writing in it, beside a calendar and a clock with hands." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row">
-    <div>
-      <h3>Hide it all</h3>
-      <p class="dim">Double-click an empty part of the desktop to clear it, and again to bring it back. You choose whether that hides everything, only the icons outside bounds, or only the bounds.</p>
-    </div>
-    <div class="pic"><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show everything." loading="lazy" width="800" height="450"></div>
-  </div>
-
-  <div class="row flip">
-    <div>
-      <h3>Layouts that survive a change of screen</h3>
-      <p class="dim">Bounds snap to icon cells, to screen edges and to each other, and keep their size in icons when you change the desktop icon size. Change resolution, display scale or monitors and each bound keeps its edge. A layout saved for one set of monitors comes back exactly when you return to it; for one it has not seen, it fits the closest one you arranged. You can save and preview whole layouts by name.</p>
-    </div>
-    <div class="pic"><img src="assets/demos/layouts.gif" alt="Three bounds are moved about, and go back to their places when the saved layout is restored." loading="lazy" width="800" height="450"></div>
+      <img src="assets/demos/widgets.gif" alt="Drawing an area, choosing Notes from the list of widgets and writing in it, beside a calendar and a clock with hands." loading="lazy" width="800" height="450">
+      <p>The time, a calendar, notes, and how busy the PC is. There are more in the <a href="store.html">store</a>, and a few lines of Lua <a href="wiki/make-widgets.html">make your own</a>. A script has to ask before it uses a website, a file or a program.</p>
+    </article>
+    <article class="bound">
+      <h3>Layouts</h3>
+      <img src="assets/demos/layouts.gif" alt="Three bounds are moved about, and go back to their places when the saved layout is restored." loading="lazy" width="800" height="450">
+      <p>Save the whole arrangement by name, and bring it back later. Bounds also remembers one for each set of monitors, so nothing is lost when you undock a laptop or change the resolution.</p>
+    </article>
+    <article class="bound">
+      <h3>Hiding</h3>
+      <img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show everything." loading="lazy" width="800" height="450">
+      <p>Double-click an empty part of the desktop to clear it, and again to bring it back: everything, only the icons outside bounds, or only the bounds.</p>
+    </article>
+    <article class="bound">
+      <h3>Lining up</h3>
+      <img src="assets/demos/snap.gif" alt="A bound that is dragged near another one and near the edge of the screen lines up with them." loading="lazy" width="800" height="450">
+      <p>Bounds snap to the screen, to each other and to whole icons. Hold Alt to put one down anywhere.</p>
+    </article>
   </div>
 </div></section>
 
 <section id="notes"><div class="wrap">
   <h2>Good to know</h2>
-  <dl class="text-only">
-    <dt>Your files are not touched.</dt>
-    <dd>An icon in a bound is moved off the visible desktop, not changed or deleted. When Bounds exits, icons go back. If Bounds crashes, a small watchdog process puts them back. If both fail, run <code>bounds.exe --restore</code> or the Bounds Recovery program from the Start menu.</dd>
-    <dt>Where your settings are.</dt>
-    <dd>In <code>%APPDATA%\Bounds</code>, as plain text files. Delete the folder to start over. (For the Microsoft Store version: About, Open the folder.)</dd>
-    <dt>What it sends.</dt>
-    <dd>Nothing about you. A custom widget can go online, but only to the address it names and only after you allow it. The GitHub version asks GitHub, after it starts and then daily, whether a newer release exists, and checks the download against the SHA-256 hash GitHub publishes before using it. You can turn that off. When an update needs a restart, Bounds says so first. The full text is in the <a href="privacy.html">privacy policy</a>.</dd>
-    <dt>The GitHub download is not code-signed yet.</dt>
-    <dd>Windows SmartScreen may warn about it. Choose More info, then Run anyway, or take the Store version, which Microsoft signs. The source is public, so you can also build it yourself.</dd>
-    <dt>It is free for all use.</dt>
-    <dd>At home and at work. Bounds is free and open source software under the <a href="https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE">GNU General Public License 3.0</a>: you may change it and share it, and if you pass on a changed version you pass on its source too.</dd>
+  <dl class="facts">
+    <div><dt>Your files are not touched</dt>
+    <dd>An icon in a bound is moved off the visible desktop, not changed or deleted. When Bounds exits, icons go back. If Bounds crashes, a small watchdog puts them back. If both fail, run Bounds Recovery from the Start menu.</dd></div>
+    <div><dt>It sends nothing about you</dt>
+    <dd>A custom widget can go online, but only to the address it names and only after you allow it. The GitHub version asks GitHub once a day for a newer release, and you can turn that off. See the <a href="privacy.html">privacy policy</a>.</dd></div>
+    <div><dt>Your settings are plain text</dt>
+    <dd>They are in <code>%APPDATA%\Bounds</code>. Delete the folder to start over. In the Microsoft Store version, open it from the About page of the settings.</dd></div>
+    <div><dt>It is free for all use</dt>
+    <dd>At home and at work, under the <a href="https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE">GNU General Public License 3.0</a>: you may change it and share it, and if you pass on a changed version you pass on its source too.</dd></div>
+    <div><dt>The GitHub download is not signed yet</dt>
+    <dd>Windows SmartScreen may warn about it. Choose More info, then Run anyway, or take the Store version, which Microsoft signs.</dd></div>
+    <div><dt>It is small</dt>
+    <dd>The part that stays running is one program of about 2 MB. The settings are a second one that only runs while they are open.</dd></div>
   </dl>
 </div></section>
 
 <section id="download"><div class="wrap">
   <h2>Download</h2>
-  <table>
-    <tr><td><a href="https://apps.microsoft.com/detail/9P6X27P7QH4D">Microsoft Store</a></td><td>No SmartScreen warning, and the Store keeps it up to date. In a terminal: <code>winget install bounds</code>. Its settings can add a desktop shortcut and, on Windows 11, Configure Bounds in the desktop right-click menu.</td></tr>
-    <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Setup program</a></td><td>Installs for your account only, no administrator needed. Can start Bounds with Windows and add Configure Bounds to the desktop right-click menu.</td></tr>
-    <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Two programs</a></td><td><code>bounds.exe</code> and <code>bounds-settings.exe</code> on their own. Keep them in the same folder.</td></tr>
-  </table>
-  <p class="dim">Most PCs need the <code>x86_64</code> setup. Take <code>arm64</code> for a PC with an ARM processor, such as a Snapdragon laptop, and <code>x86</code> for 32-bit Windows 10. The Store picks the right one by itself.</p>
-  <p class="dim">To remove it, uninstall from Windows Settings, or delete the two files. Delete <code>%APPDATA%\Bounds</code> as well to remove your bounds and themes. If Bounds came from the Microsoft Store, Windows removes those with it.</p>
-  <p>Found a bug, or want something changed? <a href="https://github.com/MAGOOSKEE/Bounds/issues">Open an issue</a>. If Bounds ever stops on an error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>; pasting that in helps.</p>
+  <div class="rows">
+    <div><div><h3>Microsoft Store</h3><p>No warning from SmartScreen, and the Store keeps it up to date. In a terminal: <code>winget install bounds</code></p></div><a class="btn main" href="https://apps.microsoft.com/detail/9P6X27P7QH4D">Open the Store</a></div>
+    <div><div><h3>Setup program</h3><p>Installs for your account only, so no administrator is needed. Most PCs need <code>x86_64</code>. Take <code>arm64</code> for a PC with an ARM processor, such as a Snapdragon laptop, and <code>x86</code> for 32-bit Windows 10.</p></div><a class="btn" href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Go to GitHub</a></div>
+    <div><div><h3>Without installing</h3><p><code>bounds.exe</code> and <code>bounds-settings.exe</code> on their own. Keep them in the same folder.</p></div><a class="btn" href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Go to GitHub</a></div>
+  </div>
+  <p class="under">To remove it, uninstall it in Windows Settings, or delete the two files. Delete <code>%APPDATA%\Bounds</code> as well to remove your bounds and themes; the Store version takes them with it.</p>
+  <p class="under">Found a bug, or want something changed? <a href="https://github.com/MAGOOSKEE/Bounds/issues">Open an issue</a>. If Bounds stopped on an error, paste in <code>%APPDATA%\Bounds\crash.txt</code>.</p>
 </div></section>
 </main>
 
 <footer><div class="wrap">
-  <div class="links"><a href="wiki/">Wiki</a><a href="https://github.com/MAGOOSKEE/Bounds">GitHub</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/CHANGELOG.md">Changelog</a><a href="privacy.html">Privacy</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE">Licence</a></div>
+  <div class="links"><a href="wiki/">Wiki</a><a href="https://github.com/MAGOOSKEE/Bounds">GitHub</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/CHANGELOG.md">What’s new</a><a href="https://github.com/MAGOOSKEE/Bounds/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE">Licence</a></div>
   <p>Windows and File Explorer are trademarks of Microsoft. Bounds is an independent project and is not affiliated with or endorsed by Microsoft.</p>
 </div></footer>
+<script src="desk.js"></script>
 </body>
 </html>

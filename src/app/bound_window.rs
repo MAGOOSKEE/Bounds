@@ -532,7 +532,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     check_dpi(hwnd);
                     save_all();
                 } else if (d.mode == 0 || d.mode == PRESS) && !d.on_text && d.tab.is_none() && msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) >= head_px(hwnd) {
-                    custom::clicked(hwnd, lo(lp), int_y(hwnd, hi(lp)));
+                    widgets::clicked(hwnd, lo(lp), int_y(hwnd, hi(lp)));
                 } else if d.on_text && msg == WM_LBUTTONUP {
                     let id = app(|a| a.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.active)).flatten();
                     if let Some(id) = id {
@@ -549,7 +549,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 Hit::Item(i) => open_item(hwnd, i),
                 Hit::Body if s.portal => open_portal_folder(hwnd),
                 // (Of quick clicks every second one comes as a double click.)
-                Hit::Grab => custom::clicked(hwnd, x, y),
+                Hit::Grab => widgets::clicked(hwnd, x, y),
                 Hit::Title | Hit::None if y < s.l.title_h && s.zone == 0 => {
                     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                     if ctrl && s.portal {
@@ -570,6 +570,9 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+            if widgets::wheel(hwnd, delta) {
+                return LRESULT(0);
+            }
             let cr = client(hwnd);
             let cell = native::spacing();
             app(|a| {

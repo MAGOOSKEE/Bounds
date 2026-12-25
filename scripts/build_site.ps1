@@ -57,7 +57,7 @@ foreach ($kind in 'widgets', 'themes') {
         $one = if ($kind -eq 'widgets') { 'widget' } else { 'theme' }
         "<li>`n<img src=""$($i.Picture)"" alt=""The $one $t."" width=""590"" height=""440"" loading=""lazy"">`n<h3>$t</h3>`n<p class=""by"">by $by</p>`n<p>$about</p>"
         if ($asks) { "<p class=""asks"">Asks to $asks.</p>" }
-        "<p class=""get""><a class=""add"" href=""bounds://$kind/$($i.Id)"" aria-label=""Add $t to Bounds"">Add to Bounds</a> <a href=""$($i.File)"" aria-label=""Download $t"" download>Download</a></p>`n</li>"
+        "<p class=""get""><a class=""btn"" href=""bounds://$kind/$($i.Id)"" aria-label=""Add $t to Bounds"">Add to Bounds</a> <a href=""$($i.File)"" aria-label=""Download $t"" download>Download</a></p>`n</li>"
     }
     $shop = $shop.Replace("{{$kind}}", ($cards -join "`n"))
 }
@@ -72,6 +72,8 @@ $nav = Get-Content (Join-Path $wiki '_nav.txt') -Encoding UTF8 | Where-Object { 
 $old = @($nav | Where-Object { $_ -match '^-' }).Count
 $pages = @(@($nav -notmatch '^[#-]') + @($nav -match '^-') | ForEach-Object { $f, $t = ($_ -replace '^-') -split '\|', 2; [pscustomobject]@{ File = $f.Trim(); Name = $t.Trim() } })
 $nav = @($nav | Where-Object { $_ -notmatch '^-' })
+$find = New-Object System.Collections.ArrayList
+$plain = { param($t) ([Net.WebUtility]::HtmlDecode(($t -replace '<svg[\s\S]*?</svg>|<[^>]+>', ' ')) -replace '\s+', ' ').Trim() }
 $link = { param($f) if ($f -eq 'index.html') { './' } else { $f } }
 for ($i = 0; $i -lt $pages.Count; $i++) {
     $page = $pages[$i]
@@ -82,6 +84,22 @@ for ($i = 0; $i -lt $pages.Count; $i++) {
     if ($text -notmatch '<!-- description: (.+?) -->') { throw "$($page.File) has no description line" }
     $description = $Matches[1]
     $body = ($text -replace '(?m)^<!-- (title|description): .+? -->\r?\n', '').Trim()
+    if ($body.Contains('{{icons}}')) {
+        # Every icon a widget can draw, with its name.
+        $icons = Get-ChildItem (Join-Path $root 'assets\icons\widgets\*.svg') | Sort-Object Name | ForEach-Object {
+            '<li>' + [IO.File]::ReadAllText($_.FullName).Trim().Replace('#000', 'currentColor').Replace('#f00', 'var(--accent)').Replace('<svg ', '<svg aria-hidden="true" ') + "<code>$($_.BaseName)</code></li>"
+        }
+        $body = $body.Replace('{{icons}}', "<ul class=""icons"">`n" + ($icons -join "`n") + "`n</ul>")
+    }
+    # Every heading gets a name to link to, and its text goes into the list for "Find in the wiki" (find.js).
+    $body = [regex]::Replace($body, '<(h[23])>(.+?)</\1>', { param($m) $id = ((& $plain $m.Groups[2].Value).ToLower() -replace '[^a-z0-9]+', '-').Trim('-'); "<$($m.Groups[1].Value) id=""$id"">$($m.Groups[2].Value)</$($m.Groups[1].Value)>" })
+    if ($page.File -ne 'index.html' -and $i -lt $pages.Count - $old) {
+        $parts = [regex]::Split($body, '(?=<h[23] id=")')
+        [void]$find.Add(@($page.File, $title, '', $title, (& $plain $parts[0])))
+        foreach ($p in $parts | Select-Object -Skip 1) {
+            if ($p -match '^<h[23] id="([^"]+)">(.+?)</h[23]>([\s\S]*)$') { $id, $head, $rest = $Matches[1], $Matches[2], $Matches[3]; [void]$find.Add(@($page.File, $title, $id, (& $plain $head), (& $plain $rest))) }
+        }
+    }
     $menu = foreach ($line in $nav) {
         if ($line -match '^#\s*(.+)$') { "<h2>$($Matches[1])</h2>"; continue }
         $f, $t = $line -split '\|', 2 | ForEach-Object { $_.Trim() }
@@ -98,6 +116,7 @@ for ($i = 0; $i -lt $pages.Count; $i++) {
     $html = $html.Replace('Bounds wiki: Bounds wiki', 'Bounds wiki')
     [IO.File]::WriteAllText($path, $html, $utf8)
 }
+[IO.File]::WriteAllText((Join-Path $wiki 'find.json'), (ConvertTo-Json @($find) -Compress -Depth 4), $utf8)
 Remove-Item (Join-Path $wiki '_template.html'), (Join-Path $wiki '_nav.txt')
 # Nothing may be left out: a page that is not in the menu, or a link to a page or picture that does not exist.
 $bad = @(Get-ChildItem $wiki -Filter *.html | Where-Object { $_.Name -notin $pages.File } | ForEach-Object { "$($_.Name) is not in _nav.txt" })

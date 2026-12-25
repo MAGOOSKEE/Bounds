@@ -12,6 +12,13 @@ them after an update. Keep each item to one plain sentence.
 - The recordings in the settings are sharp in every window size.
 - Bounds asks before it removes a bound, a layout or a theme.
 - Animations are off in the settings when they are off in Windows.
+- Widgets have icons. The system widget shows one for the processor, the memory and the disk.
+- Look through the calendar: the arrows beside the month's name, or the mouse wheel, go to another month. Click the name to come back.
+- A script can draw 67 icons with one line. The wiki shows all of them.
+- The weather, PC, countdown, water, to-do and graphics card widgets in the store are drawn anew with them.
+- The menus on the desktop show the colours of every theme, and an icon for each kind of widget.
+- Icons are sharp at every display scaling.
+- The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
 - Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
 
 ## 0.4.2

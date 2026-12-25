@@ -31,9 +31,14 @@
 <tr><td><code>ring(x, y, radius, { color, thick, from, to })</code></td><td>A ring, or part of one: <code>from</code> and <code>to</code> are percent of the way round, clockwise from the top. <code>thick</code> is usually 6.</td></tr>
 <tr><td><code>line(x1, y1, x2, y2, { color, thick })</code></td><td>A line with round ends.</td></tr>
 <tr><td><code>bar(x, y, w, h, percent, { color, back })</code></td><td>A bar that is filled so far.</td></tr>
+<tr><td><code>icon(name, x, y, size, { color, second, align, middle })</code></td><td>One of the <a href="#icons">icons below</a>, with its top left corner at <code>x</code>, <code>y</code>. <code>size</code> is usually 24. Some have parts that can take a <code>second</code> colour. <code>align</code> and <code>middle</code> work as they do for text. Needs Bounds 0.5.0 or newer.</td></tr>
 <tr><td><code>paper()</code></td><td>For themes with ruled paper: how far down the first line is that has room for text above it, and how far apart the lines are. <code>nil</code> in other themes.</td></tr>
 </table>
 <p>Colours are <code>"text"</code>, <code>"dim"</code>, <code>"accent"</code> and <code>"back"</code> from the theme, plain names (<code>"white"</code>, <code>"black"</code>, <code>"red"</code>, <code>"orange"</code>, <code>"yellow"</code>, <code>"green"</code>, <code>"blue"</code>, <code>"purple"</code>, <code>"pink"</code>), or a code such as <code>"#FF8800"</code>. You can write <code>colour</code> too.</p>
+
+<h2 id="icons">Icons</h2>
+<p>For example <code>icon("rain", 0, 0, 40, { second = "blue" })</code>. The parts shown here in orange are those that take the second colour.</p>
+{{icons}}
 
 <h2>Date and time</h2>
 <table class="keys">

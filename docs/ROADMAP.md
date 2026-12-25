@@ -34,10 +34,10 @@ settings window is a separate program that only loads while it is open.
 Done:
 - The settings window and the welcome window, new from top to bottom, in light and dark, with a search and full keyboard use.
 - The Create menu closes when something else is clicked, and with Esc.
-
-Next, in this order:
 - Icons in the widgets, for scripts too. A calendar to leaf through.
 - The desktop menus, the website and the store page in the same style.
+
+Next, in this order:
 - Loose ends: waking from sleep, a changed clock.
 - Translations.
 - More widgets and themes for the store.

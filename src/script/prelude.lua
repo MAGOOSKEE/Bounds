@@ -23,6 +23,7 @@ local SHAPE = names("color", "colour", "round", "edge")
 local LINE = names("color", "colour", "thick")
 local RING = names("color", "colour", "thick", "from", "to")
 local BAR = names("color", "colour", "back")
+local ICON = names("color", "colour", "second", "align", "middle")
 local EVERY = names("every")
 local function color(o) return o.color or o.colour or nil end
 
@@ -54,6 +55,17 @@ end
 function line(x1, y1, x2, y2, o)
   o = options(o, LINE)
   host("line", x1, y1, x2, y2, o.thick or nil, color(o))
+end
+function icon(name, x, y, size, o)
+  if type(size) == "table" then size, o = nil, size end
+  size = size or 24
+  o = options(o, ICON)
+  if type(size) == "number" and type(x) == "number" and type(y) == "number" then
+    if o.align == "right" then x = x - size
+    elseif o.align == "center" or o.align == "centre" then x = x - size / 2 end
+    if o.middle then y = y - size / 2 end
+  end
+  host("icon", tostring(name), x, y, size, color(o), o.second or nil)
 end
 function bar(x, y, w, h, percent, o)
   o = options(o, BAR)

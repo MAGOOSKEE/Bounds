@@ -32,9 +32,9 @@ function draw()
     if y + row / 2 > height then break end
     local done = l:sub(1, 2) == "x "
     local words = done and l:sub(3) or l
-    circle(8, y, 6, { color = done and "accent" or "back", edge = "dim" })
-    local w = text(words, 24, y, { middle = true, color = done and "dim" or "text", fit = width - 24 })
-    if done then line(24, y, 24 + w, y, { color = "dim" }) end
+    icon(done and "check_circle" or "circle", 0, y, 18, { middle = true, color = done and "accent" or "dim" })
+    local w = text(words, 26, y, { middle = true, color = done and "dim" or "text", fit = width - 26 })
+    if done then line(26, y, 26 + w, y, { color = "dim" }) end
   end
 end
 

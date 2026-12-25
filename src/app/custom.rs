@@ -612,6 +612,13 @@ fn shape(p: &widgets::Pen, area: &RECT, what: &Shape) {
             let m = thick / 2.0 + 1.0;
             shade(p.dc, (a.0.min(b.0) - m, a.1.min(b.1) - m, a.0.max(b.0) + m, a.1.max(b.1) + m), color(p.st, *c), |x, y| line_cover(x, y, a, b, thick));
         }
+        Shape::Icon { name, x, y, size, color: c, second } => {
+            let ((x, y), side) = (at(*x, *y), ((size * k).round() as i32).max(1));
+            let (x, y) = (x.round() as i32, y.round() as i32);
+            if let Some(i) = icons::named(name) {
+                widgets::picture(p, i, RECT { left: x, top: y, right: x + side, bottom: y + side }, color(p.st, *c), color(p.st, *second));
+            }
+        }
         Shape::Text { s, x, y, size, bold, align, middle, color: c } => {
             let look = Look { size: (0, 0), s: p.s, base: p.base.0 as isize, family: p.st.title_font.clone(), paper: None };
             unsafe { SelectObject(p.dc, font(&look, *size, *bold).into()) };

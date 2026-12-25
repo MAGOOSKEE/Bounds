@@ -1,6 +1,6 @@
 -- name: Water
 -- by: Bounds
--- about: Counts your glasses of water. Click for one more. Every day starts at 0.
+-- about: Counts your glasses of water. Click a drop to fill it. Every day starts at 0.
 -- size: 260 x 150
 -- every: 1 minute
 
@@ -12,19 +12,37 @@ local function glasses()
   return recall("glasses", 0)
 end
 
-function draw()
-  local n = glasses()
-  local r = math.min(width, height) / 2 - 6
-
-  ring(width / 2, height / 2, r, { thick = 10, color = "back" })
-  ring(width / 2, height / 2, r, { thick = 10, to = math.min(n / goal, 1) * 100, color = n >= goal and "green" or "blue" })
-  text(n .. " / " .. goal, width / 2, height / 2 - 8, { size = 24, bold = true, align = "center", middle = true })
-  text("glasses", width / 2, height / 2 + 14, { size = 12, align = "center", middle = true, color = "dim" })
+-- One row of drops, or two if they would get too small.
+local rows, columns, size
+local function lay_out()
+  rows = width / goal < 34 and 2 or 1
+  columns = math.ceil(goal / rows)
+  size = math.min(width / columns, (height - 30) / rows, 56)
+end
+local function place(i)
+  local column, row = (i - 1) % columns, (i - 1) // columns
+  return (width - columns * size) / 2 + column * size, (height - 30 - rows * size) / 2 + row * size
 end
 
--- One more with every click. After the goal it starts again.
-function click()
+function draw()
   local n = glasses()
-  remember("day", days())
-  remember("glasses", n >= goal and 0 or n + 1)
+  lay_out()
+  for i = 1, goal do
+    local x, y = place(i)
+    icon(i <= n and "drop_full" or "drop", x + size * 0.1, y + size * 0.1, size * 0.8, { color = i <= n and "blue" or "dim" })
+  end
+  text(n >= goal and "All " .. goal .. " glasses. Well done!" or n .. " of " .. goal .. " glasses", width / 2, height - 22, { align = "center", fit = width })
+end
+
+-- Fill the drops up to the one that was clicked. A click on the last full one empties it again.
+function click(x, y)
+  lay_out()
+  for i = 1, goal do
+    local left, top = place(i)
+    if x >= left and x < left + size and y >= top and y < top + size then
+      remember("glasses", i == glasses() and i - 1 or i)
+      remember("day", days())
+      return
+    end
+  end
 end

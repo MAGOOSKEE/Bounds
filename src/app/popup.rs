@@ -1,5 +1,6 @@
 //! The small Create menu that follows a drag.
 use super::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 
 // ---------------------------------------------------------------- creation popup
 
@@ -21,6 +22,8 @@ thread_local! {
     static POP_LIST_HOVER: Cell<i32> = const { Cell::new(-1) };
     /// Which of Esc and the mouse buttons were down when `dismissed` last looked.
     static POP_KEYS: Cell<[bool; 4]> = const { Cell::new([false; 4]) };
+    /// Windows draws the edge of the menu (and rounds it).
+    static POP_ROUND: Cell<bool> = const { Cell::new(false) };
     static POP_LIST_ROWS: RefCell<Vec<widgets::Row>> = const { RefCell::new(Vec::new()) };
 }
 pub(crate) const T_POP: usize = 2;
@@ -61,12 +64,12 @@ fn is_list(hwnd: HWND) -> bool {
     !hwnd.is_invalid() && POP_LIST.with(|p| p.get()) == hwnd
 }
 
-/// The words in each row, and the picture before them (None: the bound and the folder have their own).
-fn rows_of(hwnd: HWND) -> Vec<(String, Option<&'static [u8]>)> {
+/// The words in each row, and the picture before them.
+fn rows_of(hwnd: HWND) -> Vec<(String, &'static [u8])> {
     if is_list(hwnd) {
-        POP_LIST_ROWS.with(|r| r.borrow().iter().map(|r| (r.name.clone(), Some(r.icon))).collect())
+        POP_LIST_ROWS.with(|r| r.borrow().iter().map(|r| (r.name.clone(), r.icon)).collect())
     } else {
-        pop_rows().into_iter().enumerate().map(|(i, t)| (t.to_string(), (i == 2).then_some(icons::WIDGET))).collect()
+        pop_rows().into_iter().map(String::from).zip([icons::BOUND, icons::FOLDER, icons::WIDGET]).collect()
     }
 }
 
@@ -87,6 +90,25 @@ fn pop_light(hwnd: HWND, row: i32) -> bool {
     changed
 }
 
+/// The colours of the menu: those of the settings window.
+struct Colours {
+    edge: COLORREF,
+    face: COLORREF,
+    lit: COLORREF,
+    text: COLORREF,
+    icon: COLORREF,
+    accent: COLORREF,
+}
+
+fn colours(dark: bool) -> Colours {
+    let c = |v: u32| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    if dark {
+        Colours { edge: c(0x42464d), face: c(0x202225), lit: c(0x363a40), text: c(0xf1f1ef), icon: c(0xa5a8b0), accent: c(0xff8a3d) }
+    } else {
+        Colours { edge: c(0xc8cad0), face: c(0xffffff), lit: c(0xeeeff1), text: c(0x1c1d20), icon: c(0x5a5d65), accent: c(0xd45f12) }
+    }
+}
+
 /// One of the two little windows, shown without taking the focus.
 fn pop_window(r: &RECT) -> HWND {
     unsafe {
@@ -95,6 +117,10 @@ fn pop_window(r: &RECT) -> HWND {
         let h = CreateWindowExW(style, w!("BoundsPop"), w!(""), WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(hinst), None).unwrap_or_default();
         if !h.is_invalid() {
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            // Round corners and a shadow, as Windows 11 gives its own menus. (Windows 10 knows neither of the two.)
+            let (round, edge) = (DWMWCP_ROUND, colours(menus_dark()).edge);
+            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const c_void, 4);
+            POP_ROUND.with(|r| r.set(DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &edge as *const _ as *const c_void, 4).is_ok()));
         }
         h
     }
@@ -130,7 +156,7 @@ fn list_show(menu: HWND) {
         (GetDpiForWindow(menu) as i32, words)
     };
     let (pad, rh) = pop_metrics(dpi);
-    let size = (2 * pad + words + (6 + 16 + 8 + 36) * dpi / 96, 2 * pad + rows.len() as i32 * rh);
+    let size = (2 * pad + words + (10 + 16 + 10 + 28) * dpi / 96, 2 * pad + rows.len() as i32 * rh);
     let row = r.top + pad + 2 * rh;
     let h = pop_window(&list_place(&r, (row, row + rh), size, pad, &mi.rcWork));
     if h.is_invalid() {
@@ -165,7 +191,7 @@ fn list_delay() -> u32 {
 
 /// Size of the Create menu's parts at a given dpi: (border + padding, row height).
 pub(crate) fn pop_metrics(dpi: i32) -> (i32, i32) {
-    (1 + 2 * dpi / 96, 24 * dpi / 96)
+    (1 + 4 * dpi / 96, 30 * dpi / 96)
 }
 
 pub(crate) fn pop_row_at(hwnd: HWND, y: i32) -> i32 {
@@ -183,45 +209,45 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 let cr = client(hwnd);
                 let dpi = GetDpiForWindow(hwnd) as i32;
                 let sc = |v: i32| v * dpi / 96;
-                // A plain menu, like the ones Windows draws: light, or dark when Windows (or the setting) says so.
-                let dark = menus_dark();
-                let (edge, face, hot, ink) = if dark { (rgb(84, 84, 84), rgb(43, 43, 43), rgb(72, 72, 76), rgb(255, 255, 255)) } else { (rgb(160, 160, 160), rgb(255, 255, 255), rgb(145, 201, 247), rgb(0, 0, 0)) };
-                fill(dc, &cr, edge);
-                fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, face);
-                let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
-                SelectObject(dc, font.into());
-                SetBkMode(dc, TRANSPARENT);
+                let c = colours(menus_dark());
+                // (Drawn beside the screen first, so that nothing blinks as the pointer moves over the rows.)
+                let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: cr.right, biHeight: -cr.bottom, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+                let mut bits = std::ptr::null_mut::<c_void>();
+                let Ok(bmp) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                };
+                let mem = CreateCompatibleDC(Some(dc));
+                let old = SelectObject(mem, bmp.into());
+                fill(mem, &cr, if POP_ROUND.with(|r| r.get()) { c.face } else { c.edge });
+                fill(mem, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, c.face);
+                let font = app(|a| a.label_font).unwrap_or_default();
+                let old_font = SelectObject(mem, font.into());
+                SetBkMode(mem, TRANSPARENT);
                 let (top, rh) = pop_metrics(dpi);
                 let kinds = is_list(hwnd);
                 let lit = if kinds { POP_LIST_HOVER.with(|h| h.get()) } else { POP_HOVER.with(|h| h.get()) };
-                let folder_row = |i: usize| i == 1 && !kinds;
                 for (i, (t, picture)) in rows_of(hwnd).iter().enumerate() {
-                    let r = RECT { left: top, top: top + i as i32 * rh, right: cr.right - top, bottom: top + (i as i32 + 1) * rh };
-                    if lit == i as i32 {
-                        fill(dc, &r, hot);
+                    let i = i as i32;
+                    let r = RECT { left: top, top: top + i * rh, right: cr.right - top, bottom: top + (i + 1) * rh };
+                    if lit == i {
+                        round_fill(mem, &r, c.lit, None, sc(10));
                     }
-                    // The row's picture: a small bound, or a yellow folder.
-                    let ic = sc(16);
-                    let ir = RECT { left: r.left + sc(6), top: r.top + (rh - ic) / 2, right: r.left + sc(6) + ic, bottom: r.top + (rh - ic) / 2 + ic };
-                    if let Some(mask) = *picture {
-                        icons::draw(dc, mask, &ir, if dark { rgb(196, 198, 206) } else { rgb(70, 70, 76) }, 100);
-                    } else if folder_row(i) {
-                        // A small filled yellow folder.
-                        let tab = RECT { left: ir.left, top: ir.top + sc(2), right: ir.left + sc(7), bottom: ir.top + sc(5) };
-                        round_fill(dc, &tab, rgb(222, 168, 40), None, sc(1));
-                        let body = RECT { left: ir.left, top: ir.top + sc(4), right: ir.right, bottom: ir.bottom - sc(1) };
-                        round_fill(dc, &body, rgb(248, 206, 88), Some(rgb(214, 160, 36)), sc(2));
-                    } else {
-                        round_fill(dc, &ir, if dark { rgb(196, 198, 206) } else { rgb(70, 70, 76) }, None, sc(3));
-                        fill(dc, &RECT { left: ir.left + sc(1), top: ir.top + sc(1), right: ir.right - sc(1), bottom: ir.top + sc(4) }, if dark { rgb(110, 112, 122) } else { rgb(130, 130, 138) });
-                    }
-                    let mut tr = RECT { left: ir.right + sc(8), right: r.right - sc(8), ..r };
-                    text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, ink, false);
-                    if !kinds && i == 2 {
+                    let y = r.top + (rh - sc(16)) / 2;
+                    let ir = RECT { left: r.left + sc(10), top: y, right: r.left + sc(26), bottom: y + sc(16) };
+                    icons::draw(mem, picture, &ir, if lit == i { c.accent } else { c.icon }, 100);
+                    let mut tr = RECT { left: ir.right + sc(10), right: r.right - sc(8), ..r };
+                    text_at(mem, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, c.text, false);
+                    if !kinds && opens_list(i) {
                         // More to choose from.
-                        icons::draw(dc, icons::CHEVRON, &RECT { left: r.right - sc(20), right: r.right - sc(4), ..ir }, ink, 100);
+                        icons::draw(mem, icons::CHEVRON, &RECT { left: r.right - sc(22), right: r.right - sc(6), ..ir }, c.icon, 100);
                     }
                 }
+                let _ = BitBlt(dc, 0, 0, cr.right, cr.bottom, Some(mem), 0, 0, SRCCOPY);
+                SelectObject(mem, old_font);
+                SelectObject(mem, old);
+                let _ = DeleteDC(mem);
+                let _ = DeleteObject(bmp.into());
                 let _ = EndPaint(hwnd, &ps);
             }
             LRESULT(0)
@@ -288,6 +314,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_ERASEBKGND => LRESULT(1),
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }

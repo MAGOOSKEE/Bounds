@@ -176,7 +176,12 @@ pub enum Shape {
     /// From and to in percent of the way round, clockwise from the top.
     Ring { x: f32, y: f32, r: f32, thick: f32, from: f32, to: f32, color: Color },
     Line { x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, color: Color },
+    /// One of `ICONS`, with its top left corner at x and y.
+    Icon { name: &'static str, x: f32, y: f32, size: f32, color: Color, second: Color },
 }
+
+/// The names of the icons a script can draw, sorted. (The pictures are in assets/icons/widgets.)
+pub const ICONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/widget_icon_names.rs"));
 
 const MOST_SHAPES: usize = 1000;
 /// How often a script may paint over its whole widget in one go.
@@ -833,6 +838,16 @@ impl<'a> Stage<'a> {
                 self.add(Shape::Rect { x, y, w, h, round, color: back, edge: None }, w, h)?;
                 let part = (w * pct / 100.0).max(h.min(w));
                 if pct > 0.0 { self.add(Shape::Rect { x, y, w: part, h, round, color: full, edge: None }, part, h) } else { Ok(vec![]) }
+            }
+            "icon" => {
+                let name = words(at(0), "The name of the icon")?;
+                let Ok(i) = ICONS.binary_search(&name) else {
+                    return Err(format!("There is no icon called \"{name}\". The wiki shows them all"));
+                };
+                let (x, y, size) = (n(1, "x")?, n(2, "y")?, number_or(at(3), "the size", 24.0)?.clamp(0.0, 600.0));
+                let first = color(any(4), Color::Text)?;
+                let second = color(any(5), first)?;
+                if size < 1.0 { Ok(vec![]) } else { self.add(Shape::Icon { name: ICONS[i], x, y, size, color: first, second }, size, size) }
             }
             "now" => {
                 let m = self.world.now();

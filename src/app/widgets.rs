@@ -24,6 +24,8 @@ pub(crate) static KINDS: [Kind; 4] = [
     Kind { name: model::WIDGETS[3].1, icon: icons::SYSTEM, size: (280, 150) },
 ];
 const SYSTEM_MS: u32 = 2000;
+/// How long a calendar shows another month after it was last used.
+const LEAF_MS: u64 = 180_000;
 
 /// "notes 18c9" -> "notes" (the rest names the note's own file).
 pub(crate) fn kind(widget: &str) -> &str {
@@ -46,6 +48,10 @@ thread_local! {
     static DRAWN: RefCell<std::collections::HashMap<isize, u32>> = RefCell::new(std::collections::HashMap::new());
     /// The timer runs. Drawing a widget starts it again, so nothing else has to remember to.
     static ARMED: Cell<bool> = const { Cell::new(false) };
+    /// The calendars that show another month: how many after this one, and when that was last changed.
+    static LEAFED: RefCell<std::collections::HashMap<isize, (i32, u64)>> = RefCell::new(std::collections::HashMap::new());
+    /// Where the arrows of each calendar are, and the name of its month between them.
+    static ARROWS: RefCell<std::collections::HashMap<isize, [RECT; 3]>> = RefCell::new(std::collections::HashMap::new());
     /// What the timer last did, for the log.
     static SAID: Cell<(usize, u32)> = const { Cell::new((0, 0)) };
 }
@@ -89,6 +95,19 @@ fn days_in(y: i32, m: i32) -> i32 {
 fn month_grid(weekday: i32, day: i32, first: i32, days: i32) -> (i32, i32) {
     let lead = (weekday - (day - 1) - first).rem_euclid(7);
     (lead, (lead + days + 6) / 7)
+}
+
+/// The year and the month (1 to 12) that come `by` months later, or earlier.
+fn months_on(year: i32, month: i32, by: i32) -> (i32, i32) {
+    let n = year * 12 + month - 1 + by;
+    (n.div_euclid(12), n.rem_euclid(12) + 1)
+}
+
+/// The weekday the 1st of a month falls on (0 = Monday).
+fn first_of(year: i32, month: i32) -> i32 {
+    // Counted from a March, so that a leap day is the last day of its year.
+    let (y, m) = if month < 3 { (year - 1, month + 9) } else { (year, month - 3) };
+    (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (m * 153 + 2) / 5 + 2).rem_euclid(7)
 }
 
 /// "3:49 PM" -> ("", "3:49", "PM"): the words beside the digits are drawn smaller.
@@ -199,7 +218,9 @@ pub(crate) fn tick() {
             "clock" | "calendar" => {
                 sooner(60_000 - (t.wSecond as u32 * 1000 + t.wMilliseconds as u32).min(59_999) + 30);
                 let drawn = DRAWN.with(|d| d.borrow().get(&(h.0 as isize)).copied()).unwrap_or(0);
-                if if k == "clock" { drawn != minute } else { drawn / 1440 != minute / 1440 } {
+                // (A calendar goes back to this month when nobody looks through it any more.)
+                let left_open = k == "calendar" && LEAFED.with(|l| l.borrow().get(&(h.0 as isize)).is_some_and(|l| now_ms().saturating_sub(l.1) > LEAF_MS)) && LEAFED.with(|l| l.borrow_mut().remove(&(h.0 as isize))).is_some();
+                if left_open || if k == "clock" { drawn != minute } else { drawn / 1440 != minute / 1440 } {
                     invalidate(*h);
                 }
             }
@@ -250,6 +271,56 @@ pub(crate) fn redraw() {
     for h in all {
         invalidate(h);
     }
+}
+
+// ---------------------------------------------------------------- clicks
+
+/// A click at (x, y) of the window of a widget that did not move it.
+pub(crate) fn clicked(hwnd: HWND, x: i32, y: i32) {
+    if !is_calendar(hwnd) {
+        return custom::clicked(hwnd, x, y);
+    }
+    let Some(at) = ARROWS.with(|a| a.borrow().get(&(hwnd.0 as isize)).copied()) else { return };
+    match at.iter().position(|r| pt_in(r, x, y)) {
+        Some(0) => leaf(hwnd, -1),
+        Some(1) => leaf(hwnd, 1),
+        Some(_) => {
+            LEAFED.with(|l| l.borrow_mut().remove(&(hwnd.0 as isize)));
+            invalidate(hwnd);
+        }
+        None => {}
+    }
+}
+
+/// The wheel over a calendar goes from month to month. False: this is no calendar.
+pub(crate) fn wheel(hwnd: HWND, delta: i32) -> bool {
+    let is = is_calendar(hwnd);
+    if is {
+        leaf(hwnd, -delta.signum());
+    }
+    is
+}
+
+fn is_calendar(hwnd: HWND) -> bool {
+    app(|a| {
+        let w = &a.wins[win_index(a, hwnd)?];
+        Some(a.data.iter().any(|d| d.id == w.active && d.widget == "calendar"))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
+fn leaf(hwnd: HWND, by: i32) {
+    LEAFED.with(|l| {
+        let mut l = l.borrow_mut();
+        let to = (l.get(&(hwnd.0 as isize)).map_or(0, |x| x.0) + by).clamp(-1200, 1200);
+        if to == 0 {
+            l.remove(&(hwnd.0 as isize));
+        } else {
+            l.insert(hwnd.0 as isize, (to, now_ms()));
+        }
+    });
+    invalidate(hwnd);
 }
 
 // ---------------------------------------------------------------- creating one
@@ -348,6 +419,14 @@ impl Pen<'_> {
     }
 }
 
+/// An icon in `r`, in a colour and one for its second parts.
+pub(crate) fn picture(p: &Pen, icon: &[u8], r: RECT, color: COLORREF, second: COLORREF) {
+    if p.st.shadow {
+        icons::draw(p.dc, icon, &RECT { left: r.left + 1, top: r.top + 1, right: r.right + 1, bottom: r.bottom + 1 }, rgb(0, 0, 0), 100);
+    }
+    icons::draw_two(p.dc, icon, &r, color, second, 100);
+}
+
 const NEWER: &str = "This widget needs a newer version of Bounds";
 
 /// The room a widget has inside the body `r` of its bound.
@@ -371,7 +450,7 @@ pub(crate) fn draw(hwnd: HWND, dc: HDC, st: &Style, base: HFONT, r: RECT, s: i32
     }
     match kind(widget) {
         "clock" => clock(&p, r),
-        "calendar" => calendar(&p, r),
+        "calendar" => calendar(hwnd, &p, r, hover),
         "notes" => {
             if !place.is_some_and(|n| notes::draw(hwnd, dc, st, n, s, widget, scroll, hover)) {
                 p.text("Click to write a note", r, s * 13 / 96, false, DT_CENTER, st.dim);
@@ -434,18 +513,36 @@ pub(crate) fn ink(dc: HDC, t: &str) -> Option<RECT> {
     all
 }
 
-fn calendar(p: &Pen, r: RECT) {
+fn calendar(hwnd: HWND, p: &Pen, r: RECT, hover: bool) {
     let t = now();
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let first = first_weekday();
-    let days = days_in(t.wYear as i32, t.wMonth as i32);
-    let (lead, rows) = month_grid((t.wDayOfWeek as i32 + 6) % 7, t.wDay as i32, first, days);
-    let head = (h / (rows + 2)).min(p.s * 34 / 96);
+    let away = LEAFED.with(|l| l.borrow().get(&(hwnd.0 as isize)).map_or(0, |x| x.0));
+    let (year, month) = months_on(t.wYear as i32, t.wMonth as i32, away);
+    let days = days_in(year, month);
+    let (lead, rows) = month_grid(first_of(year, month), 1, first, days);
+    // (The top line is as high for every month, so that the arrows stay where they are.)
+    let head = (h * 2 / 15).min(p.s * 34 / 96);
     let cell_h = ((h - head) / (rows + 1)).min(p.s * 44 / 96);
     let cell_w = w / 7;
     let px = (cell_h * 56 / 100).min(cell_w * 50 / 100).clamp(8, p.s * 20 / 96);
     let left = r.left + (w - cell_w * 7) / 2;
-    p.text(&date_text(&t, w!("MMMM yyyy")), RECT { bottom: r.top + head, ..r }, (px * 118 / 100).min(head), true, DT_CENTER, p.st.text);
+    let top = RECT { bottom: r.top + head, ..r };
+    let shown = SYSTEMTIME { wYear: year as u16, wMonth: month as u16, wDay: 1, ..Default::default() };
+    let (title, big) = (date_text(&shown, w!("MMMM yyyy")), (head * 78 / 100).min(p.s * 22 / 96));
+    p.text(&title, top, big, true, DT_CENTER, p.st.text);
+    // The arrows, while the pointer is over it or it shows another month.
+    let arrows = [RECT { right: r.left + cell_w, ..top }, RECT { left: r.right - cell_w, ..top }];
+    if hover || away != 0 {
+        for (r, name) in arrows.iter().zip(["left", "right"]) {
+            if let Some(i) = icons::named(name) {
+                let side = (big * 110 / 100).min(head);
+                let (x, y) = ((r.left + r.right - side) / 2, (r.top + r.bottom - side) / 2);
+                picture(p, i, RECT { left: x, top: y, right: x + side, bottom: y + side }, p.st.dim, p.st.dim);
+            }
+        }
+    }
+    ARROWS.with(|a| a.borrow_mut().insert(hwnd.0 as isize, [arrows[0], arrows[1], RECT { left: arrows[0].right, right: arrows[1].left, ..top }]));
     let at = |col: i32, row: i32| {
         let (x, y) = (left + col * cell_w, r.top + head + row * cell_h);
         RECT { left: x, top: y, right: x + cell_w, bottom: y + cell_h }
@@ -468,7 +565,7 @@ fn calendar(p: &Pen, r: RECT) {
     for d in 1..=days {
         let i = lead + d - 1;
         let c = at(i % 7, i / 7 + 1);
-        let now = d == t.wDay as i32;
+        let now = away == 0 && d == t.wDay as i32;
         let n = d.to_string();
         let (ascent, wide, ink) = digit(&n, now);
         let (x, foot) = ((c.left + c.right - wide) / 2, (c.top + c.bottom + tall) / 2);
@@ -493,23 +590,31 @@ pub(crate) fn between(a: COLORREF, b: COLORREF, pct: u32) -> COLORREF {
 fn system(p: &Pen, r: RECT) {
     let l = LOAD.with(|l| l.borrow().clone());
     let drive = format!("Disk {}", system_drive());
-    let rows = [("Processor", l.cpu, format!("{}%", l.cpu)), ("Memory", l.mem, l.mem_text), (drive.as_str(), l.disk, l.disk_text)];
-    let h = r.bottom - r.top;
+    let rows = [("processor", "Processor", l.cpu, format!("{}%", l.cpu)), ("memory", "Memory", l.mem, l.mem_text), ("disk", drive.as_str(), l.disk, l.disk_text)];
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
     let fit = (h / (p.s * 26 / 96).max(1)).clamp(1, rows.len() as i32);
     let row = (h / fit).min(p.s * 48 / 96);
     let px = (row * 38 / 100).clamp(p.s * 10 / 96, p.s * 15 / 96);
     let bar = (row / 7).clamp(p.s * 3 / 96, p.s * 6 / 96);
     let top = r.top + (h - row * fit) / 2;
-    for (i, (name, pct, text)) in rows.iter().take(fit as usize).enumerate() {
+    // An icon as high as a line of words and its bar, if there is room beside them.
+    let tall = px * 140 / 100 + p.s * 2 / 96 + bar;
+    let side = tall.min(p.s * 24 / 96);
+    let beside = if w >= p.s * 180 / 96 { side + p.s * 12 / 96 } else { 0 };
+    for (i, (icon, name, pct, text)) in rows.iter().take(fit as usize).enumerate() {
         let y = top + row * i as i32;
-        let words = RECT { left: r.left, top: y, right: r.right, bottom: y + px * 140 / 100 };
+        if let Some(i) = icons::named(icon).filter(|_| beside > 0) {
+            let y = y + (tall - side) / 2;
+            picture(p, i, RECT { left: r.left, top: y, right: r.left + side, bottom: y + side }, p.st.text, p.st.sel_edge);
+        }
+        let words = RECT { left: r.left + beside, top: y, right: r.right, bottom: y + px * 140 / 100 };
         p.text(name, words, px, false, DT_LEFT, p.st.text);
         p.text(text, words, px, false, DT_RIGHT, p.st.dim);
         let by = words.bottom + p.s * 2 / 96;
-        let back = RECT { left: r.left, top: by, right: r.right, bottom: by + bar };
+        let back = RECT { left: words.left, top: by, right: r.right, bottom: by + bar };
         round_fill(p.dc, &back, between(p.st.body, p.st.dim, 30), None, bar);
-        let full = ((r.right - r.left) * pct / 100).max(bar);
-        round_fill(p.dc, &RECT { right: r.left + full, ..back }, p.st.sel_edge, None, bar);
+        let full = ((back.right - back.left) * pct / 100).max(bar);
+        round_fill(p.dc, &RECT { right: back.left + full, ..back }, p.st.sel_edge, None, bar);
     }
 }
 
@@ -526,6 +631,17 @@ mod tests {
         assert_eq!(month_grid(0, 1, 0, 28), (0, 4)); // February 2027 starts on a Monday and is four weeks long
         assert_eq!(month_grid(6, 1, 0, 31), (6, 6)); // a Sunday 1st with weeks from Monday needs six rows
         assert_eq!((days_in(2024, 2), days_in(2026, 2), days_in(2100, 2), days_in(2000, 2)), (29, 28, 28, 29));
+    }
+
+    /// Leafing through a calendar: over the end of a year, and the right weekday for the 1st of each month.
+    #[test]
+    fn months_follow_each_other() {
+        assert_eq!((months_on(2026, 12, 1), months_on(2026, 1, -1), months_on(2026, 12, 25), months_on(2026, 6, 0)), ((2027, 1), (2025, 12), (2029, 1), (2026, 6)));
+        assert_eq!((first_of(2026, 12), first_of(2027, 2), first_of(2024, 2), first_of(2024, 3), first_of(2000, 1)), (1, 0, 3, 4, 5));
+        for n in 0..2400 {
+            let ((y, m), (y1, m1)) = (months_on(1900, 1, n), months_on(1900, 1, n + 1));
+            assert_eq!((first_of(y, m) + days_in(y, m)) % 7, first_of(y1, m1), "{y}-{m}");
+        }
     }
 
     #[test]

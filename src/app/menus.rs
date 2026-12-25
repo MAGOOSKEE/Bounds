@@ -31,6 +31,89 @@ pub(crate) fn add(menu: HMENU, id: usize, text: PCWSTR, checked: bool) {
     }
 }
 
+/// The little pictures of one menu's lines. (Windows only borrows them: they go when this does.)
+#[derive(Default)]
+struct Pictures(Vec<HBITMAP>);
+
+impl Drop for Pictures {
+    fn drop(&mut self) {
+        for b in self.0.drain(..) {
+            unsafe {
+                let _ = DeleteObject(b.into());
+            }
+        }
+    }
+}
+
+impl Pictures {
+    /// Put a picture before a line, found by its number or its place.
+    fn put(&mut self, menu: HMENU, id: usize, by_place: bool, px: &[u32], side: i32) {
+        unsafe {
+            let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: side, biHeight: -side, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut::<c_void>();
+            let Ok(bmp) = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
+            std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len().min((side * side) as usize));
+            let info = MENUITEMINFOW { cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: bmp, ..Default::default() };
+            let _ = SetMenuItemInfoW(menu, id as u32, by_place, &info);
+            self.0.push(bmp);
+        }
+    }
+
+    /// A small bound in a theme's colours.
+    fn theme(&mut self, menu: HMENU, id: usize, body: u32, band: u32) {
+        let side = menu_side();
+        self.put(menu, id, false, &small_bound(side, body, band), side);
+    }
+
+    /// One of the program's own icons, before the line with this number.
+    fn icon(&mut self, menu: HMENU, id: usize, icon: &[u8]) {
+        let side = menu_side();
+        self.put(menu, id, false, &icon_pixels(icon, side), side);
+    }
+
+    /// The same for the last line so far (one that opens a menu has no number).
+    fn icon_last(&mut self, menu: HMENU, icon: &[u8]) {
+        let side = menu_side();
+        let last = unsafe { GetMenuItemCount(Some(menu)) } - 1;
+        self.put(menu, last.max(0) as usize, true, &icon_pixels(icon, side), side);
+    }
+}
+
+fn menu_side() -> i32 {
+    16 * unsafe { GetDpiForSystem() } as i32 / 96
+}
+
+/// Colour and strength of a pixel, the way Windows wants them (already multiplied).
+fn premultiplied(c: u32, a: f32) -> u32 {
+    let a = a.clamp(0.0, 1.0);
+    let part = |sh: u32| ((((c >> sh) & 0xFF) as f32 * a).round() as u32) << sh;
+    ((a * 255.0).round() as u32) << 24 | part(16) | part(8) | part(0)
+}
+
+fn small_bound(side: i32, body: u32, band: u32) -> Vec<u32> {
+    let s = side as f32;
+    let (c, half, r) = (s / 2.0, s / 2.0 - s / 16.0, s * 0.2);
+    let mixed = |a: u32, b: u32, f: f32| [16, 8, 0].iter().fold(0, |v, sh| v | ((((a >> sh) & 0xFF) as f32 * (1.0 - f) + ((b >> sh) & 0xFF) as f32 * f).round() as u32) << sh);
+    // (A thin line of the opposite brightness, or a white one is lost on a white menu.)
+    let light = ((body >> 16) & 0xFF) + ((body >> 8) & 0xFF) + (body & 0xFF) > 382;
+    let line = mixed(body, if light { 0x000000 } else { 0xFFFFFF }, 0.32);
+    (0..side * side)
+        .map(|i| {
+            let (x, y) = ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
+            let outer = rr_coverage(x, y, c, c, half, half, r);
+            let inner = rr_coverage(x, y, c, c, half - 1.0, half - 1.0, r - 1.0);
+            let fill = if y < s * 0.375 { band } else { body };
+            premultiplied(if outer > 0.0 { mixed(line, fill, inner / outer) } else { 0 }, outer)
+        })
+        .collect()
+}
+
+fn icon_pixels(icon: &[u8], side: i32) -> Vec<u32> {
+    let ink = if menus_dark() { 0xc3c6cd } else { 0x4c4f57 };
+    let [a, b] = icons::cover(icon, side as usize);
+    a.iter().zip(&b).map(|(a, b)| premultiplied(ink, a + b)).collect()
+}
+
 /// Right-click on a tab: take it out of the group, or open the usual bound menu.
 pub(crate) fn tab_menu(hwnd: HWND, tab: usize) {
     unsafe {
@@ -56,38 +139,42 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
         let tabs: Vec<(u32, String)> = members_ro(a, w.group).iter().map(|&m| (a.data[m].id, a.data[m].title.clone())).collect();
-        Some((d.id, leader.rolled, leader.locked, (leader.theme.clone(), leader.bar), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone(), theme::category(t) == 1)).collect::<Vec<_>>(), tabs, d.widget.clone()))
+        Some((d.id, leader.rolled, leader.locked, (leader.theme.clone(), leader.bar), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone(), theme::category(t) == 1, (t.body, t.band))).collect::<Vec<_>>(), tabs, d.widget.clone()))
     })
     .flatten();
     let Some((id, rolled, locked, (theme_id, bar), portal, explore, themes, tabs, widget)) = info else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(styles) = CreatePopupMenu() else { return };
+        let mut pictures = Pictures::default();
         // The decorative themes have a menu of their own, after the plain built-in ones.
         let decor = CreatePopupMenu().ok();
         // The favourites come first, all in one menu; each keeps its usual place too.
         let st = settings::load();
         if themes.iter().any(|(tid, ..)| st.is_favourite(tid)) {
             if let Ok(m) = CreatePopupMenu() {
-                for (i, (tid, name, _)) in themes.iter().enumerate().take(200).filter(|(_, (tid, ..))| st.is_favourite(tid)) {
+                for (i, (tid, name, _, look)) in themes.iter().enumerate().take(200).filter(|(_, (tid, ..))| st.is_favourite(tid)) {
                     let n = wide(name);
                     add(m, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+                    pictures.theme(m, 200 + i, look.0, look.1);
                 }
                 let _ = AppendMenuW(styles, MF_POPUP, m.0 as usize, w!("Favourites"));
                 let _ = AppendMenuW(styles, MF_SEPARATOR, 0, PCWSTR::null());
             }
         }
-        for (i, (tid, name, decorative)) in themes.iter().enumerate().take(200) {
+        for (i, (tid, name, decorative, look)) in themes.iter().enumerate().take(200) {
             let n = wide(name);
-            match decor {
+            let into = match decor {
                 Some(m) if *decorative => {
                     if GetMenuItemCount(Some(m)) == 0 {
                         let _ = AppendMenuW(styles, MF_POPUP, m.0 as usize, w!("Decorative"));
                     }
-                    add(m, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+                    m
                 }
-                _ => add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id),
-            }
+                _ => styles,
+            };
+            add(into, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+            pictures.theme(into, 200 + i, look.0, look.1);
         }
         // The bound's own theme, unless it has gone from the library.
         if themes.iter().any(|(tid, ..)| *tid == theme_id) {
@@ -109,9 +196,10 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         }
         let _ = AppendMenuW(menu, MF_POPUP, styles.0 as usize, w!("Theme"));
         if let Ok(colours) = CreatePopupMenu() {
-            for (i, (cname, _)) in theme::QUICK_COLOURS.iter().enumerate() {
-                let n = wide(cname);
-                add(colours, 500 + i, PCWSTR(n.as_ptr()), false);
+            for (i, (cname, base)) in theme::QUICK_COLOURS.iter().enumerate() {
+                let (n, t) = (wide(cname), Theme::quick(*base));
+                add(colours, 500 + i, PCWSTR(n.as_ptr()), t.id == theme_id);
+                pictures.theme(colours, 500 + i, t.body, t.band);
             }
             let _ = AppendMenuW(menu, MF_POPUP, colours.0 as usize, w!("Colour"));
         }
@@ -507,10 +595,13 @@ pub(crate) fn app_menu() {
     let kinds = widgets::rows(100);
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        let mut pictures = Pictures::default();
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         add(menu, 1, w!("Create Bound Here"), false);
         add(menu, 5, w!("Create Folder Link Here…"), false);
+        pictures.icon(menu, 1, icons::BOUND);
+        pictures.icon(menu, 5, icons::FOLDER);
         if let Ok(m) = CreatePopupMenu() {
             for (i, r) in kinds.iter().enumerate() {
                 if matches!(r.what, widgets::What::NewScript) || i == widgets::KINDS.len() {
@@ -518,10 +609,12 @@ pub(crate) fn app_menu() {
                 }
                 let name = wide(&r.name.replace('&', "&&"));
                 add(m, 3000 + i, PCWSTR(name.as_ptr()), false);
+                pictures.icon(m, 3000 + i, r.icon);
             }
             add(m, 60, w!("Open Widgets Folder"), false);
             add(m, 61, w!("More in the Store…"), false);
             let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, w!("Create Widget Here"));
+            pictures.icon_last(menu, icons::WIDGET);
         }
         let Ok(btn) = CreatePopupMenu() else { return };
         let mode = BAND_MODE.load(Ordering::Relaxed);
