@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "bounds"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "cc",
  "embed-resource",
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "bounds-menu"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "windows",
  "windows-core",

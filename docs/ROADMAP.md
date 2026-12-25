@@ -30,7 +30,22 @@ settings window is a separate program that only loads while it is open.
   widget but what it lists and the user allows.
 - Settings window, self-update from GitHub releases, start at sign-in, installer.
 
-## Planned
-- Translations.
+## Version 0.5.0, being made
+Done:
+- The settings window and the welcome window, new from top to bottom, in light and dark, with a search and full keyboard use.
+- The Create menu closes when something else is clicked, and with Esc.
 
-Anything beyond this comes later, if at all.
+Next, in this order:
+- Icons in the widgets, for scripts too. A calendar to leaf through.
+- The desktop menus, the website and the store page in the same style.
+- Loose ends: waking from sleep, a changed clock.
+- Translations.
+- More widgets and themes for the store.
+- Speed, memory, several monitors, Explorer restarts, crash recovery and more tests.
+
+Not tried yet:
+- The graphics card widget with a real card.
+- The look on an ARM64 PC.
+
+## Ideas
+To be written after the work above.

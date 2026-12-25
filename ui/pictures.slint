@@ -1,0 +1,1055 @@
+// The parts of the settings window that show themes and pictures: previews, tiles, and the theme editor's tools.
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Button, Caption, Field, Look, Note, Number, Press, Ring, Segment, Slide, SubTab, Tag, Toggle } from "controls.slint";
+
+export struct ColorSlot {
+    key: string,
+    label: string,
+    value: color,
+    hex: string,
+    opacity: float,
+}
+
+// A widget or theme on the Store page.
+export struct StoreItem {
+    // `widgets/weather`, `themes/terminal`
+    key: string,
+    title: string,
+    // "Widget", or whose theme it is.
+    kind: string,
+    about: string,
+    // What a widget asks for ("" for nothing).
+    asks: string,
+    has-picture: bool,
+    picture: image,
+    // It is being fetched.
+    busy: bool,
+    // A theme that is in the library.
+    have: bool,
+}
+
+export struct ThemeCard {
+    // Where it is filed (0 Built-In, 1 Decorative, 2 Custom, 3 Imported, 4 Favourites) and its place in that
+    // group. A favourite has a second card, filed under Favourites.
+    cat: int,
+    slot: int,
+    id: string,
+    name: string,
+    author: string,
+    builtin: bool,
+    body: color,
+    band: color,
+    text: color,
+    sel: color,
+    radius: int,
+    gradient: bool,
+    body2: color,
+    header: int,
+    dim: color,
+    detail: string,
+    top: image,
+    has-top: bool,
+    // The picture is 211 x 132; the bound in it lies this far from each side.
+    room-l: float,
+    room-t: float,
+    room-r: float,
+    room-b: float,
+    title-font: string,
+    title-size: int,
+    title-bold: bool,
+    title-italic: bool,
+    title-underline: bool,
+    label-font: string,
+    label-size: int,
+    label-bold: bool,
+    label-italic: bool,
+    label-underline: bool,
+    // At least one bound uses it now.
+    in-use: bool,
+    // The line about it: its description, or where it comes from.
+    about: string,
+    favourite: bool,
+    // The name lies on a plate.
+    plate: bool,
+    tab: color,
+    // Its colour, and whether what is behind it fades into the picture.
+    ink: color,
+    soft: bool,
+    // The picture behind the icons, if it has one.
+    picture: image,
+    has-picture: bool,
+}
+
+// The user's own wallpaper, in the sizes of the previews that lie on it.
+export global Desk {
+    in property <image> wide;
+    in property <image> tall;
+}
+
+// A mock-up of a bound, used by the pictured choices. `bar`: how the title bar looks in the picture.
+export component MiniBound inherits Rectangle {
+    in property <int> tabs; // 0 one title, 1 flat tabs, 2 segmented tabs, 3 rounded tabs
+    in property <int> bar;  // 0 title bar shown, 1 shown only while the pointer is over it, 2 never shown
+    in property <bool> menu-only;
+    clip: true;
+    border-radius: 6px;
+    background: #15171b;
+    border-width: 1px;
+    border-color: #2f343d;
+    private property <length> half: (root.width - 56px) / 2;
+    // two icons
+    for k in [0, 1]: Rectangle { x: 12px + k * 34px; y: 31px; width: 20px; height: 20px; border-radius: 4px; background: #3a4150; }
+    if root.bar != 2: Rectangle {
+        y: 0px;
+        width: parent.width;
+        height: 22px;
+        background: #1f2229;
+        opacity: root.bar == 1 ? 0.45 : 1.0;
+        Rectangle { y: 21px; width: parent.width; height: 1px; background: #2f343d; }
+        // menu and close
+        for k in [0, 1, 2]: Rectangle { x: 6px; y: 7px + k * 4px; width: 9px; height: 1.5px; background: #8a909b; }
+        Path { x: parent.width - 15px; y: 7px; width: 8px; height: 8px; viewbox-width: 8; viewbox-height: 8; stroke: #8a909b; stroke-width: 1.4px; commands: "M 0 0 L 8 8 M 8 0 L 0 8"; }
+        if root.tabs == 0: Text { x: 0px; width: parent.width; height: 22px; text: "Tab One"; font-size: 9px; color: #eceef1; horizontal-alignment: center; vertical-alignment: center; }
+        if root.tabs == 1: Rectangle {
+            Text { x: 24px; width: root.half; height: 22px; text: "Tab One"; font-size: 9px; color: #eceef1; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 24px + root.half; width: root.half; height: 22px; text: "Tab Two"; font-size: 9px; color: #8a909b; horizontal-alignment: center; vertical-alignment: center; }
+            Rectangle { x: 24px + 10px; y: 18px; width: root.half - 20px; height: 2px; background: Look.accent; }
+        }
+        if root.tabs == 2: Rectangle {
+            Rectangle { x: 24px; y: 3px; width: root.half * 2; height: 16px; border-radius: 6px; background: #0e1014; border-width: 1px; border-color: #2f343d; }
+            Rectangle { x: 26px; y: 5px; width: root.half - 3px; height: 12px; border-radius: 5px; background: #2f3540; }
+            Text { x: 24px; width: root.half; height: 22px; text: "Tab One"; font-size: 9px; color: #eceef1; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 24px + root.half; width: root.half; height: 22px; text: "Tab Two"; font-size: 9px; color: #8a909b; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        if root.tabs == 3: Rectangle {
+            Rectangle { x: 24px; y: 3px; width: root.half - 3px; height: 16px; border-radius: 7px; background: #2f3540; }
+            Text { x: 24px; width: root.half; height: 22px; text: "Tab One"; font-size: 9px; color: #eceef1; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 24px + root.half; width: root.half; height: 22px; text: "Tab Two"; font-size: 9px; color: #8a909b; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+    // the pointer, for "only while the pointer is over it"
+    if root.bar == 1: Path {
+        x: parent.width * 0.62;
+        y: 8px;
+        width: 9px;
+        height: 14px;
+        viewbox-width: 9;
+        viewbox-height: 14;
+        fill: #ffffff;
+        stroke: #000000;
+        stroke-width: 0.8px;
+        commands: "M 0 0 L 0 11 L 2.8 8.4 L 5 13 L 6.8 12.2 L 4.7 7.6 L 8.4 7.4 Z";
+    }
+}
+
+export component SoftShade inherits Rectangle {
+    // Behind words on a picture: one colour, fading out at the ends (and a little at the top and bottom).
+    in property <color> tone;
+    private property <brush> fade: @linear-gradient(90deg, root.tone.with-alpha(0) 0%, root.tone.with-alpha(0.7) 18%, root.tone.with-alpha(0.7) 82%, root.tone.with-alpha(0) 100%);
+    for k in 2: Rectangle { y: k * 2px; height: parent.height - k * 4px; background: root.fade; }
+}
+
+// A mock bound drawn from the theme being edited, over a colourful backdrop so transparency shows.
+export component ThemePreview inherits Rectangle {
+    in property <[ColorSlot]> c;
+    in property <int> alpha: 228;
+    in property <int> radius: 12;
+    in property <bool> outline;
+    in property <int> outline-w: 1;
+    in property <bool> gradient;
+    in property <bool> grad-h;
+    in property <image> bg-image;
+    in property <bool> has-image;
+    in property <int> image-opacity: 255;
+    in property <int> image-fit;
+    in property <string> title-font;
+    in property <int> title-size;
+    in property <bool> title-bold: true;
+    in property <string> label-font;
+    in property <int> label-size;
+    in property <bool> band-hover;
+    in property <string> title: "Preview";
+    in property <bool> title-italic;
+    in property <bool> label-italic;
+    in property <bool> label-bold;
+    in property <int> header-h: 28;
+    in property <image> header-image;
+    in property <bool> has-header-image;
+    in property <int> header-opacity: 255;
+    in property <int> header-fit;
+    in property <image> top-image;
+    in property <bool> has-top;
+    // The picture is 360 x 280, 10 px in from the preview's corner; the bound in it lies this far from each side.
+    in property <float> room-l;
+    in property <float> room-t;
+    in property <float> room-r;
+    in property <float> room-b;
+    // How far in the buttons are, and whether the picture is the title bar.
+    in property <float> in-l;
+    in property <float> in-r;
+    in property <bool> covered;
+    // The name lies on a plate.
+    in property <bool> plate;
+    // On a picture: what the desktop makes of the colours there.
+    in property <bool> soft;
+    in property <color> ink;
+    in property <color> ink-dim;
+    in property <color> shade;
+    // Shown as a drop-down at the top of the screen: its title bar is at the bottom.
+    in property <bool> drop;
+    height: 300px;
+    private property <length> pic-x: (root.width - 360px) / 2;
+    private property <length> bound-x: root.pic-x + root.room-l * 1px;
+    private property <length> bound-y: 10px + root.room-t * 1px;
+    private property <color> body: root.c.length > 0 ? root.c[0].value : #15171b;
+    private property <color> body2: root.c.length > 9 ? root.c[9].value : #0b0c0e;
+    private property <color> band: root.c.length > 1 ? root.c[1].value.with-alpha(root.c[1].opacity / 255) : #1f2229;
+    private property <color> rule: root.c.length > 2 ? root.c[2].value.with-alpha(root.c[2].opacity / 255) : #2f343d;
+    private property <color> txt: root.c.length > 3 ? root.c[3].value.with-alpha(root.c[3].opacity / 255) : #eceef1;
+    private property <color> dim: root.c.length > 4 ? root.c[4].value.with-alpha(root.c[4].opacity / 255) : #8a909b;
+    private property <color> sel: root.c.length > 5 ? root.c[5].value.with-alpha(root.c[5].opacity / 255) : #1f3a63;
+    private property <color> sel-edge: root.c.length > 6 ? root.c[6].value.with-alpha(root.c[6].opacity / 255) : #3b8cff;
+    private property <color> tab: root.c.length > 7 ? root.c[7].value.with-alpha(root.c[7].opacity / 255) : #2f3540;
+    private property <color> o-col: root.c.length > 8 ? root.c[8].value.with-alpha(root.c[8].opacity / 255) : #2f343d;
+    private property <float> body-op: root.c.length > 0 ? root.c[0].opacity / 255 : 1;
+    private property <length> corner: (root.radius / 2) * 1px;
+    Rectangle {
+        border-radius: Look.r-panel;
+        clip: true;
+        background: Look.track;
+        Image { width: 380px; height: 300px; source: Desk.tall; image-fit: fill; }
+    }
+    // The part of a border that sticks out of the bound.
+    if root.has-top: Image { x: root.pic-x; y: 10px; width: 360px; height: 280px; source: root.top-image; image-fit: ImageFit.fill; }
+    sample := Rectangle {
+        x: root.bound-x;
+        y: root.bound-y;
+        width: 360px - (root.room-l + root.room-r) * 1px;
+        height: 280px - (root.room-t + root.room-b) * 1px;
+        border-radius: root.corner;
+        clip: true;
+        private property <length> bar-y: root.drop ? self.height - root.header-h * 1px : 0px;
+        private property <int> across: max(1, floor((self.width - 28px) / 84px));
+        // Only the background is see-through; the icons and text on it stay solid.
+        Rectangle {
+            opacity: root.alpha / 255.0 * root.body-op;
+            background: root.gradient ? (root.grad-h ? @linear-gradient(90deg, root.body, root.body2) : @linear-gradient(180deg, root.body, root.body2)) : root.body;
+            if root.has-image: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.bg-image;
+                image-fit: root.image-fit == 1 ? ImageFit.fill : (root.image-fit == 2 ? ImageFit.preserve : ImageFit.cover);
+                opacity: root.image-opacity / 255.0;
+            }
+            Rectangle { y: sample.bar-y; height: root.header-h * 1px; background: root.band-hover ? transparent : root.band; }
+            Rectangle { y: root.drop ? sample.bar-y : root.header-h * 1px - 1px; height: 1px; background: root.rule; visible: !root.band-hover && !root.covered; }
+            if root.has-header-image: Image {
+                y: sample.bar-y;
+                width: parent.width;
+                height: root.header-h * 1px;
+                source: root.header-image;
+                image-fit: root.header-fit == 1 ? ImageFit.fill : (root.header-fit == 2 ? ImageFit.preserve : ImageFit.cover);
+                opacity: root.header-opacity / 255.0;
+            }
+        }
+        if root.has-top: Image { x: root.pic-x - root.bound-x; y: 10px - root.bound-y; width: 360px; height: 280px; source: root.top-image; image-fit: ImageFit.fill; }
+        // Buttons: as on the desktop, nearer the edges on a bound too narrow for them, over a backing on a picture.
+        private property <float> in-both: root.in-l + root.in-r;
+        private property <float> in-fit: self.in-both > 0 ? min(1, max(0, self.width / 1px - 120) / self.in-both) : 1;
+        if root.has-top && !root.soft: Rectangle { x: 4px + root.in-l * sample.in-fit * 1px; y: sample.bar-y + 4px; width: 22px; height: root.header-h * 1px - 8px; border-radius: 3px; background: root.band; }
+        if root.has-top && !root.soft: Rectangle { x: parent.width - 26px - root.in-r * sample.in-fit * 1px; y: sample.bar-y + 4px; width: 22px; height: root.header-h * 1px - 8px; border-radius: 3px; background: root.band; }
+        if root.soft: SoftShade { x: root.in-l * sample.in-fit * 1px; y: sample.bar-y; width: 30px; height: root.header-h * 1px; tone: root.shade; }
+        if root.soft: SoftShade { x: parent.width - 30px - root.in-r * sample.in-fit * 1px; y: sample.bar-y; width: 30px; height: root.header-h * 1px; tone: root.shade; }
+        if root.soft: SoftShade { x: (parent.width - self.width) / 2; y: sample.bar-y; width: min(title-text.preferred-width + 40px, parent.width - 68px - sample.in-both * sample.in-fit * 1px); height: root.header-h * 1px; tone: root.shade; }
+        if (root.covered || root.plate) && !root.soft: Rectangle { x: (parent.width - self.width) / 2; y: sample.bar-y + (root.header-h * 1px - 22px) / 2; width: min(title-text.preferred-width + 20px, parent.width - 68px - sample.in-both * sample.in-fit * 1px); height: 22px; border-radius: 4px; background: root.tab; }
+        Image { x: 7px + root.in-l * sample.in-fit * 1px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/menu.svg"); colorize: root.soft ? root.ink-dim : root.dim; }
+        Image { x: parent.width - 23px - root.in-r * sample.in-fit * 1px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/close.svg"); colorize: root.soft ? root.ink-dim : root.dim; }
+        title-text := Text {
+            y: sample.bar-y;
+            width: parent.width;
+            height: root.header-h * 1px;
+            text: root.title;
+            font-italic: root.title-italic;
+            color: root.soft ? root.ink : root.txt;
+            font-family: root.title-font == "" ? "Segoe UI" : root.title-font;
+            font-size: root.title-size > 0 ? root.title-size * 1px * 1.333 : 13px;
+            font-weight: root.title-bold ? 700 : 400;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        for i in 6: Rectangle {
+            x: 14px + mod(i, sample.across) * ((parent.width - 28px) / sample.across);
+            y: (root.drop ? 0px : root.header-h * 1px) + 10px + floor(i / sample.across) * 80px;
+            width: (parent.width - 28px) / sample.across - 6px;
+            height: 78px;
+            // Only the ones there is room for.
+            visible: floor(i / sample.across) * 80px + 88px <= sample.height - root.header-h * 1px;
+            border-radius: 8px;
+            background: i == 1 ? root.sel : transparent;
+            border-width: i == 1 ? 1px : 0px;
+            border-color: root.sel-edge;
+            Image { x: (parent.width - 36px) / 2; y: 8px; width: 36px; height: 36px; source: @image-url("../assets/icons/folder.svg"); colorize: root.dim; }
+            Text {
+                y: 48px;
+                width: parent.width;
+                text: i == 0 ? "Notes" : (i == 1 ? "Photos" : (i == 2 ? "Music" : (i == 3 ? "Work" : (i == 4 ? "Games" : "Misc"))));
+                color: root.txt;
+                font-family: root.label-font == "" ? "Segoe UI" : root.label-font;
+                font-size: root.label-size > 0 ? root.label-size * 1px * 1.333 : 12px;
+                font-italic: root.label-italic;
+                font-weight: root.label-bold ? 700 : 400;
+                horizontal-alignment: center;
+            }
+        }
+        Rectangle { border-radius: root.corner; border-width: root.outline ? root.outline-w * 1px : 0px; border-color: root.o-col; background: transparent; }
+    }
+}
+
+// One line over the border picture. A cut (solid) is where the corners end; an edge (dashed) is where the
+// bound begins. Their grips sit at opposite ends, so both can be taken hold of when they lie together.
+export component CutLine inherits Rectangle {
+    in property <bool> upright;
+    in property <bool> edge;
+    callback dragged(length);
+    private property <color> ink: root.edge ? #ffffff : Look.accent;
+    private property <length> long: root.upright ? root.height : root.width;
+    // Counted in dots of the screen, so that every line is equally thick at 125% or 150% scaling too.
+    private property <length> thick: max(1, round(1.4 * (1px / 1phx))) * 1phx;
+    private property <length> at: floor(7px / 1phx) * 1phx;
+    Rectangle { x: root.upright ? root.at - 1phx : 0px; y: root.upright ? 0px : root.at - 1phx; width: root.upright ? root.thick + 2phx : parent.width; height: root.upright ? parent.height : root.thick + 2phx; background: #00000066; }
+    if !root.edge: Rectangle { x: root.upright ? root.at : 0px; y: root.upright ? 0px : root.at; width: root.upright ? root.thick : parent.width; height: root.upright ? parent.height : root.thick; background: root.ink; }
+    if root.edge: Rectangle {
+        for i in floor(root.long / 8px): Rectangle {
+            x: root.upright ? root.at : i * 8px + 1px;
+            y: root.upright ? i * 8px + 1px : root.at;
+            width: root.upright ? root.thick : 5px;
+            height: root.upright ? 5px : root.thick;
+            background: root.ink;
+        }
+    }
+    Rectangle {
+        x: root.upright ? 1px : (root.edge ? parent.width - self.width : 0px);
+        y: root.upright ? (root.edge ? parent.height - self.height : 0px) : 1px;
+        width: 13px;
+        height: 13px;
+        border-radius: root.edge ? 3px : 6px;
+        border-width: 2px;
+        border-color: #14161b;
+        background: area.has-hover || area.pressed ? Look.accent-hi : root.ink;
+    }
+    area := TouchArea {
+        mouse-cursor: root.upright ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+        moved => {
+            if (self.pressed) { root.dragged(root.upright ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y); }
+        }
+    }
+}
+
+// The border picture, the bound behind it, and the lines that cut it. All numbers are pixels of the picture.
+export component CutEditor inherits Rectangle {
+    in property <image> picture;
+    in property <int> pic-w: 1;
+    in property <int> pic-h: 1;
+    in property <color> body;
+    in-out property <int> cut-l;
+    in-out property <int> cut-t;
+    in-out property <int> cut-r;
+    in-out property <int> cut-b;
+    in-out property <int> out-l;
+    in-out property <int> out-t;
+    in-out property <int> out-r;
+    in-out property <int> out-b;
+    callback edited();
+    private property <length> pad: 18px;
+    private property <length> k: min(4px, min((root.width - 2 * root.pad) / max(1, root.pic-w), (root.height - 2 * root.pad) / max(1, root.pic-h)));
+    private property <length> pw: root.pic-w * root.k;
+    private property <length> ph: root.pic-h * root.k;
+    private property <length> ox: root.whole((root.width - root.pw) / 2);
+    private property <length> oy: root.whole((root.height - root.ph) / 2);
+    pure function whole(v: length) -> length { return round(v / 1phx) * 1phx; }
+    function at(v: int, by: length) -> int { return Math.round((v * root.k + by) / root.k); }
+    height: 250px;
+    border-radius: Look.r;
+    border-width: 1px;
+    border-color: Look.rule;
+    background: #5b6270;
+    clip: true;
+    Rectangle {
+        x: root.ox + root.out-l * root.k;
+        y: root.oy + root.out-t * root.k;
+        width: max(0px, root.pw - (root.out-l + root.out-r) * root.k);
+        height: max(0px, root.ph - (root.out-t + root.out-b) * root.k);
+        background: root.body;
+    }
+    Image { x: root.ox; y: root.oy; width: root.pw; height: root.ph; source: root.picture; image-fit: fill; image-rendering: smooth; }
+    // Cuts: a cut that moves past the bound's edge takes the edge with it.
+    CutLine { upright: true; x: root.whole(root.ox + root.cut-l * root.k - 7px); y: root.oy - root.pad; width: 15px; height: root.ph + root.pad; dragged(d) => { root.cut-l = clamp(root.at(root.cut-l, d), 0, max(0, root.pic-w - root.cut-r - 1)); root.out-l = min(root.out-l, root.cut-l); root.edited(); } }
+    CutLine { upright: true; x: root.whole(root.ox + root.pw - root.cut-r * root.k - 7px); y: root.oy - root.pad; width: 15px; height: root.ph + root.pad; dragged(d) => { root.cut-r = clamp(root.at(root.cut-r, -d), 0, max(0, root.pic-w - root.cut-l - 1)); root.out-r = min(root.out-r, root.cut-r); root.edited(); } }
+    CutLine { x: root.ox - root.pad; y: root.whole(root.oy + root.cut-t * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.cut-t = clamp(root.at(root.cut-t, d), 0, root.cut-b == 0 ? root.pic-h : max(0, root.pic-h - root.cut-b - 1)); root.out-t = min(root.out-t, root.cut-t); root.edited(); } }
+    CutLine { x: root.ox - root.pad; y: root.whole(root.oy + root.ph - root.cut-b * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.cut-b = clamp(root.at(root.cut-b, -d), 0, max(0, root.pic-h - root.cut-t - 1)); root.out-b = min(root.out-b, root.cut-b); root.edited(); } }
+    // The bound's edges, between the picture's edge and the cut.
+    CutLine { edge: true; upright: true; x: root.whole(root.ox + root.out-l * root.k - 7px); y: root.oy; width: 15px; height: root.ph + root.pad; dragged(d) => { root.out-l = clamp(root.at(root.out-l, d), 0, root.cut-l); root.edited(); } }
+    CutLine { edge: true; upright: true; x: root.whole(root.ox + root.pw - root.out-r * root.k - 7px); y: root.oy; width: 15px; height: root.ph + root.pad; dragged(d) => { root.out-r = clamp(root.at(root.out-r, -d), 0, root.cut-r); root.edited(); } }
+    CutLine { edge: true; x: root.ox; y: root.whole(root.oy + root.out-t * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.out-t = clamp(root.at(root.out-t, d), 0, root.cut-t); root.edited(); } }
+    CutLine { edge: true; x: root.ox; y: root.whole(root.oy + root.ph - root.out-b * root.k - 7px); width: root.pw + root.pad; height: 15px; dragged(d) => { root.out-b = clamp(root.at(root.out-b, -d), 0, root.cut-b); root.edited(); } }
+}
+
+// A hue strip and a square (saturation across, brightness down) to point at a colour. It only
+// reports where it was pointed; its owner keeps the numbers (h from 0 to 1).
+export component PickerPad inherits Rectangle {
+    in property <float> h;
+    in property <float> s;
+    in property <float> v;
+    callback picked(float, float, float);
+    callback done();
+    height: 178px;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 150px;
+        border-radius: 8px;
+        clip: true;
+        background: hsv(root.h * 360, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.s * parent.width - 8px;
+            y: (1 - root.v) * parent.height - 8px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.h * 360, root.s, root.v);
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.crosshair;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.picked(root.h, max(0, min(1, self.mouse-x / self.width)), 1 - max(0, min(1, self.mouse-y / self.height)));
+                } else if (e.kind == PointerEventKind.up) {
+                    root.done();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.picked(root.h, max(0, min(1, self.mouse-x / self.width)), 1 - max(0, min(1, self.mouse-y / self.height)));
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: 160px;
+        width: parent.width;
+        height: 16px;
+        border-radius: 8px;
+        clip: true;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%);
+        Rectangle { x: root.h * parent.width - 4px; width: 8px; height: parent.height; border-radius: 4px; border-width: 2px; border-color: #ffffff; background: hsv(root.h * 360, 1, 1); }
+        TouchArea {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.picked(max(0, min(0.999, self.mouse-x / self.width)), root.s, root.v);
+                } else if (e.kind == PointerEventKind.up) {
+                    root.done();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.picked(max(0, min(0.999, self.mouse-x / self.width)), root.s, root.v);
+                }
+            }
+        }
+    }
+}
+
+// Text in a theme's font, with its bold, italic and underline.
+export component StyledLabel inherits Rectangle {
+    in property <string> text;
+    in property <string> family;
+    in property <length> size: 10px;
+    in property <bool> bold;
+    in property <bool> italic;
+    in property <bool> underline;
+    in property <color> ink;
+    t := Text {
+        width: parent.width;
+        text: root.text;
+        color: root.ink;
+        font-family: root.family == "" ? "Segoe UI" : root.family;
+        font-size: root.size;
+        font-weight: root.bold ? 700 : 400;
+        font-italic: root.italic;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        visible: root.underline;
+        x: (parent.width - min(t.preferred-width, parent.width)) / 2;
+        y: (parent.height + root.size) / 2;
+        width: min(t.preferred-width, parent.width);
+        height: 1px;
+        background: root.ink;
+    }
+}
+
+// A choice with a small picture of what it does. The picture goes in as a child.
+export component StyleChoice inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    height: 112px;
+    border-radius: Look.r;
+    border-width: root.active ? 2px : 1px;
+    border-color: root.active ? Look.accent : (area.has-hover ? Look.edge-hi : Look.rule);
+    background: area.has-hover && !root.active ? Look.hover : transparent;
+    animate background, border-color { duration: Look.quick; }
+    @children
+    Text { x: 12px; y: parent.height - 32px; width: parent.width - 24px; height: 22px; text: root.text; color: Look.text; font-size: 13px; font-weight: root.active ? 600 : 400; vertical-alignment: center; horizontal-alignment: center; overflow: elide; }
+    fs := Press { act => { root.clicked(); } }
+    area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Ring { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; on: fs.ring; }
+}
+
+// The button of a font choice: the chosen font's name, written in that font.
+export component FontButton inherits Rectangle {
+    in property <string> family; // "" = the Windows font
+    in property <string> label;
+    in property <bool> open;
+    callback clicked;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.family == "" ? "Windows font" : root.family;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.clicked(); }
+    height: 32px;
+    horizontal-stretch: 1;
+    border-radius: Look.r;
+    border-width: 1px;
+    border-color: root.open ? Look.accent : (area.has-hover ? Look.edge-hi : Look.edge);
+    background: area.has-hover ? Look.field-hi : Look.field;
+    animate background, border-color { duration: Look.quick; }
+    Text {
+        x: 11px;
+        width: parent.width - 40px;
+        height: parent.height;
+        text: root.family == "" ? "Windows font" : root.family;
+        font-family: root.family == "" ? "Segoe UI" : root.family;
+        font-size: 14px;
+        color: Look.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Image { x: parent.width - 26px; width: 18px; height: 18px; source: @image-url("../assets/icons/down.svg"); colorize: Look.dim; }
+    fs := Press { act => { root.clicked(); } }
+    area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Ring { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; on: fs.ring; }
+}
+
+// A searchable list of the installed fonts, every one named in its own typeface.
+export component FontList inherits Rectangle {
+    in property <[string]> results;
+    in property <string> current; // "" = the Windows font
+    callback query(string);
+    callback picked(string);
+    height: 262px;
+    border-radius: Look.r;
+    border-width: 1px;
+    border-color: Look.edge;
+    background: Look.bg;
+    init => { search.focus(); }
+    search := Field {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        placeholder-text: "Search fonts";
+        icon: @image-url("../assets/icons/search.svg");
+        edited(t) => { root.query(t); }
+        // Enter takes the first one.
+        key-pressed(e) => {
+            if (e.text == "\n" && root.results.length > 0) { root.picked(root.results[0]); return accept; }
+            return reject;
+        }
+    }
+    ListView {
+        x: 4px;
+        y: 48px;
+        width: parent.width - 8px;
+        height: parent.height - 54px;
+        for name in root.results: Rectangle {
+            height: 34px;
+            border-radius: Look.r - 2px;
+            background: row.has-hover ? Look.field-hi : transparent;
+            private property <bool> on: name == "Windows font" ? root.current == "" : name == root.current;
+            Text {
+                x: 10px;
+                width: parent.width - 44px;
+                height: parent.height;
+                text: name;
+                font-family: name == "Windows font" ? "Segoe UI" : name;
+                font-size: 16px;
+                color: Look.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if self.on: Image { x: parent.width - 28px; width: 16px; height: 16px; source: @image-url("../assets/icons/check.svg"); colorize: Look.accent-text; }
+            row := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(name); } }
+        }
+    }
+    if root.results.length == 0: Text {
+        x: 0px;
+        y: 80px;
+        width: parent.width;
+        text: "No font has this name";
+        color: Look.dim;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+}
+
+// A recording of a feature on the real desktop, with what to do beside it (its children). Several recordings play
+// one after the other, with their names in a row below; a click stays on one.
+export component Showcase inherits Rectangle {
+    in property <image> frame;
+    // How wide the recording is shown.
+    in property <length> shown-w;
+    in property <float> aspect: 1.78;
+    in property <[string]> names;
+    in property <int> current;
+    callback pick(int);
+    private property <length> shown-h: root.shown-w / root.aspect;
+    height: max(root.shown-h + (root.names.length > 1 ? 38px : 0px), side.preferred-height);
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.shown-w;
+        height: root.shown-h;
+        border-radius: Look.r-panel;
+        clip: true;
+        background: #0b0c0e;
+        Image { width: parent.width; height: parent.height; source: root.frame; image-fit: fill; }
+    }
+    // (A line round it, so that a dark recording has an edge on a dark page.)
+    Rectangle { x: 0px; y: 0px; width: root.shown-w; height: root.shown-h; border-radius: Look.r-panel; border-width: 1px; border-color: Look.dark ? #ffffff1f : #0000001f; }
+    if root.names.length > 1: HorizontalLayout {
+        x: 0px;
+        y: root.shown-h + 2px;
+        width: root.shown-w;
+        height: 34px;
+        alignment: center;
+        for n[i] in root.names: SubTab { text: n; active: i == root.current; clicked => { root.pick(i); } }
+    }
+    side := VerticalLayout {
+        x: root.shown-w + 28px;
+        y: 0px;
+        width: parent.width - self.x;
+        alignment: start;
+        spacing: 12px;
+        @children
+    }
+}
+
+// ---- rows of the theme editor ----
+
+// One side of the border in numbers.
+export component CutRow inherits HorizontalLayout {
+    in property <string> side;
+    in property <int> most: 8000;
+    in-out property <int> cut;
+    in-out property <int> out;
+    callback edited();
+    height: 32px;
+    spacing: 8px;
+    alignment: start;
+    Text { width: 62px; text: root.side; color: Look.text; font-size: 13px; vertical-alignment: center; }
+    Number { label: root.side + ": where the corner ends"; minimum: 0; maximum: root.most; value <=> root.cut; edited(v) => { root.out = min(root.out, v); root.edited(); } }
+    Number { label: root.side + ": how far it sticks out"; minimum: 0; maximum: root.cut; value <=> root.out; edited(v) => { root.edited(); } }
+}
+
+// A name on the left and a few choices on the right.
+export component ChoiceRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> current;
+    callback picked(int);
+    height: 40px;
+    spacing: 12px;
+    Text { text: root.label; color: Look.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    VerticalLayout { alignment: center; Segment { label: root.label; options: root.options; current: root.current; picked(i) => { root.picked(i); } } }
+}
+
+// How an edge fills the space between two corners.
+export component FillRow inherits ChoiceRow {
+    in-out property <int> fill;
+    callback edited();
+    options: ["Stretch", "Whole tiles", "Repeat"];
+    current: root.fill;
+    picked(i) => { root.fill = i; root.edited(); }
+}
+
+// One slider of the simple colour picker.
+export component PickRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    callback edited(float);
+    callback released();
+    height: 32px;
+    spacing: 8px;
+    Text { width: 84px; text: root.label; color: Look.text; font-size: 13px; vertical-alignment: center; }
+    VerticalLayout {
+        alignment: center;
+        Slide {
+            label: root.label;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            value: root.value;
+            changed(v) => { root.edited(v); }
+            released(v) => { root.released(); }
+        }
+    }
+    Text { width: 44px; text: root.shown; color: Look.dim; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+}
+
+export component SliderRow inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    // How much one press of an arrow key is.
+    in property <float> step: 1;
+    in property <string> unit;
+    callback edited();
+    callback released();
+    height: 38px;
+    spacing: 8px;
+    Text { text: root.label; color: Look.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    VerticalLayout {
+        width: 180px;
+        alignment: center;
+        Slide {
+            label: root.label;
+            step: root.step;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            value: root.value;
+            changed(v) => { root.value = v; root.edited(); }
+            released(v) => { root.released(); }
+        }
+    }
+    Text { width: root.unit == "" ? 32px : 52px; text: Math.round(root.value) + root.unit; color: Look.dim; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+}
+
+// On or off, in the theme editor.
+export component SwitchRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    HorizontalLayout {
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.label; color: Look.text; font-size: 13px; wrap: word-wrap; }
+            if root.hint != "": Note { text: root.hint; }
+        }
+        VerticalLayout { alignment: center; t := Toggle { label: root.label + ". " + root.hint; checked <=> root.checked; toggled(v) => { root.toggled(v); } } }
+    }
+    TouchArea { x: 0px; width: parent.width - 46px; clicked => { t.flip(); } }
+}
+
+// A picture's file name, with buttons to choose one and to take it out.
+export component PictureRow inherits HorizontalLayout {
+    in property <string> name;
+    // It cannot be read.
+    in property <bool> bad;
+    callback browse();
+    callback clear();
+    height: 32px;
+    spacing: 8px;
+    Text { text: root.name == "" ? "No picture" : root.name; color: root.bad ? Look.warn : (root.name == "" ? Look.dim : Look.text); font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    if root.name != "": Button { text: "Remove"; label: "Remove the picture"; quiet: true; clicked => { root.clear(); } }
+    Button { text: root.name == "" ? "Choose…" : "Change…"; label: "Choose a picture"; clicked => { root.browse(); } }
+}
+
+// A colour: a swatch and a hex box, opening to hue, saturation and brightness sliders (and, if wanted, a graphical picker).
+export component ColorField inherits Rectangle {
+    in property <string> label;
+    in property <color> value;
+    in property <string> hex;
+    in-out property <bool> open;
+    in property <int> reset;
+    in property <float> alpha-value: 255;
+    callback opacity-changed(float);
+    changed reset => { root.open = false; }
+    callback changed(color);
+    callback hex-edited(string);
+    private property <float> h;
+    private property <float> sat;
+    private property <float> val;
+    in-out property <bool> pad;
+    function flip() {
+        root.open = !root.open;
+        if root.open {
+            root.h = root.value.to-hsv().hue;
+            root.sat = root.value.to-hsv().saturation;
+            root.val = root.value.to-hsv().value;
+        }
+    }
+    // A colour typed in the box (or set from outside) moves the sliders to it. What the sliders
+    // themselves just made is left alone, so dragging never fights this.
+    changed value => {
+        if (root.open && hsv(root.h, root.sat, root.val) != root.value) {
+            root.h = root.value.to-hsv().hue;
+            root.sat = root.value.to-hsv().saturation;
+            root.val = root.value.to-hsv().value;
+        }
+    }
+    height: root.open ? (root.pad ? 412px : 226px) : 38px;
+    clip: true;
+    animate height { duration: Look.slow; easing: ease-out; }
+    Text { x: 0px; y: 0px; height: 38px; text: root.label; color: Look.text; font-size: 13px; vertical-alignment: center; }
+    Field {
+        x: parent.width - 96px;
+        y: 3px;
+        width: 96px;
+        label: root.label + ", colour code";
+        text: root.hex;
+        accepted(t) => { root.hex-edited(t); }
+    }
+    Rectangle {
+        x: parent.width - 96px - 44px;
+        y: 5px;
+        width: 36px;
+        height: 28px;
+        border-radius: Look.r;
+        background: root.value;
+        border-width: 1px;
+        border-color: swatch-area.has-hover || root.open ? Look.text : Look.edge-hi;
+        accessible-role: button;
+        accessible-label: root.label + ", sliders";
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-default => { root.flip(); }
+        fs := Press { act => { root.flip(); } }
+        swatch-area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.flip(); } }
+        Ring { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; on: fs.ring; }
+    }
+    if root.open: VerticalLayout {
+        y: 42px;
+        height: 136px;
+        spacing: 2px;
+        PickRow { label: "Hue"; maximum: 359; value: root.h; shown: Math.round(root.h) + "°"; edited(v) => { root.h = v; root.changed(hsv(root.h, root.sat, root.val)); } }
+        PickRow { label: "Saturation"; value: root.sat; shown: Math.round(root.sat * 100) + "%"; edited(v) => { root.sat = v; root.changed(hsv(root.h, root.sat, root.val)); } }
+        PickRow { label: "Brightness"; value: root.val; shown: Math.round(root.val * 100) + "%"; edited(v) => { root.val = v; root.changed(hsv(root.h, root.sat, root.val)); } }
+        PickRow { label: "Opacity"; maximum: 255; value: root.alpha-value; shown: Math.round(root.alpha-value / 2.55) + "%"; edited(v) => { root.opacity-changed(v); } }
+    }
+    if root.open: Button { x: 0px; y: 184px; width: self.preferred-width; text: root.pad ? "Hide the colour square" : "Pick from a colour square"; clicked => { root.pad = !root.pad; } }
+    if root.open && root.pad: PickerPad {
+        x: 0px;
+        y: 226px;
+        width: min(parent.width, 360px);
+        h: root.h / 360;
+        s: root.sat;
+        v: root.val;
+        picked(nh, ns, nv) => { root.h = nh * 360; root.sat = ns; root.val = nv; root.changed(hsv(root.h, root.sat, root.val)); }
+    }
+}
+
+// ---- tiles ----
+
+// A theme in the library: a small desktop with a bound in that theme (its border, title and icon names in its fonts).
+export component ThemeTile inherits Rectangle {
+    in property <ThemeCard> t;
+    in property <bool> active;
+    callback clicked;
+    callback edit;
+    callback star;
+    accessible-role: button;
+    accessible-label: root.t.name + (root.t.in-use ? ", in use" : "") + (root.active ? ", selected" : "") + ". " + root.t.about;
+    accessible-action-default => { root.clicked(); }
+    private property <bool> over: area.has-hover || star-area.has-hover;
+    // Sizes in the preview are 60% of the real ones.
+    private property <length> pic-x: (root.width - 211px) / 2;
+    private property <length> bound-x: root.t.has-top ? root.pic-x + root.t.room-l * 1px : (root.width - 211px) / 2;
+    private property <length> bound-y: 10px + (root.t.has-top ? root.t.room-t * 1px : 0px);
+    private property <length> head: min(max(14px, root.t.header * 0.6px), 30px);
+    border-radius: Look.r-panel;
+    background: Look.panel;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: 152px;
+        border-top-left-radius: Look.r-panel - 1px;
+        border-top-right-radius: Look.r-panel - 1px;
+        clip: true;
+        background: Look.track;
+        Image { x: (parent.width - self.width) / 2; width: 400px; height: 152px; source: Desk.wide; image-fit: fill; }
+        // The border, all of it.
+        if root.t.has-top: Image { x: root.pic-x; y: 10px; width: 211px; height: 132px; source: root.t.top; image-fit: fill; }
+        Rectangle {
+            x: root.bound-x;
+            y: root.bound-y;
+            width: root.t.has-top ? 211px - (root.t.room-l + root.t.room-r) * 1px : 211px;
+            height: root.t.has-top ? 132px - (root.t.room-t + root.t.room-b) * 1px : 132px;
+            border-radius: (root.t.radius / 2) * 1px;
+            clip: true;
+            background: root.t.gradient ? @linear-gradient(180deg, root.t.body, root.t.body2) : root.t.body;
+            if root.t.has-picture: Image { width: parent.width; height: parent.height; source: root.t.picture; image-fit: fill; }
+            Rectangle { y: 0px; height: root.head; background: root.t.band; }
+            // The part of the border that lies on the bound, under the title and icons.
+            if root.t.has-top: Image { x: root.pic-x - root.bound-x; y: 10px - root.bound-y; width: 211px; height: 132px; source: root.t.top; image-fit: fill; }
+            if root.t.soft: SoftShade { x: (parent.width - self.width) / 2; y: 0px; width: 84px; height: root.head; tone: root.t.tab; }
+            if root.t.plate && !root.t.soft: Rectangle { x: (parent.width - self.width) / 2; y: 1px; width: 64px; height: root.head - 2px; border-radius: 3px; background: root.t.tab; }
+            StyledLabel {
+                y: 0px;
+                width: parent.width;
+                height: root.head;
+                text: "Shortcuts";
+                family: root.t.title-font;
+                size: min(root.t.title-size > 0 ? root.t.title-size * 0.8px : 10px, root.head - 2px);
+                bold: root.t.title-bold;
+                italic: root.t.title-italic;
+                underline: root.t.title-underline;
+                ink: root.t.ink;
+            }
+            for name[k] in ["Documents", "Photos", "Games"]: Rectangle {
+                x: 6px + k * ((parent.width - 12px) / 3);
+                y: root.head + 6px;
+                width: (parent.width - 12px) / 3;
+                height: 52px;
+                border-radius: 6px;
+                background: k == 1 ? root.t.sel : transparent;
+                Rectangle { x: (parent.width - 22px) / 2; y: 4px; width: 22px; height: 22px; border-radius: 5px; background: k == 0 ? #f2c14e : (k == 1 ? #7fb0ff : #ff8fa3); }
+                StyledLabel {
+                    y: 28px;
+                    width: parent.width;
+                    height: 18px;
+                    text: name;
+                    family: root.t.label-font;
+                    size: min(root.t.label-size > 0 ? root.t.label-size * 0.8px : 9px, 12px);
+                    bold: root.t.label-bold;
+                    italic: root.t.label-italic;
+                    underline: root.t.label-underline;
+                    ink: root.t.text;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        x: 14px;
+        y: 162px;
+        width: parent.width - 28px;
+        height: 20px;
+        spacing: 8px;
+        Text { text: root.t.name; color: Look.text; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if root.t.in-use: Tag { text: "In use"; lit: true; }
+    }
+    Text { x: 14px; y: 185px; width: parent.width - 28px; height: 34px; text: root.t.about; color: Look.dim; font-size: 12px; wrap: word-wrap; overflow: elide; }
+    Rectangle { border-radius: Look.r-panel; border-width: root.active ? 2px : 1px; border-color: root.active ? Look.accent : (root.over ? Look.edge-hi : Look.rule); animate border-color { duration: Look.quick; } }
+    fs := Press { act => { root.clicked(); } }
+    area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } double-clicked => { root.edit(); } }
+    Ring { x: -4px; y: -4px; width: parent.width + 8px; height: parent.height + 8px; round: Look.r-panel + 4px; on: fs.ring; }
+    // The star: always there on a favourite, on the others while the pointer is over the card (or it is selected).
+    Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        opacity: root.t.favourite || root.active || root.over || fs.has-focus || star-keys.has-focus ? 1 : 0;
+        animate opacity { duration: Look.quick; }
+        background: star-area.has-hover ? #0a0c10f0 : #0a0c10b0;
+        accessible-role: checkbox;
+        accessible-label: "Favourite: " + root.t.name;
+        accessible-checkable: true;
+        accessible-checked: root.t.favourite;
+        accessible-action-default => { root.star(); }
+        Path {
+            x: 6px;
+            y: 6px;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 12 2.6 L 14.9 8.6 L 21.5 9.5 L 16.7 14.1 L 17.9 20.7 L 12 17.5 L 6.1 20.7 L 7.3 14.1 L 2.5 9.5 L 9.1 8.6 Z";
+            fill: root.t.favourite ? Look.accent : transparent;
+            stroke: root.t.favourite ? Look.accent : #ffffff;
+            stroke-width: 1.5px;
+        }
+        star-keys := Press { act => { root.star(); } }
+        star-area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.star(); } }
+        Ring { x: -3px; y: -3px; width: 34px; height: 34px; round: 17px; on: star-keys.ring; }
+    }
+}
+
+// One widget or theme on the Store page.
+export component StoreTile inherits Rectangle {
+    in property <StoreItem> t;
+    callback add;
+    callback show;
+    in property <length> picture-w;
+    border-radius: Look.r-panel;
+    background: Look.panel;
+    frame := Rectangle {
+        x: 1px;
+        y: 1px;
+        width: root.picture-w;
+        height: self.width * 440 / 590;
+        border-top-left-radius: Look.r-panel - 1px;
+        border-top-right-radius: Look.r-panel - 1px;
+        clip: true;
+        background: #5c6a80;
+        if root.t.has-picture: Image { width: 100%; height: 100%; source: root.t.picture; image-fit: fill; }
+        if !root.t.has-picture: Text { text: root.t.title; color: #ffffff; font-size: 14px; font-weight: 600; }
+    }
+    HorizontalLayout {
+        x: 14px;
+        y: frame.height + 13px;
+        width: parent.width - 26px;
+        height: 36px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text { text: root.t.title; color: Look.text; font-size: 13px; font-weight: 600; overflow: elide; }
+            Text { text: root.t.kind; color: Look.dim; font-size: 12px; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.t.busy ? "Adding…" : (root.t.have ? "Show" : "Add");
+                label: (root.t.have ? "Show " : "Add ") + root.t.title;
+                enabled: !root.t.busy;
+                clicked => { if (root.t.have) { root.show(); } else { root.add(); } }
+            }
+        }
+    }
+    VerticalLayout {
+        x: 14px;
+        y: frame.height + 56px;
+        width: parent.width - 28px;
+        spacing: 6px;
+        alignment: start;
+        Text { text: root.t.about; color: Look.text; font-size: 12px; wrap: word-wrap; }
+        if root.t.asks != "": Note { text: "Asks to " + root.t.asks; }
+    }
+    Rectangle { border-radius: Look.r-panel; border-width: 1px; border-color: Look.rule; }
+}

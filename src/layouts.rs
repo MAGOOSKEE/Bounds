@@ -853,6 +853,26 @@ pub fn load_bitmap_alpha(path: &Path) -> Option<(HBITMAP, i32, i32)> {
 /// A picture's pixels with their transparency (premultiplied BGRA).
 pub fn load_pixels(path: &Path) -> Option<crate::frame::Pic> {
     let (bmp, w, h) = load_bitmap_alpha(path)?;
+    pixels_of(bmp, w, h)
+}
+
+/// The desktop wallpaper scaled to cover `w` x `h`. Without one it is the desktop's own colour.
+pub fn wallpaper_pixels(w: i32, h: i32) -> crate::frame::Pic {
+    let bmp = unsafe {
+        let dc = GetDC(None);
+        let bmp = wallpaper(dc, w, h);
+        ReleaseDC(None, dc);
+        bmp
+    };
+    bmp.and_then(|b| pixels_of(b, w, h)).unwrap_or_else(|| {
+        // (Windows gives it as blue, green, red.)
+        let c = unsafe { GetSysColor(COLOR_BACKGROUND) };
+        crate::frame::Pic { px: vec![(c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF); (w * h).max(0) as usize], w, h }
+    })
+}
+
+/// A bitmap's pixels. The bitmap is gone afterwards.
+fn pixels_of(bmp: HBITMAP, w: i32, h: i32) -> Option<crate::frame::Pic> {
     let mut px = vec![0u32; (w * h) as usize];
     unsafe {
         let dc = GetDC(None);

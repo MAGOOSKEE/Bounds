@@ -3,6 +3,17 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.5.0
+- The settings window is new from top to bottom: clearer pages, larger writing, and less to read before you get to work.
+- It has a light and a dark look. It follows Windows, or choose one under Settings, Light or dark.
+- Find a setting: type what you are looking for in the box at the top left, or press Ctrl+F.
+- Every button, list and slider can be used with the keyboard, and shows where you are. Ctrl+Tab goes to the next tab.
+- Themes are shown on your own wallpaper, with as much of it showing through as on the desktop.
+- The recordings in the settings are sharp in every window size.
+- Bounds asks before it removes a bound, a layout or a theme.
+- Animations are off in the settings when they are off in Windows.
+- Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
+
 ## 0.4.2
 - Store: more widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
 - “Add to Bounds” buttons in the website's store. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.

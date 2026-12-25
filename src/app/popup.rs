@@ -19,6 +19,8 @@ thread_local! {
     /// The list of widgets beside the menu, while it is open, and the row lit in it.
     static POP_LIST: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static POP_LIST_HOVER: Cell<i32> = const { Cell::new(-1) };
+    /// Which of Esc and the mouse buttons were down when `dismissed` last looked.
+    static POP_KEYS: Cell<[bool; 4]> = const { Cell::new([false; 4]) };
     static POP_LIST_ROWS: RefCell<Vec<widgets::Row>> = const { RefCell::new(Vec::new()) };
 }
 pub(crate) const T_POP: usize = 2;
@@ -290,13 +292,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
     }
 }
 
-/// Where the Create menu is on the screen (None when it is not up): for the mouse watcher.
-pub(crate) static POP_SCREEN: Mutex<Option<RECT>> = Mutex::new(None);
-
 pub(crate) fn pop_close() {
-    if let Ok(mut g) = POP_SCREEN.lock() {
-        *g = None;
-    }
     let ctl = CTL.with(|c| c.get());
     POP_FADE.with(|f| f.set(0));
     POP_STATE.with(|s| s.set(0));
@@ -343,11 +339,10 @@ pub(crate) fn pop_show(target: RECT) {
             return;
         }
         POP.with(|p| p.set(h));
-        if let Ok(mut g) = POP_SCREEN.lock() {
-            *g = Some(RECT { left: x, top: y, right: x + w_, bottom: y + h_ });
-        }
         POP_RECT.with(|r| r.set(target));
         POP_BORN.with(|b| b.set(now_ms()));
+        // (The presses of the drag itself do not count.)
+        dismissed();
         let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
         let ctl = CTL.with(|c| c.get());
         SetTimer(Some(ctl), T_POP, 40, None);
@@ -455,6 +450,20 @@ pub(crate) fn pop_box() -> RECT {
     b
 }
 
+/// Has Esc been pressed, or a mouse button outside the menu, since this was last asked? The menu never has the
+/// focus, so nothing else tells it.
+fn dismissed() -> bool {
+    // (All of them are asked, so that none is left over for the next time. One that has been held down since the
+    // drag is no press.)
+    let keys = [VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| unsafe { GetAsyncKeyState(k.0 as i32) });
+    let before = POP_KEYS.with(|k| k.replace(keys.map(|k| k < 0)));
+    let pressed = |i: usize| keys[i] & 1 != 0 || (keys[i] < 0 && !before[i]);
+    let (esc, click) = (pressed(0), (1..4).any(pressed));
+    let over = unsafe { WindowFromPoint(cursor_pos()) };
+    let on_menu = !over.is_invalid() && [POP.with(|p| p.get()), POP_LIST.with(|p| p.get())].contains(&over);
+    esc || (click && !on_menu)
+}
+
 /// Every 40 ms while the popup is up or faded away. The menu and its rectangle stay solid near
 /// them, fade as the pointer moves away and are gone far away; coming back brings them back.
 pub(crate) fn pop_tick() {
@@ -467,7 +476,7 @@ pub(crate) fn pop_tick() {
             let d = dist_to_rect(c, &pop_box());
             let f = (1.0 - (d - stable) / (gone - stable).max(1.0)).clamp(0.0, 1.0) as f32;
             let old = now_ms().saturating_sub(POP_BORN.with(|b| b.get())) > 30_000;
-            if old {
+            if old || dismissed() {
                 start_fade(false);
             } else if POP.with(|p| p.get()).is_invalid() || f <= 0.0 {
                 // Once it has faded away completely it does not come back.

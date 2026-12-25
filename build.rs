@@ -129,7 +129,7 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
     // Settings window: its toolkit and an include path for the generated logo picture.
-    let cfg = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()).with_include_paths(vec![out.clone()]);
+    let cfg = slint_build::CompilerConfiguration::new().with_style("fluent".into()).with_include_paths(vec![out.clone()]);
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build_lua(&root);

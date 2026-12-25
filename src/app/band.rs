@@ -397,20 +397,8 @@ pub(crate) static MENU_MODE: AtomicU32 = AtomicU32::new(0);
 /// the whole arrangement with the resolution.
 pub(crate) static RES_UNIFORM: AtomicBool = AtomicBool::new(false);
 
-/// Are Windows' apps set to the dark look?
-pub(crate) fn windows_apps_dark() -> bool {
-    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    let (mut data, mut size) = (1u32, 4u32);
-    let r = unsafe { SHRegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), SRRF_RT_REG_DWORD as i32, None, Some(&mut data as *mut u32 as *mut c_void), Some(&mut size)) };
-    r == ERROR_SUCCESS && data == 0
-}
-
 pub(crate) fn menus_dark() -> bool {
-    match MENU_MODE.load(Ordering::Relaxed) {
-        1 => false,
-        2 => true,
-        _ => windows_apps_dark(),
-    }
+    bounds_core::look::dark(MENU_MODE.load(Ordering::Relaxed))
 }
 
 /// Tell Windows how this program's own menus should look. (Windows has no documented switch for

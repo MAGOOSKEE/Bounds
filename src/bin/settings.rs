@@ -9,15 +9,18 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bounds_core::frame::{Fill, Frame, Pic};
+use bounds_core::scale::scaled;
 use bounds_core::theme::{self, Border, Theme};
-use bounds_core::{credits, integration, ipc, layouts, link, model, reel::Reel, settings, setup, sort, store, update};
+use bounds_core::{credits, find, integration, ipc, layouts, link, look, model, reel::Reel, settings, setup, sort, store, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::LPARAM;
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, IsWindowVisible, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, EnumThreadWindows, FindWindowW, IsWindowVisible, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
 use windows::Win32::UI::Shell::ShellExecuteW;
 
 slint::include_modules!();
@@ -41,7 +44,7 @@ fn bound_rows() -> Vec<BoundRow> {
             if d.tab != 0 {
                 detail.push_str("  ·  in a tab group");
             }
-            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder link" } else if !d.widget.is_empty() { "Widget" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, bar: d.bar as i32, explore: d.explore, portal }
+            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { 1 } else { i32::from(!d.widget.is_empty()) * 2 }, detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, bar: d.bar as i32, explore: d.explore }
         })
         .collect()
 }
@@ -125,7 +128,7 @@ fn from_color(c: slint::Color) -> u32 {
 }
 
 fn hex_of(c: u32) -> String {
-    format!("#{c:06x}")
+    format!("#{c:06X}")
 }
 
 fn parse_hex(t: &str) -> Option<u32> {
@@ -177,11 +180,7 @@ fn picture(path: &str) -> Option<slint::Image> {
         }
     }
     let pic = layouts::load_pixels(path)?;
-    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(pic.w as u32, pic.h as u32);
-    for (to, p) in px.make_mut_slice().iter_mut().zip(&pic.px) {
-        *to = slint::Rgba8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8, a: (p >> 24) as u8 };
-    }
-    Some(slint::Image::from_rgba8_premultiplied(px))
+    Some(image_of(&pic, true))
 }
 
 /// A picture's pixels, premultiplied as the borders want them.
@@ -362,13 +361,19 @@ fn rgb_to_hsv(c: u32) -> (f32, f32, f32) {
     (h, if mx <= 0.0 { 0.0 } else { d / mx }, mx)
 }
 
+/// A picture of the Store in the size it is shown in.
+fn small(p: &slint::SharedPixelBuffer<slint::Rgb8Pixel>, (w, h): (u32, u32)) -> slint::Image {
+    let px = scaled(p.as_bytes(), 3, (p.width(), p.height()), (w, h));
+    if px.is_empty() { slint::Image::from_rgb8(p.clone()) } else { slint::Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(&px, w, h)) }
+}
+
 /// Bring the picker's colours and code in line with its hue, saturation and brightness.
 fn sync_picker(u: &SettingsWindow) {
     let (h, s, v) = (u.get_pk_h(), u.get_pk_s(), u.get_pk_v());
     let rgb = hsv_to_rgb(h, s, v);
     u.set_pk_colour(to_color(rgb));
     u.set_pk_hue_colour(to_color(hsv_to_rgb(h, 1.0, 1.0)));
-    u.set_pk_hex(format!("{rgb:06X}").into());
+    u.set_pk_hex(format!("#{rgb:06X}").into());
 }
 
 /// The ids of the themes some bound uses right now.
@@ -397,6 +402,10 @@ fn theme_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
     cards
 }
 
+fn see_through(c: u32, alpha: u8) -> slint::Color {
+    slint::Color::from_argb_u8(alpha, (c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
 /// Every theme's card in its own group.
 fn own_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
     let used = themes_in_use();
@@ -412,7 +421,7 @@ fn own_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
         .map(|(t, cat, slot)| (t, cat, slot, t.border().and_then(|b| framed(&b, Sample::default(), 211, 132, 0.6, scale))))
         .map(|(t, cat, slot, top)| (t, cat, slot, top.as_ref().map(|f| f.room).unwrap_or_default(), top))
         .map(|(t, cat, slot, room, top)| (t, cat, slot, room, title_colours(top.as_ref().and_then(|f| f.bar), t.text, t.dim, t.body, t.tab), top))
-        .map(|(t, cat, slot, room, [ink, _, shade], top)| ThemeCard { soft: top.as_ref().is_some_and(|f| f.bar.is_some()), ink, cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), has_top: top.is_some(), top: top.map(|f| f.image).unwrap_or_default(), room_l: room[0], room_t: room[1], room_r: room[2], room_b: room[3], title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id), about: theme_about(t).into(), favourite: st.is_favourite(&t.id), plate: t.keep_hover || t.border().is_some_and(|b| b.covers_bar()), tab: shade })
+        .map(|(t, cat, slot, room, [ink, _, shade], top)| ThemeCard { soft: top.as_ref().is_some_and(|f| f.bar.is_some()), ink, cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: see_through(t.body, t.alpha), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: see_through(t.body2, t.alpha), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), has_top: top.is_some(), top: top.map(|f| f.image).unwrap_or_default(), room_l: room[0], room_t: room[1], room_r: room[2], room_b: room[3], title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id), has_picture: !t.image.is_empty(), picture: back_of(t, scale).unwrap_or_default(), about: theme_about(t).into(), favourite: st.is_favourite(&t.id), plate: t.keep_hover || t.border().is_some_and(|b| b.covers_bar()), tab: shade })
         .collect()
 }
 
@@ -697,29 +706,74 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
     t
 }
 
-/// A picture in another size, every pixel the mean of those it stands for. (This window's own scaling leaves pixels
-/// out, which makes small writing in a picture hard to read.)
-fn shrunk(p: &slint::SharedPixelBuffer<slint::Rgb8Pixel>, (w, h): (u32, u32)) -> slint::SharedPixelBuffer<slint::Rgb8Pixel> {
-    // For each new pixel along a side: which old ones, and how much of each.
-    let shares = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
-        let one = from as f32 / to as f32;
-        (0..to)
-            .map(|i| {
-                let (a, b) = (i as f32 * one, ((i + 1) as f32 * one).min(from as f32));
-                (a as u32..(b.ceil() as u32).min(from)).map(|j| (j as usize, (b.min(j as f32 + 1.0) - a.max(j as f32)) / (b - a))).filter(|s| s.1 > 0.0).collect()
-            })
-            .collect()
-    };
-    let (old, side) = (p.as_slice(), p.width() as usize);
-    let mean = |some: &[(usize, f32)], at: &dyn Fn(usize) -> [f32; 3]| some.iter().fold([0f32; 3], |t, &(j, k)| { let c = at(j); [t[0] + c[0] * k, t[1] + c[1] * k, t[2] + c[2] * k] });
-    let across = shares(p.width(), w);
-    let lines: Vec<[f32; 3]> = (0..p.height() as usize).flat_map(|y| across.iter().map(move |s| (y, s))).map(|(y, s)| mean(s, &|x| { let c = old[y * side + x]; [c.r as f32, c.g as f32, c.b as f32] })).collect();
-    let mut out = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
-    for ((y, x), px) in shares(p.height(), h).iter().flat_map(|s| (0..w as usize).map(move |x| (s, x))).zip(out.make_mut_slice()) {
-        let c = mean(y, &|line| lines[line * w as usize + x]);
-        *px = slint::Rgb8Pixel { r: c[0].round() as u8, g: c[1].round() as u8, b: c[2].round() as u8 };
+/// The user's wallpaper behind the previews of themes. (Read beside this thread: it can be a large picture.)
+fn show_desk(ui: &SettingsWindow) {
+    let (weak, k) = (ui.as_weak(), ui.window().scale_factor());
+    std::thread::spawn(move || {
+        let sizes = [(400.0, 152.0), (380.0, 300.0)].map(|(w, h)| ((w * k).round() as i32, (h * k).round() as i32));
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let pictures = sizes.map(|(w, h)| layouts::wallpaper_pixels(w, h));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(u) = weak.upgrade() else { return };
+            let [wide, tall] = pictures.map(|p| image_of(&p, false));
+            u.global::<Desk>().set_wide(wide);
+            u.global::<Desk>().set_tall(tall);
+        });
+    });
+}
+
+/// A picture for the window. (Without `see_through` it has no holes, whatever its fourth bytes say.)
+fn image_of(pic: &Pic, see_through: bool) -> slint::Image {
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(pic.w as u32, pic.h as u32);
+    for (to, p) in px.make_mut_slice().iter_mut().zip(&pic.px) {
+        *to = slint::Rgba8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8, a: if see_through { (p >> 24) as u8 } else { 255 } };
     }
-    out
+    slint::Image::from_rgba8_premultiplied(px)
+}
+
+thread_local! {
+    /// The small pictures of themes with a picture behind the icons, by its file and size.
+    static BACKS: RefCell<std::collections::HashMap<String, slint::Image>> = RefCell::default();
+}
+
+/// A theme's picture behind the icons as its card shows it: with the theme's opacity, on a bound of 211 x 132.
+fn back_of(t: &Theme, scale: f32) -> Option<slint::Image> {
+    if t.image.is_empty() {
+        return None;
+    }
+    let changed = std::fs::metadata(&t.image).and_then(|m| m.modified()).ok()?;
+    let key = format!("{}|{changed:?}|{scale}|{}|{}|{}", t.image, t.image_fit, t.image_opacity, t.alpha);
+    if let Some(i) = BACKS.with(|b| b.borrow().get(&key).cloned()) {
+        return Some(i);
+    }
+    let pic = layouts::load_pixels(std::path::Path::new(&t.image))?;
+    let (w, h) = ((211.0 * scale).round(), (132.0 * scale).round());
+    // Covering the bound, stretched over it, or in its middle at 60% of its size.
+    let (pw, ph) = (pic.w as f32, pic.h as f32);
+    let (kx, ky) = match t.image_fit {
+        1 => (w / pw, h / ph),
+        2 => (0.6 * scale, 0.6 * scale),
+        _ => ((w / pw).max(h / ph), (w / pw).max(h / ph)),
+    };
+    let (nw, nh) = ((pw * kx).round().max(1.0) as i32, (ph * ky).round().max(1.0) as i32);
+    let bytes: Vec<u8> = pic.px.iter().flat_map(|p| p.to_le_bytes()).collect();
+    let small = scaled(&bytes, 4, (pic.w as u32, pic.h as u32), (nw as u32, nh as u32));
+    let (w, h) = (w as i32, h as i32);
+    let see = (t.image_opacity as u32 * t.alpha as u32) / 255;
+    let mut out = Pic::blank(w, h);
+    let (dx, dy) = ((w - nw) / 2, (h - nh) / 2);
+    for y in dy.max(0)..(dy + nh).min(h) {
+        for x in dx.max(0)..(dx + nw).min(w) {
+            let at = (((y - dy) * nw + x - dx) * 4) as usize;
+            let c = small.get(at..at + 4)?;
+            out.px[(y * w + x) as usize] = c.iter().enumerate().fold(0, |p, (i, v)| p | (*v as u32 * see / 255) << (8 * i));
+        }
+    }
+    let img = image_of(&out, true);
+    BACKS.with(|b| b.borrow_mut().insert(key, img.clone()));
+    Some(img)
 }
 
 fn open_url(url: &str) {
@@ -833,8 +887,8 @@ impl Player {
     }
 
     /// The next picture (starting over at the end, unless it plays once and stays on its last one) and how
-    /// long to show it, in milliseconds.
-    fn next(&mut self) -> Option<(slint::Image, u64)> {
+    /// long to show it, in milliseconds. `wide`: how many pixels across it is shown.
+    fn next(&mut self, wide: f32) -> Option<(slint::Image, u64)> {
         let r = &mut self.0;
         if r.at >= r.count {
             if r.once {
@@ -843,8 +897,10 @@ impl Player {
             r.rewind();
         }
         let ms = r.step()?;
-        let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&r.picture, r.w as u32, r.h as u32);
-        Some((slint::Image::from_rgba8(px), ms.max(30)))
+        let from = (r.w as u32, r.h as u32);
+        let to = (wide.round().max(1.0) as u32, (wide * from.1 as f32 / from.0 as f32).round().max(1.0) as u32);
+        let px = if to == from { r.picture.clone() } else { scaled(&r.picture, 4, from, to) };
+        Some((slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, to.0, to.1)), ms.max(30)))
     }
 }
 
@@ -860,13 +916,18 @@ struct Showing {
     due: u64,
 }
 
-fn start_demos(ui: &SettingsWindow) -> slint::Timer {
-    let timer = slint::Timer::default();
+fn start_demos(ui: &SettingsWindow) -> Rc<slint::Timer> {
+    let timer = Rc::new(slint::Timer::default());
+    let own = Rc::downgrade(&timer);
     let weak = ui.as_weak();
     let state = Rc::new(RefCell::new(Showing::default()));
-    // Ticks often; shows the next frame once the current one has been up long enough.
-    timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(20), move || {
+    // Ticks often; shows the next frame once the current one has been up long enough. (On a page without
+    // recordings it only looks now and then whether that is still the page.)
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(20), move || {
         let Some(u) = weak.upgrade() else { return };
+        if u.window().is_minimized() {
+            return;
+        }
         let page = u.get_page();
         // Each tutorial step has its own recordings.
         let key = if page == PAGE_TUTORIAL { 1000 + u.get_tutorial_step() } else { page };
@@ -879,6 +940,9 @@ fn start_demos(ui: &SettingsWindow) -> slint::Timer {
             u.set_demo_names(ModelRc::from(Rc::new(VecModel::from(names))));
             u.set_demo_picked(-1);
             start = Some(0);
+            if let Some(t) = own.upgrade() {
+                t.set_interval(Duration::from_millis(if st.demos.is_empty() { 120 } else { 20 }));
+            }
         } else if u.get_demo_picked() >= 0 && u.get_demo_picked() as usize != st.current {
             start = Some(u.get_demo_picked() as usize);
         }
@@ -897,12 +961,58 @@ fn start_demos(ui: &SettingsWindow) -> slint::Timer {
                 u.set_demo_aspect(p.0.w as f32 / p.0.h.max(1) as f32);
             }
         }
-        if let Some((img, ms)) = st.player.as_mut().and_then(Player::next) {
+        if let Some((img, ms)) = st.player.as_mut().and_then(|p| p.next(u.get_demo_w() * u.window().scale_factor())) {
             u.set_demo_frame(img);
             st.due = now + ms;
         }
     });
     timer
+}
+
+/// Give the windows of this program the light or dark look, their title bars included.
+struct Paint {
+    ui: slint::Weak<SettingsWindow>,
+    welcome: RefCell<Option<slint::Weak<WelcomeWindow>>>,
+    done: std::cell::Cell<Option<(bool, bool, usize)>>,
+}
+
+impl Paint {
+    /// (Asked every second as well: Windows' own setting can change at any time. It does nothing when all is as it was.)
+    fn apply(&self) {
+        let (dark, still) = (look::dark(settings::load().menu_mode), look::still());
+        let windows = own_windows();
+        let now = Some((dark, still, windows.len()));
+        if self.done.replace(now) == now {
+            return;
+        }
+        if let Some(u) = self.ui.upgrade() {
+            u.invoke_paint(dark, still);
+        }
+        if let Some(w) = self.welcome.borrow().as_ref().and_then(|w| w.upgrade()) {
+            w.invoke_paint(dark, still);
+        }
+        // The title bar goes on from the panel at the left. (Windows 10 only knows light and dark.)
+        let bar: u32 = if dark { 0x0016_1413 } else { 0x00EA_E8E8 };
+        let ink: u32 = if dark { 0x00EF_F1F1 } else { 0x0020_1D1C };
+        for h in windows {
+            for (what, value) in [(DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(dark)), (DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, ink)] {
+                let _ = unsafe { DwmSetWindowAttribute(h, what, &value as *const u32 as *const std::ffi::c_void, 4) };
+            }
+        }
+    }
+}
+
+/// The visible windows of this thread.
+fn own_windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, out: LPARAM) -> windows::core::BOOL {
+        if IsWindowVisible(h).as_bool() {
+            (*(out.0 as *mut Vec<HWND>)).push(h);
+        }
+        true.into()
+    }
+    let mut out: Vec<HWND> = vec![];
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&mut out as *mut _ as isize)) };
+    out
 }
 
 /// Say why the window cannot open (a program with no window would just seem to do nothing).
@@ -959,6 +1069,9 @@ fn main() {
     let st = settings::load();
 
     // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes, 18 Store).
+    let paint = Rc::new(Paint { ui: ui.as_weak(), welcome: RefCell::new(None), done: Default::default() });
+    paint.apply();
+
     let args: Vec<String> = std::env::args().collect();
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
         // (The Store version has no Updates page: About says where its updates come from.)
@@ -975,6 +1088,29 @@ fn main() {
     ui.set_data_dir(bounds_core::integration::path_for_others(&model::data_dir()).display().to_string().into());
     ui.set_store_build(update::store_managed());
     ui.set_update_status("Not checked yet.".into());
+
+    // The previews of themes lie on the user's own wallpaper.
+    {
+        let weak = ui.as_weak();
+        ui.on_look_shown(move || {
+            if let Some(u) = weak.upgrade() {
+                show_desk(&u);
+            }
+        });
+        if matches!(ui.get_page(), 6 | 7 | 15 | 16) {
+            show_desk(&ui);
+        }
+    }
+    // The search box.
+    {
+        let weak = ui.as_weak();
+        ui.on_find(move |typed| {
+            if let Some(u) = weak.upgrade() {
+                let hits: Vec<Found> = find::find(&typed, update::store_managed()).into_iter().take(9).map(|p| Found { title: p.title.into(), place: p.place.into(), page: p.page }).collect();
+                u.set_found(ModelRc::from(Rc::new(VecModel::from(hits))));
+            }
+        });
+    }
 
     let bounds_model = Rc::new(VecModel::from(bound_rows()));
     let layouts_model = Rc::new(VecModel::from(layout_rows()));
@@ -1055,6 +1191,7 @@ fn main() {
             toast("Saved");
         });
     }
+    let repaint = paint.clone();
     ui.on_setting_int(move |key, v| {
         match key.as_str() {
             "create_buttons" => { settings::update(|s| s.create_buttons = v.clamp(1, 3) as u32); }
@@ -1063,7 +1200,10 @@ fn main() {
             "hide_mode" => { settings::update(|s| s.hide_mode = v.clamp(0, 2) as u32); }
             "tab_style" => { settings::update(|s| s.tab_style = v.clamp(0, 3) as u32); }
             "titlebar" => { settings::update(|s| s.titlebar = v.clamp(0, 2) as u32); }
-            "menu_mode" => { settings::update(|s| s.menu_mode = v.clamp(0, 2) as u32); }
+            "menu_mode" => {
+                settings::update(|s| s.menu_mode = v.clamp(0, 2) as u32);
+                repaint.apply();
+            }
             "resolution_scale" => { settings::update(|s| s.resolution_scale = v.clamp(0, 1) as u32); }
             _ => {}
         }
@@ -1190,16 +1330,18 @@ fn main() {
             };
             if let Some(u) = weak.upgrade() {
                 u.set_update_status("Checking…".into());
+                u.set_update_found(false);
             }
             let weak = weak.clone();
             std::thread::spawn(move || {
                 let r = update::check(&repo);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(u) = weak.upgrade() {
+                        u.set_update_found(matches!(r, Ok(Some(_))));
                         u.set_update_status(
                             match r {
-                                Ok(Some(rel)) => format!("Version {} is available (you have {}).", rel.tag, update::current_version()),
-                                Ok(None) => format!("You are up to date ({}).", update::current_version()),
+                                Ok(Some(rel)) => format!("Version {} is out.", rel.tag.trim_start_matches('v')),
+                                Ok(None) => "This is the newest version.".to_string(),
                                 Err(e) => format!("Could not check: {e}"),
                             }
                             .into(),
@@ -1308,7 +1450,7 @@ fn main() {
                     let (w, scale) = (u.get_store_picture_w(), u.window().scale_factor());
                     let size = ((w * scale).round().max(1.0) as u32, (w * 440.0 / 590.0 * scale).round().max(1.0) as u32);
                     if s.size != size || s.small.len() != s.pictures.len() {
-                        s.small = s.pictures.iter().map(|(k, p)| (k.clone(), slint::Image::from_rgb8(shrunk(p, size)))).collect();
+                        s.small = s.pictures.iter().map(|(k, p)| (k.clone(), small(p, size))).collect();
                         s.size = size;
                     }
                     let have = link::added_themes(&theme::load_all());
@@ -1506,7 +1648,10 @@ fn main() {
             let (weak, refresh) = (ui.as_weak(), refresh_library.clone());
             ui.on_theme_star(move |id| {
                 let Some(u) = weak.upgrade() else { return };
-                let rows = |u: &SettingsWindow| if u.get_open4() { (u.get_cat_counts().row_data(FAVOURITES as usize).unwrap_or(0) + 2) / 3 } else { 0 };
+                let rows = |u: &SettingsWindow| {
+                    let cols = u.get_cols().max(1);
+                    if u.get_open4() { (u.get_cat_counts().row_data(FAVOURITES as usize).unwrap_or(0) + cols - 1) / cols } else { 0 }
+                };
                 let before = u.invoke_cat_h(FAVOURITES);
                 let had = rows(&u);
                 settings::update(|s| s.set_favourite(&id, !s.is_favourite(&id)));
@@ -2007,8 +2152,10 @@ fn main() {
     {
         let sorted = RefCell::new((settings::load().sort_rules, sort_targets()));
         let (weak, fm, lm, last) = (ui.as_weak(), bounds_model.clone(), layouts_model.clone(), last.clone());
+        let paint = paint.clone();
         timer.start(TimerMode::Repeated, Duration::from_millis(1000), move || {
             let Some(ui) = weak.upgrade() else { return };
+            paint.apply();
             let now = (settings::load().sort_rules, sort_targets());
             if *sorted.borrow() != now {
                 *sorted.borrow_mut() = now;
@@ -2052,7 +2199,26 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--welcome") {
         let w = WelcomeWindow::new().unwrap_or_else(|e| cannot_start("The welcome window", e));
+        *paint.welcome.borrow_mut() = Some(w.as_weak());
+        paint.done.set(None);
+        paint.apply();
+        // It shows how a bound is drawn.
+        let reel = slint::Timer::default();
+        {
+            let (ww, player, due) = (w.as_weak(), RefCell::new(Player::new(CREATE.1)), std::cell::Cell::new(std::time::Instant::now()));
+            reel.start(TimerMode::Repeated, Duration::from_millis(20), move || {
+                let (Some(w), now) = (ww.upgrade(), std::time::Instant::now()) else { return };
+                if now < due.get() || !w.window().is_visible() {
+                    return;
+                }
+                if let Some((img, ms)) = player.borrow_mut().as_mut().and_then(|p| p.next(460.0 * w.window().scale_factor())) {
+                    w.set_demo_frame(img);
+                    due.set(now + Duration::from_millis(ms));
+                }
+            });
+        }
         let (ww, uw) = (w.as_weak(), ui.as_weak());
+        let shown = paint.clone();
         let open = move |page: Option<i32>| {
             if let Some(w) = ww.upgrade() {
                 let _ = w.hide();
@@ -2061,6 +2227,7 @@ fn main() {
                 u.set_tutorial_step(0);
                 u.set_page(p);
                 let _ = u.show();
+                shown.apply();
             }
         };
         let o = open.clone();
@@ -2071,12 +2238,17 @@ fn main() {
         if let Err(e) = w.show() {
             cannot_start("Showing the window", e);
         }
+        paint.apply();
         if let Err(e) = slint::run_event_loop() {
             cannot_start("Running the window", e);
         }
         return;
     }
-    if let Err(e) = ui.run() {
+    if let Err(e) = ui.show() {
+        cannot_start("Showing the window", e);
+    }
+    paint.apply();
+    if let Err(e) = slint::run_event_loop() {
         cannot_start("Running the window", e);
     }
 }

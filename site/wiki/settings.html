@@ -1,29 +1,29 @@
 <!-- title: Settings and command line -->
 <!-- description: Every Bounds option with its usual value, the files Bounds keeps, and the command line. -->
-<p>Open the settings from the tray icon. Changes apply straight away.</p>
+<p>Open the settings from the tray icon. Changes apply straight away. To find one, type a word for it in the box at the top left, or press Ctrl+F first.</p>
 <table>
 <tr><th>Option</th><th>Usually</th><th>What it does</th></tr>
 <tr><td>Draw a bound with</td><td>Left button</td><td>Left, right, or both mouse buttons together.</td></tr>
-<tr><td>Menus</td><td>Follow Windows</td><td>Light or dark right-click menus.</td></tr>
+<tr><td>Light or dark</td><td>Like Windows</td><td>For the settings and the right-click menus.</td></tr>
 <tr><td>Start Bounds with Windows</td><td>Asked in setup</td><td>Starts when you sign in.</td></tr>
 <tr><td>Configure Bounds in the desktop menu</td><td>Asked in setup</td><td>Opens the settings from a right-click on the desktop. In the Microsoft Store version it is off at first, and only there on Windows 11.</td></tr>
 <tr><td>Configure Bounds shortcut on the desktop</td><td>Off</td><td>Microsoft Store version only; the setup program asks instead. Turn it off before you uninstall, because Windows leaves shortcuts behind.</td></tr>
 <tr><td>“Add to Bounds” buttons</td><td>On</td><td>Lets the buttons in the <a href="../store.html">store</a> on this website add widgets and themes. Bounds always asks first. Off at first if you use the programs without the setup.</td></tr>
-<tr><td>Keep bounds lined up</td><td>On</td><td>Snapping while you move. Alt ignores it.</td></tr>
+<tr><td>Line bounds up when moving</td><td>On</td><td>Snapping while you move. Alt ignores it.</td></tr>
 <tr><td>Keep bounds sized to whole icons</td><td>On</td><td>Snapping while you resize.</td></tr>
 <tr><td>When the resolution changes</td><td>Best fit</td><td>See <a href="layouts.html">Layouts</a>.</td></tr>
-<tr><td>Save automatically every day</td><td>On, newest 14</td><td>A layout each day.</td></tr>
-<tr><td>Tab style</td><td>Rounded</td><td>Rounded, Segmented, Flat or Menu Only.</td></tr>
-<tr><td>Titlebars</td><td>Always visible</td><td>Always, on mouseover, or never.</td></tr>
+<tr><td>Save one every day</td><td>On, newest 14</td><td>A layout each day.</td></tr>
+<tr><td>Tabs</td><td>Rounded</td><td>Rounded, Segmented, Flat or Menu Only.</td></tr>
+<tr><td>Title bars</td><td>Always visible</td><td>Always, on mouseover, or never.</td></tr>
 <tr><td>Double-click a title bar to roll up</td><td>On</td><td></td></tr>
-<tr><td>Open rolled-up bounds on hover</td><td>On</td><td>Off, they open only on a double-click.</td></tr>
-<tr><td>Roll speed</td><td>400 ms</td><td>From 40 to 2000.</td></tr>
-<tr><td>Switch tabs on mouse-over</td><td>Off</td><td>Pointing at a tab shows it.</td></tr>
+<tr><td>Open rolled-up bounds under the pointer</td><td>On</td><td>Off, they open only on a double-click.</td></tr>
+<tr><td>How long rolling takes</td><td>400 ms</td><td>From 40 to 1000.</td></tr>
+<tr><td>Switch tabs by pointing</td><td>Off</td><td>Pointing at a tab shows it.</td></tr>
 <tr><td>Double-click the desktop to hide</td><td>On</td><td>And what to hide.</td></tr>
-<tr><td>Update automatically</td><td>On</td><td>Looks once a day on GitHub and installs the next time Bounds starts. The Microsoft Store version is updated by the Store instead and has no Updates page.</td></tr>
+<tr><td>Update by itself</td><td>On</td><td>Looks once a day on GitHub and installs the next time Bounds starts. The Microsoft Store version is updated by the Store instead and has no Updates page.</td></tr>
 </table>
 <h2 id="move">Move to another PC</h2>
-<p>On the Settings page, <b>Save to a file</b> puts your bounds, your own themes and your settings into one <code>.bsetup</code> file. On the other PC, choose <b>Open a file</b>, look at what is in it, and press <b>Yes, use it</b>. The bounds you had there are saved as a layout first.</p>
+<p>On the Settings page, <b>Save to a file</b> puts your bounds, your own themes and your settings into one <code>.bsetup</code> file. On the other PC, choose <b>Open a file</b>, look at what is in it, and press <b>Use it</b>. The bounds you had there are saved as a layout first.</p>
 <p>The files on your desktop are not in it, so copy those yourself. An icon that has the same name on the other desktop goes back into its bound, and a folder link works again if the folder is in the same place.</p>
 <p>It is a plain text file. The names of your bounds and of the files and folders in them are in it, so look through it before you give it to anyone.</p>
 
@@ -35,7 +35,7 @@
 <p>Any website can open such a link, so it can say very little: the name of a widget or theme that is on this website. It cannot name another website, a file or a command. Bounds asks before it adds anything, never replaces a script you have, and a widget that needs a permission still has to ask for it.</p>
 
 <h2>Files</h2>
-<p>Everything is in <code>%APPDATA%\Bounds</code>. About, <b>Open data folder</b> takes you there. In the Microsoft Store version, Windows keeps the folder in a place of its own, so use that button to find it. Exit Bounds before you change anything by hand.</p>
+<p>Everything is in <code>%APPDATA%\Bounds</code>. On the About page, <b>Open the folder</b> takes you there. In the Microsoft Store version, Windows keeps the folder in a place of its own, so use that button to find it. Exit Bounds before you change anything by hand.</p>
 <table class="keys">
 <tr><td><code>bounds.ini</code></td><td>Your bounds.</td></tr>
 <tr><td><code>settings.ini</code></td><td>The options above.</td></tr>
