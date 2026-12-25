@@ -23,15 +23,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Test
-        run: cargo test --release --target ${{ matrix.target }}
+        run: cargo test --release --workspace --target ${{ matrix.target }}
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --workspace --target ${{ matrix.target }}
       - name: Collect the programs
         shell: pwsh
         run: |
           $out = New-Item -ItemType Directory -Force programs
           $rel = 'target/${{ matrix.target }}/release'
           Copy-Item "$rel/bounds.exe", "$rel/bounds-settings.exe", "$rel/bounds-recover.exe" $out
+          # Only the Store package has this one: its entry in the desktop's right-click menu.
+          Copy-Item "$rel/bounds_menu.dll" $out
           # The build writes the program's icon next to it; the installer shows the same one.
           Copy-Item (Get-ChildItem "$rel/build" -Recurse -Filter logo.ico | Select-Object -First 1).FullName $out
       - name: Start the programs

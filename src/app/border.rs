@@ -49,8 +49,8 @@ thread_local! {
     static DECO: RefCell<HashMap<isize, Deco>> = RefCell::new(HashMap::new());
 }
 
-/// `bare`: the bound's title bar is hidden.
-fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32, bare: bool) -> Option<(Rc<Art>, String)> {
+/// `bare`: the bound's title bar is hidden. `rows`: how far apart the lines of ruled paper have to be.
+fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32, bare: bool, rows: Option<i32>) -> Option<(Rc<Art>, String)> {
     let b = st.border.as_ref()?;
     let key = b.key(dpi, dropdown);
     let keep = |key: &str, make: &dyn Fn() -> Option<Art>| {
@@ -78,27 +78,68 @@ fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32, bare: bool) -> Option<(
         key = format!("{key}|bare");
         art = keep(&key, &|| Some(Art::clone(&art).above_body()))?;
     }
+    if let Some(apart) = rows.filter(|&n| art.rules().is_some_and(|r| r.1 != n)) {
+        key = format!("{key}|{apart} apart");
+        art = keep(&key, &|| Some(art.with_rules(apart)))?;
+    }
     Some((art, key))
+}
+
+/// Is the bound shown with its title at the bottom?
+fn title_low(hwnd: HWND, cr: &RECT, bar: i32) -> bool {
+    is_flipped(hwnd) && cr.bottom > bar + 2
+}
+
+/// The part of the border that lies on the bound, for the bound laid out with its title on top.
+fn laid(art: &Art, w: i32, h: i32, top: i32, bar: i32, swapped: bool) -> Pic {
+    let mut pic = Pic::blank(w, top + h);
+    pic.lay(&art.inside(w, h), 0, top);
+    if swapped { pic.rolled_up(-bar) } else { pic }
+}
+
+/// The lines of the theme's paper: how far down the first one is, and how far apart they are.
+pub(crate) fn rules(hwnd: HWND, st: &Style, cr: &RECT, top: i32, bar: i32, rows: Option<i32>) -> Option<(f32, i32)> {
+    let (first, apart) = art_of(st, dpi_of(hwnd), is_flipped(hwnd), cr.right, top > 0, rows)?.0.rules()?;
+    Some((first + (top + if title_low(hwnd, cr, bar) { bar } else { 0 }) as f32, apart))
+}
+
+/// What the theme's picture looks like in the part `r` of a bound, as a brush. None if there is no picture there.
+pub(crate) fn paper(hwnd: HWND, st: &Style, cr: &RECT, bar: i32, rows: Option<i32>, r: &RECT) -> Option<HBRUSH> {
+    let (art, _) = art_of(st, dpi_of(hwnd), is_flipped(hwnd), cr.right, false, rows)?;
+    let pic = laid(&art, cr.right, cr.bottom, 0, bar, title_low(hwnd, cr, bar));
+    let mut pic = pic.part(r.left, r.top, r.right - r.left, r.bottom - r.top, r.right - r.left, r.bottom - r.top);
+    if pic.px.iter().all(|p| p >> 24 == 0) {
+        return None;
+    }
+    let c = st.body.0;
+    let body = 0xFF00_0000 | (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
+    for p in &mut pic.px {
+        *p = bounds_core::frame::over(*p, body);
+    }
+    let (dc, bmp) = dc_with(&pic)?;
+    unsafe {
+        let _ = DeleteDC(dc); // (a brush cannot be made of a bitmap that is in use)
+        let b = CreatePatternBrush(bmp);
+        let _ = DeleteObject(bmp.into());
+        (!b.is_invalid()).then_some(b)
+    }
 }
 
 /// Draw the part of the border that lies on the bound. `top` rows at the top are not part of the bound
 /// (a hidden title bar). The bound is laid out with its title on top, `bar` tall; `swapped` says it is
-/// shown with the title at the bottom, and the border is for the bound as shown.
-pub(crate) fn draw_inside(hwnd: HWND, mem: HDC, st: &Style, cr: &RECT, top: i32, bar: i32, swapped: bool) {
+/// shown with the title at the bottom, and the border is for the bound as shown. `rows`: see `art_of`.
+pub(crate) fn draw_inside(hwnd: HWND, mem: HDC, st: &Style, cr: &RECT, top: i32, bar: i32, rows: Option<i32>) {
     let (w, h) = (cr.right, cr.bottom - top);
     let key = hwnd.0 as isize;
-    let Some((art, akey)) = (if w > 0 && h > 0 { art_of(st, dpi_of(hwnd), is_flipped(hwnd), w, top > 0) } else { None }) else {
+    let Some((art, akey)) = (if w > 0 && h > 0 { art_of(st, dpi_of(hwnd), is_flipped(hwnd), w, top > 0, rows) } else { None }) else {
         forget_inside(key);
         return;
     };
+    let swapped = title_low(hwnd, cr, bar);
     let want = format!("{akey}|{w}x{h}|{top}|{swapped}");
     if INSIDE.with(|m| m.borrow().get(&key).map(|i| i.key != want).unwrap_or(true)) {
         forget_inside(key);
-        let mut pic = Pic::blank(w, cr.bottom);
-        pic.lay(&art.inside(w, h), 0, top);
-        if swapped {
-            pic = pic.rolled_up(-bar);
-        }
+        let pic = laid(&art, w, h, top, bar, swapped);
         let Some((dc, bmp)) = dc_with(&pic) else { return };
         INSIDE.with(|m| m.borrow_mut().insert(key, Inside { key: want, dc, bmp, pic: Rc::new(pic) }));
     }
@@ -193,7 +234,7 @@ pub(crate) fn deco_update(hwnd: HWND) {
     let top = shape_top(hwnd);
     let (bw, bh) = (rb.right - rb.left, rb.bottom - rb.top - top);
     let dpi = dpi_of(hwnd);
-    let made = st.as_ref().filter(|_| bw > 0 && bh > 0).and_then(|st| art_of(st, dpi, is_flipped(hwnd), bw, top > 0));
+    let made = st.as_ref().filter(|_| bw > 0 && bh > 0).and_then(|st| art_of(st, dpi, is_flipped(hwnd), bw, top > 0, None));
     let bar = head_px(hwnd);
     // (Windows is given the width of the whole corner circle: see `round_corners`.)
     let corner = (st.as_ref().map(|st| st.radius).unwrap_or(0) * dpi / 96 + 1) / 2;

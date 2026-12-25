@@ -4,6 +4,9 @@ Newest first. The settings window shows these notes on its What's new page, and 
 them after an update. Keep each item to one plain sentence.
 
 ## 0.4.1
+- Widgets: a clock, a calendar, notes, and how busy your PC is. Draw an area on the desktop and choose Create Widget Here.
+- You can make widgets of your own with a small script, and the wiki has a guide and seven finished ones. A script that wants to use the internet, a file or a program has to ask you first.
+- Any bound or widget can have its own choice of title bar: always, on mouseover or never.
 - New decorative theme: Flower Bush, the bush Bounds started with, drawn again.
 - Favourite themes: press the star on a theme to have it in its own group at the top of the library, and at the top of the Theme menu on the desktop.
 - Every theme has a short description. You can write one for your own themes.
@@ -11,7 +14,16 @@ them after an update. Keep each item to one plain sentence.
 - On those, names, tabs and buttons blend into the picture: a soft shade of the picture itself lies behind them, and the words are light or dark, whichever suits it.
 - The menu and close buttons keep clear of towers, bows, stamps and other pictures at the corners.
 - In the theme editor, a picture border can take the place of the title bar, and you can move the title bar's buttons in from the sides.
+- Microsoft Store version: “Configure Bounds” can be on the desktop and, on Windows 11, in the desktop's right-click menu. Switch them on under Settings, Start-up.
+- Microsoft Store version: the Updates page is gone, as the Store does the updating. What's new is under About.
+- Move to another PC: Settings can save your bounds, themes and settings to one file, and open it on another computer.
+- Screen readers such as Narrator can read a bound, its tabs and its icons, and open or switch them.
+- The arrow keys, Home and End go from icon to icon in a bound.
+- There are more themes to download on the website.
+- The settings program is a fifth smaller.
+- “Configure Bounds” brings the settings in front of other windows.
 - Tabs with short names leave their spare room to tabs with long ones, so fewer names are cut short.
+- Fixed: with display scaling above 100%, a restored layout made the bounds too big. Layouts you saved before come back right as well.
 - Fixed: with any tab style but Rounded, hidden title bars came back after a restart.
 - Fixed: some names were cut short although there was room for them, mostly on narrow bounds.
 - Fixed: with Segmented tabs, the names of the other tabs could not be read on a light theme.

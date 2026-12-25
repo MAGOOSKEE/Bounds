@@ -37,18 +37,24 @@ pub(crate) fn rr_coverage(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, 
 /// A rounded rectangle with smooth (anti-aliased) edges, drawn straight into the picture. `radius`
 /// is the corner diameter, as for `RoundRect`. Falls back to GDI where the picture is not a DIB.
 pub(crate) fn round_fill(dc: HDC, r: &RECT, fillc: COLORREF, edge: Option<COLORREF>, radius: i32) {
+    round_fill_at(dc, r, (0.0, 0.0), fillc, edge, radius);
+}
+
+/// The same, moved by part of a pixel.
+pub(crate) fn round_fill_at(dc: HDC, r: &RECT, shift: (f32, f32), fillc: COLORREF, edge: Option<COLORREF>, radius: i32) {
     unsafe {
         if let Some((bits, w, h, stride)) = dib_pixels(dc) {
             let mut clip = RECT::default();
             if GetClipBox(dc, &mut clip) == NULLREGION {
                 return;
             }
-            let (x0, y0) = (r.left.max(clip.left).max(0), r.top.max(clip.top).max(0));
-            let (x1, y1) = (r.right.min(clip.right).min(w), r.bottom.min(clip.bottom).min(h));
+            // (The picture may lie between pixels: a circle round something an odd number of pixels wide.)
+            let (x0, y0) = ((r.left + shift.0.floor() as i32).max(clip.left).max(0), (r.top + shift.1.floor() as i32).max(clip.top).max(0));
+            let (x1, y1) = ((r.right + shift.0.ceil() as i32).min(clip.right).min(w), (r.bottom + shift.1.ceil() as i32).min(clip.bottom).min(h));
             if x1 <= x0 || y1 <= y0 {
                 return;
             }
-            let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+            let (cx, cy) = ((r.left + r.right) as f32 / 2.0 + shift.0, (r.top + r.bottom) as f32 / 2.0 + shift.1);
             let (hw, hh) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
             let rad = (radius as f32 / 2.0).clamp(0.0, hw.min(hh));
             let ch = |c: COLORREF| (c.0 & 0xFF, (c.0 >> 8) & 0xFF, (c.0 >> 16) & 0xFF);
@@ -364,7 +370,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         let hov = w.hover_win || st.keep_hover;
         let show_band = !st.band_on_hover || hov;
         // (A rolled-up bound that is open under the pointer keeps its title bar too: it is the way to roll it back.)
-        let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled || leader.rolled || is_flipped(hwnd));
+        let header_on = header_shown(leader, w, rolled || leader.rolled || is_flipped(hwnd));
         if show_band && header_on {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
             if !rolled && !st.covered {
@@ -390,7 +396,9 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         }
         // The part of a picture border that lies on the bound, under the title and the icons. It is in both
         // pictures; `compose` gives it back its own see-through parts.
-        border::draw_inside(hwnd, mem, &st, &cr, body_top_a(a, hwnd, &cr), l.title_h, is_flipped(hwnd) && cr.bottom > l.title_h + 2);
+        let bare = body_top_a(a, hwnd, &cr);
+        let place = (!rolled && d.widget_kind() == "notes").then(|| notes::place(hwnd, &st, label_font, &cr, l.title_h, l.s, bare));
+        border::draw_inside(hwnd, mem, &st, &cr, bare, l.title_h, place.as_ref().and_then(|p| p.rows()));
         // Item highlights go in both pictures (so the shadow of the names shows on them too).
         let draw_highlights = |mem: HDC| {
             if rolled {
@@ -682,7 +690,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                     // (On a plate of that colour already: another one, so that it still lights up.)
                     light_up(&sr, if st.keep_hover { st.rule } else { st.tab }, 8);
                 }
-                let editing = i == 0 && w.edit.is_some();
+                let editing = i == 0 && matches!(w.edit, Some((_, EditKind::Title(_))));
                 if !editing {
                     let slack = SLACK * l.s / 96;
                     let mut tr = RECT { left: sr.left + seg_pad - slack, right: sr.right - seg_pad + slack, ..sr };
@@ -706,7 +714,15 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         }
         (st.text, st.dim, st.shadow) = in_body;
 
-        if !rolled {
+        if !rolled && !d.widget.is_empty() {
+            let clip = CreateRectRgn(0, l.title_h, cr.right, cr.bottom);
+            SelectClipRgn(mem, Some(clip));
+            // (Notes have looked for the lines of the paper themselves.)
+            let rules = if d.widget_kind() == "custom" { border::rules(hwnd, &st, &cr, bare, l.title_h, None) } else { None };
+            widgets::draw(hwnd, mem, &st, label_font, RECT { top: l.title_h, ..cr }, l.s, &d.widget, place.as_ref(), rules, w.scroll, w.hover_win);
+            SelectClipRgn(mem, None);
+            let _ = DeleteObject(clip.into());
+        } else if !rolled {
             let clip = CreateRectRgn(0, l.title_h, cr.right, cr.bottom);
             SelectClipRgn(mem, Some(clip));
             SelectObject(mem, label_font.into());

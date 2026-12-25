@@ -42,7 +42,9 @@ pub(crate) fn register_notify() {
             pidls.push(d);
         }
         let portals = app(|a| a.data.iter().filter(|d| !d.portal.is_empty()).map(|d| d.portal.clone()).collect::<Vec<_>>()).unwrap_or_default();
-        for p in portals {
+        // The scripts of custom widgets, so that a change is seen at once.
+        let scripts = app(|a| a.data.iter().any(|d| d.widget_kind() == "custom")).unwrap_or(false).then(|| bounds_core::script::folder().to_string_lossy().into_owned());
+        for p in portals.into_iter().chain(scripts) {
             if let Some(pi) = parse_path(&p) {
                 pidls.push(pi);
             }
@@ -138,6 +140,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         0x02E0 | 0x001A => {
             // WM_DPICHANGED / WM_SETTINGCHANGE: display scaling (or Windows' light/dark setting) may have changed.
             apply_menu_look();
+            widgets::redraw();
             unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
             LRESULT(0)
         }
@@ -295,6 +298,25 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             diag_tick();
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == widgets::T_WIDGET => {
+            widgets::tick();
+            LRESULT(0)
+        }
+        m if m == custom::WM_WIDGET_DATA => {
+            custom::data_came();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == notes::T_NOTE => {
+            if !notes::save_open_notes() {
+                unsafe { let _ = KillTimer(Some(hwnd), notes::T_NOTE); }
+            }
+            LRESULT(0)
+        }
+        // The clock was set, or the PC woke up.
+        WM_TIMECHANGE | WM_POWERBROADCAST => {
+            widgets::wake();
+            LRESULT(1)
+        }
         WM_TIMER if wp.0 == T_HOVER => {
             hover_poll();
             LRESULT(0)
@@ -346,6 +368,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         }
         WM_TIMER if wp.0 == T_RELOAD => {
             unsafe { let _ = KillTimer(Some(hwnd), T_RELOAD); }
+            custom::look_again();
             reload_all();
             LRESULT(0)
         }
@@ -378,6 +401,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION => {
+            notes::save_open_notes();
             native::restore_all();
             LRESULT(0)
         }

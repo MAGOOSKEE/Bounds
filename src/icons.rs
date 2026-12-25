@@ -9,6 +9,14 @@ pub static UP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/arrow_upward.a8
 pub static CHEVRON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/chevron_right.a8"));
 pub static LOCK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lock.a8"));
 pub static FOLDER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/folder.a8"));
+// Drawn for Bounds (not Material Symbols): the lines of the Create menu.
+pub static WIDGET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/widget.a8"));
+pub static CLOCK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/clock.a8"));
+pub static CALENDAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/calendar.a8"));
+pub static NOTE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/note.a8"));
+pub static SYSTEM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/system.a8"));
+pub static CUSTOM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/custom.a8"));
+pub static ADD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/add.a8"));
 
 const SRC: i32 = 64;
 

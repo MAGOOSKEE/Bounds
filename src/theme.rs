@@ -525,6 +525,7 @@ impl Theme {
                 }
                 "frame_middle" => t.frame.middle = n() != 0,
                 "frame_bar" => t.frame.bar = n().clamp(0, 2000),
+                "frame_rule" => t.frame.rule = n().clamp(0, 8000),
                 "buttons_in" => {
                     let l = four(v, 300);
                     t.buttons_in = [l[0], l[1]];
@@ -553,7 +554,7 @@ fn frame_text(f: &Frame) -> String {
         return String::new();
     }
     let four = |v: [i32; 4]| v.map(|n| n.to_string()).join(",");
-    format!("frame_image={}\nframe_slice={}\nframe_out={}\nframe_size={}\nframe_fill={},{}\nframe_lap={},{}\nframe_middle={}\nframe_bar={}\n", one_line(&f.image), four(f.slice), four(f.out), f.size, f.across as i32, f.down as i32, f.lap[0], f.lap[1], f.middle as i32, f.bar)
+    format!("frame_image={}\nframe_slice={}\nframe_out={}\nframe_size={}\nframe_fill={},{}\nframe_lap={},{}\nframe_middle={}\nframe_bar={}\nframe_rule={}\n", one_line(&f.image), four(f.slice), four(f.out), f.size, f.across as i32, f.down as i32, f.lap[0], f.lap[1], f.middle as i32, f.bar, f.rule)
 }
 
 /// Four numbers with commas between them: left, top, right, bottom.
@@ -733,15 +734,23 @@ pub fn import(path: &Path) -> Result<Theme, String> {
         return Err("that file is too big to be a Bounds theme".into());
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // The "import-" start of the id is what files it under Imported in the library.
+    import_as(&format!("import-{}", new_id(&stem)), &text)
+}
+
+/// Add a theme to the library under an id, from the text of its file.
+pub fn import_as(id: &str, text: &str) -> Result<Theme, String> {
     if !text.contains("name=") {
         return Err("that does not look like a Bounds theme".into());
     }
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    // The "import-" start of the id is what files it under Imported in the library.
-    let mut t = Theme::parse(&format!("import-{}", new_id(&stem)), &text);
+    if !safe_id(id) || BUILTIN_IDS.contains(&id) {
+        return Err("the theme has no usable id".into());
+    }
+    let mut t = Theme::parse(id, text);
     t.builtin = false;
     let pictures = themes_dir().join("pictures").join(&t.id);
-    unpack_pictures(&mut t, &text, &pictures);
+    unpack_pictures(&mut t, text, &pictures);
     save_user(&t)?;
     Ok(t)
 }
@@ -790,6 +799,11 @@ pub fn missing_pictures(t: &Theme) -> Vec<String> {
 /// Write a theme to a file to share it. Its pictures go inside the file, so the theme looks the same on
 /// another computer (a picture that cannot be read is left out, and the theme keeps working without it).
 pub fn export(t: &Theme, path: &Path) -> Result<(), String> {
+    std::fs::write(path, export_text(t)).map_err(|e| e.to_string())
+}
+
+/// The text of a theme's file, its pictures included.
+pub fn export_text(t: &Theme) -> String {
     const MAX_PICTURE: u64 = 12 * 1024 * 1024;
     let mut copy = t.clone();
     let mut embeds = String::new();
@@ -808,7 +822,7 @@ pub fn export(t: &Theme, path: &Path) -> Result<(), String> {
             _ => p.clear(),
         }
     }
-    std::fs::write(path, copy.to_text() + &embeds).map_err(|e| e.to_string())
+    copy.to_text() + &embeds
 }
 
 /// Put the pictures a shared theme carries into this computer's theme folder and point the theme at them.
@@ -846,9 +860,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_themes_on_the_website_load() {
+        let dir = std::env::temp_dir().join(format!("bounds-site-themes-{}", std::process::id()));
+        let mut n = 0;
+        for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/site/themes")).unwrap().flatten() {
+            let id = f.path().file_stem().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            let mut t = Theme::parse(&id, &text);
+            unpack_pictures(&mut t, &text, &dir.join(&id));
+            assert!(!t.name.is_empty() && !t.description.is_empty() && t.description.chars().count() <= 160, "{id}");
+            assert_eq!(text.contains("embed_frame_image="), Path::new(&t.frame.image).is_file(), "{id}");
+            // Each setting is one Bounds knows, so a slip in a name does not go unnoticed.
+            let known = t.to_text();
+            for key in text.lines().filter_map(|l| l.split_once('=')).map(|(k, _)| k).filter(|k| !k.starts_with("embed_")) {
+                assert!(known.lines().any(|l| l.split_once('=').is_some_and(|(k, _)| k == key)), "{id}: {key}");
+            }
+            n += 1;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(n >= 8);
+    }
+
+    #[test]
     fn everything_the_border_editor_sets_is_kept() {
         let mut t = Theme::blank("mine");
-        t.frame = Frame { image: "a.png".into(), slice: [11, 22, 33, 44], out: [1, 2, 3, 4], size: 55, across: Fill::Fit, down: Fill::Repeat, lap: [5, 6], middle: true, bar: 7 };
+        t.frame = Frame { image: "a.png".into(), slice: [11, 22, 33, 44], out: [1, 2, 3, 4], size: 55, across: Fill::Fit, down: Fill::Repeat, lap: [5, 6], middle: true, bar: 7, rule: 9 };
         (t.top_flip, t.top_image_alt) = (2, "b.png".into());
         (t.description, t.buttons_in) = ("A line about it, with = and #".into(), [8, 9]);
         let back = Theme::parse("mine", &t.to_text());

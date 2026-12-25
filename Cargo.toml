@@ -1,6 +1,12 @@
+[workspace]
+members = ["menu"]
+
+[workspace.package]
+version = "0.4.1"
+
 [package]
 name = "bounds"
-version = "0.4.0"
+version.workspace = true
 edition = "2021"
 description = "Bounds: free desktop bounds"
 license = "GPL-3.0-only"
@@ -26,6 +32,7 @@ path = "src/bin/recover.rs"
 [dependencies]
 windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell_Common",
@@ -42,6 +49,7 @@ windows = { version = "0.62", features = [
   "Win32_UI_Accessibility",
   "Win32_Graphics_Imaging",
   "Win32_System_Time",
+  "Win32_System_Power",
   "Win32_System_SystemInformation",
   "Win32_System_Ole",
   "Win32_System_Variant",
@@ -61,12 +69,13 @@ windows = { version = "0.62", features = [
 ] }
 
 windows-core = "0.62"
-gif = "0.13"
 rfd = { version = "0.15", default-features = false }
-slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "compat-1-2", "image-default-formats"] }
+slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "compat-1-2"] }
 
 [build-dependencies]
+cc = "1"
 embed-resource = "3"
+gif = "0.13"
 slint-build = "1"
 png = "0.17"
 resvg = { version = "0.45", default-features = false }

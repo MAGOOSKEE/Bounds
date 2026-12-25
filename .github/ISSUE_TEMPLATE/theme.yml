@@ -1,0 +1,49 @@
+name: Send in a theme
+description: Offer a theme you made for the More themes page on the website.
+title: "Theme: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a theme. It is looked at first, and then it can be put on the [More themes](https://magooskee.github.io/Bounds/wiki/more-themes.html) page for anyone to download.
+
+        This page is public, and so is the author name inside the theme file.
+  - type: input
+    id: name
+    attributes:
+      label: Name of the theme
+    validations:
+      required: true
+  - type: upload
+    id: file
+    attributes:
+      label: The theme, in a zip
+      description: In Bounds, select the theme on the Themes page and press Export. Then right-click the .btheme file and compress it to a zip. Its pictures are inside it already.
+    validations:
+      required: true
+      accept: ".zip"
+  - type: input
+    id: credit
+    attributes:
+      label: Who made it
+      description: The name to put under it on the website. Leave this empty to use your GitHub name.
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: For example a font it needs, or where a picture comes from if you did not draw it.
+    validations:
+      required: false
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: Before you send it
+      options:
+        - label: I made this theme and its pictures myself, or I am allowed to share them under this licence.
+          required: true
+        - label: I share it under the [GNU General Public License 3.0](https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE), like Bounds itself.
+          required: true
+        - label: There are no logos in it, and no characters from games or films.
+          required: true

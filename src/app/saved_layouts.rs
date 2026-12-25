@@ -216,6 +216,7 @@ pub(crate) fn restore_layout(id: &str) -> bool {
     let mons = layouts::monitors();
     let same = l.meta.mons.is_empty() && l.meta.signature == layouts::signature(&mons) || layouts::same_geometry(&l.meta.mons, &mons);
     layouts::remap(&mut l.bounds, &l.meta, &mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
+    adapt_to_icon_cell(&mut l.bounds, &mons);
     replace_bounds(l.bounds);
     if same {
         native::place_many(&l.icons); // loose icons only line up when the monitors are the same
@@ -274,16 +275,22 @@ pub(crate) fn same_fingerprint(a: &[(u32, i32, i32, i32, i32, bool)], b: &[(u32,
 }
 
 /// What each bound needs beyond its window, in pixels: (decoration each side, decoration above, title bar height).
+/// One that never shows its title bar needs less above: the strip there is empty.
 pub(crate) fn deco_of() -> impl Fn(&BoundData) -> (i32, i32, i32) {
     let themes = theme::load_all();
     move |d: &BoundData| {
         let dpi = if d.dpi > 0 { d.dpi } else { 96 };
+        let empty = |bar: i32| if bar_mode(d) == 2 && !d.rolled { bar } else { 0 };
         match themes.iter().find(|t| t.id == d.theme) {
             Some(t) => {
+                let bar = t.header_h * dpi / 96;
                 let [left, over, right, _] = t.border().map(|b| b.overhang(dpi)).unwrap_or_default();
-                (left.max(right), over, t.header_h * dpi / 96)
+                (left.max(right), over - empty(bar), bar)
             }
-            None => (0, 0, theme::DEFAULT_HEADER_H * dpi / 96),
+            None => {
+                let bar = theme::DEFAULT_HEADER_H * dpi / 96;
+                (0, -empty(bar), bar)
+            }
         }
     }
 }

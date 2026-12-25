@@ -71,13 +71,22 @@
   <div class="row">
     <div>
       <h3>Themes, or one colour</h3>
-      <p class="dim">Thirty-three themes come with it: 12 plain ones, and 21 with a border that reaches outside the bound, such as a castle wall or a cat on a shelf. The theme editor changes colours, fonts, outlines, gradients and pictures. Or pick one colour in the simple editor and the title bar, lines, tabs and selection are worked out from it. A theme exports as one file, pictures included.</p>
-      <p><a href="wiki/theming.html">How to make your own</a></p>
+      <p class="dim">Thirty-four themes come with it: 12 plain ones, and 22 with a border that reaches outside the bound, such as a castle wall or a cat on a cushion. The theme editor changes colours, fonts, outlines, gradients and pictures. Or pick one colour in the simple editor and the title bar, lines, tabs and selection are worked out from it. A theme exports as one file, pictures included.</p>
+      <p><a href="wiki/theming.html">How to make your own</a>, or <a href="wiki/more-themes.html">download more</a></p>
     </div>
-    <div class="pic"><img src="assets/images/themes-day.webp" alt="A desktop with six bounds, each in a different theme: a cat on a shelf, a bookcase, a cherry branch, a notebook, a flower bed and a coral reef." loading="lazy" width="1200" height="675"></div>
+    <div class="pic"><img src="assets/images/themes-day.webp" alt="A desktop with six bounds, each in a different theme: a cat on a cushion, a bookcase, a cherry branch, a notebook, a flower bush and a coral reef." loading="lazy" width="1200" height="675"></div>
   </div>
 
   <div class="row flip">
+    <div>
+      <h3>Widgets</h3>
+      <p class="dim">A bound can show the time, a calendar, a note or how busy the PC is. Draw an area, point at <b>Create Widget Here</b> and pick one. If you can write a few lines of Lua you can make your own; a script that wants a website, a file or a program has to ask you first.</p>
+      <p><a href="wiki/widgets.html">About widgets</a>, or <a href="wiki/more-widgets.html">download seven more</a></p>
+    </div>
+    <div class="pic"><img src="assets/demos/widgets.gif" alt="Drawing an area, choosing Notes from the list of widgets and writing in it, beside a calendar and a clock with hands." loading="lazy" width="800" height="450"></div>
+  </div>
+
+  <div class="row">
     <div>
       <h3>Hide it all</h3>
       <p class="dim">Double-click an empty part of the desktop to clear it, and again to bring it back. You choose whether that hides everything, only the icons outside bounds, or only the bounds.</p>
@@ -85,7 +94,7 @@
     <div class="pic"><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide and show everything." loading="lazy" width="800" height="450"></div>
   </div>
 
-  <div class="row">
+  <div class="row flip">
     <div>
       <h3>Layouts that survive a change of screen</h3>
       <p class="dim">Bounds snap to icon cells, to screen edges and to each other, and keep their size in icons when you change the desktop icon size. Change resolution, display scale or monitors and each bound keeps its edge. A layout saved for one set of monitors comes back exactly when you return to it; for one it has not seen, it fits the closest one you arranged. You can save and preview whole layouts by name.</p>
@@ -102,7 +111,7 @@
     <dt>Where your settings are.</dt>
     <dd>In <code>%APPDATA%\Bounds</code>, as plain text files. Delete the folder to start over.</dd>
     <dt>What it sends.</dt>
-    <dd>Nothing about you. The GitHub version asks GitHub, after it starts and then daily, whether a newer release exists, and checks the download against the SHA-256 hash GitHub publishes before using it. You can turn that off. When an update needs a restart, Bounds says so first. The full text is in the <a href="privacy.html">privacy policy</a>.</dd>
+    <dd>Nothing about you. A custom widget can go online, but only to the address it names and only after you allow it. The GitHub version asks GitHub, after it starts and then daily, whether a newer release exists, and checks the download against the SHA-256 hash GitHub publishes before using it. You can turn that off. When an update needs a restart, Bounds says so first. The full text is in the <a href="privacy.html">privacy policy</a>.</dd>
     <dt>The GitHub download is not code-signed yet.</dt>
     <dd>Windows SmartScreen may warn about it. Choose More info, then Run anyway, or take the Store version, which Microsoft signs. The source is public, so you can also build it yourself.</dd>
     <dt>It is free for all use.</dt>
@@ -113,7 +122,7 @@
 <section id="download"><div class="wrap">
   <h2>Download</h2>
   <table>
-    <tr><td><a href="https://apps.microsoft.com/detail/9P6X27P7QH4D">Microsoft Store</a></td><td>No SmartScreen warning, and the Store keeps it up to date. It cannot add Configure Bounds to the desktop right-click menu.</td></tr>
+    <tr><td><a href="https://apps.microsoft.com/detail/9P6X27P7QH4D">Microsoft Store</a></td><td>No SmartScreen warning, and the Store keeps it up to date. In a terminal: <code>winget install bounds</code>. Its settings can add a desktop shortcut and, on Windows 11, Configure Bounds in the desktop right-click menu.</td></tr>
     <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Setup program</a></td><td>Installs for your account only, no administrator needed. Can start Bounds with Windows and add Configure Bounds to the desktop right-click menu.</td></tr>
     <tr><td><a href="https://github.com/MAGOOSKEE/Bounds/releases/latest">Two programs</a></td><td><code>bounds.exe</code> and <code>bounds-settings.exe</code> on their own. Keep them in the same folder.</td></tr>
   </table>

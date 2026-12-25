@@ -81,11 +81,11 @@
     <td align="center"><sub><b>Layouts</b>: save how things are, and get it back</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/decor.gif" alt="One bound going through the Castle, Cat Nap, Night City, Candy Cane, Campfire, Coral Reef, Bookshelf and Cherry Blossom themes."></td>
+    <td><img src="assets/demos/decor.gif" alt="One bound going through the Castle, Cat Nap, Flower Bush, Night City, Candy Cane, Campfire, Coral Reef, Bookshelf and Cherry Blossom themes."></td>
     <td><img src="assets/demos/fit.gif" alt="A bound with a castle around it being resized; the towers keep their shape."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Decorative themes</b>: 21 of them, or draw your own</sub></td>
+    <td align="center"><sub><b>Decorative themes</b>: 22 of them, or draw your own</sub></td>
     <td align="center"><sub><b>Picture borders</b>: fit a bound of any size</sub></td>
   </tr>
   <tr>
@@ -103,6 +103,14 @@
   <tr>
     <td align="center"><sub><b>Tab styles</b>: Rounded, Segmented, Flat or Menu Only</sub></td>
     <td align="center"><sub><b>Title bars</b>: always, on mouseover, or never</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/widgets.gif" alt="Drawing an area, choosing Notes from the list of widgets and writing in it, beside a calendar and a clock with hands."></td>
+    <td><img src="site/wiki/img/widgets.png" alt="Custom widgets on a desktop."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Widgets</b>: clock, calendar, notes, system</sub></td>
+    <td align="center"><sub><b>Your own widgets</b>: a small script each</sub></td>
   </tr>
   <tr>
     <td><img src="assets/demos/resize.gif" alt="Resizing a bound by a corner and a side, with its size in icon cells beside the pointer."></td>
@@ -144,7 +152,7 @@
 
 | Get | What it is |
 |---|---|
-| [**Microsoft Store**](https://apps.microsoft.com/detail/9P6X27P7QH4D) | No SmartScreen warning, and the Store keeps it up to date. It cannot add **Configure Bounds** to the desktop menu. |
+| [**Microsoft Store**](https://apps.microsoft.com/detail/9P6X27P7QH4D) | No SmartScreen warning, and the Store keeps it up to date. Or type `winget install bounds` in a terminal. **Configure Bounds** in the desktop menu (Windows 11) and a shortcut on the desktop are switches in its settings. |
 | [**`Bounds-…-setup.exe`**](https://github.com/MAGOOSKEE/bounds/releases/latest) | The setup program: installs Bounds, can start it with Windows and adds **Configure Bounds** to the desktop menu. |
 | [`bounds.exe` + `bounds-settings.exe`](https://github.com/MAGOOSKEE/bounds/releases/latest) | The two programs on their own. Keep them in the same folder. |
 
@@ -160,6 +168,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 - Resize to any size; bounds snap to whole icon cells and to screen edges and each other.
 - Roll a bound up into its title bar so it opens when you point at it, on the desktop, on the taskbar or at the top of the screen.
 - Stack bounds as tabs, and lock a bound so it can't be moved or changed by accident.
+- Arrow keys, Enter, F2 and Delete work in a bound, and screen readers such as Narrator can read it.
 - Sort by type: choose a bound for folders, documents, pictures and so on, or for any file ending, and new items on the desktop go straight into it.
 
 </details>
@@ -173,14 +182,26 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 </details>
 
 <details>
+<summary><b>Widgets</b></summary>
+
+- Clock, calendar, notes with dot points, and how busy the PC is. Draw an area and choose Create Widget Here.
+- They move, resize, roll up, stack in tabs and take a theme like any other bound.
+- [Make your own](https://magooskee.github.io/Bounds/wiki/make-widgets.html) in Lua: every save shows on the desktop at once.
+- A script can reach only what it lists (a website, a file, a program) and you allow.
+
+</details>
+
+<details>
 <summary><b>Look and feel</b></summary>
 
-- 33 themes, 21 of them with a drawn border, and a visual editor for your own: colours, fonts, outlines, gradients and pictures.
+- 34 themes, 22 of them with a drawn border, and a visual editor for your own: colours, fonts, outlines, gradients and pictures.
+- Star the ones you like: favourites have a group of their own at the top of the library and in the desktop's Theme menu.
 - Pick one colour in the Simple Theme Editor (sliders or a graphical picker, with opacity) and the whole look follows it.
-- Choose how tabs look and when title bars show.
+- Choose how tabs look and when title bars show, for all bounds or for one.
 - Menus that follow Windows' dark mode.
 - See-through backgrounds while icons and names stay solid.
 - Picture borders that go all the way round a bound, or only along the top, and stick out of it. Any PNG with a see-through middle will do.
+- [More themes](https://magooskee.github.io/Bounds/wiki/more-themes.html) to download on the website.
 
 </details>
 
@@ -189,6 +210,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 
 - Double-click the desktop to hide everything, only the icons outside bounds, or only the bounds.
 - Layouts: save your whole desktop and bring it back, with automatic saves and previews, across monitors.
+- Take your bounds, themes and settings to another PC in one file.
 - Sharp on every display, following each monitor's scaling.
 - Updates itself from this repository's releases (each download is checked against its published SHA-256); you can turn that off.
 
@@ -205,7 +227,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 
 ## Light by design
 
-The part that stays running is one native Rust program, about 1 MB, with no runtime to install. It draws bounds with
+The part that stays running is one native Rust program, about 2 MB, with no runtime to install. It draws bounds with
 the same DirectComposition the Windows 11 desktop uses. The settings window is a separate program that only runs while
 it is open.
 
@@ -223,7 +245,7 @@ program in the install folder (also on the Start menu).
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
 | `bounds.exe --diagnose` | write a report of the desktop windows and where bounds can be drawn (for troubleshooting) |
-| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates, 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars, 17 Sorting) |
+| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates (not in the Store version), 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars, 17 Sorting) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
 </details>

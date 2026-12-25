@@ -45,6 +45,14 @@ pub(crate) fn bound_command(id: u32, rest: &[&str]) {
     match rest {
         ["delete"] => delete_bound(id),
         ["set", key, value] => {
+            if let ("bar", Ok(bar)) = (*key, value.parse()) {
+                // (It belongs to the whole tab group.)
+                let group = app(|a| a.data.iter().find(|d| d.id == id).map(|d| if d.tab == 0 { d.id } else { d.tab })).flatten();
+                if let Some(h) = app(|a| a.wins.iter().find(|w| Some(w.group) == group).map(|w| w.hwnd)).flatten() {
+                    set_bar(h, bar);
+                }
+                return;
+            }
             let leader = app(|a| {
                 let d = a.data.iter_mut().find(|d| d.id == id)?;
                 match *key {
@@ -93,6 +101,13 @@ pub(crate) fn run_commands() {
                 save_layout(layouts::Kind::Manual, if name.trim().is_empty() { None } else { Some(name.trim().to_string()) });
             }
             ["restore-layout", id] => confirm_restore(id),
+            // A setup file was opened: its themes and settings are in place, its bounds are this layout.
+            ["use-setup", id] => {
+                save_layout(layouts::Kind::Manual, Some("Before the imported setup".into()));
+                apply_settings();
+                refresh_themes();
+                restore_layout(id);
+            }
             ["preview-layout", id] => show_preview(id),
             ["new-bound"] => add_bound(120, 120, 420, 300, None),
             ["reload-themes"] => refresh_themes(),

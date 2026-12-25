@@ -44,6 +44,9 @@ pub struct Frame {
     /// This many rows of the picture, from the bound's top edge down, are the title bar: they are made exactly
     /// as tall as it is, whatever its height. 0: the picture leaves the title bar alone.
     pub bar: i32,
+    /// For ruled paper: the row of the picture, in its repeated middle, on which a line is. Notes are written on
+    /// these lines. 0: there are none.
+    pub rule: i32,
 }
 
 impl Frame {
@@ -309,6 +312,8 @@ pub struct Art {
     across: Fill,
     down: Fill,
     middle: Option<Pic>,
+    /// Where in the middle the line of ruled paper is.
+    rule: Option<f32>,
     /// Height of the part that is the title bar, 0 for none. It lies next to the part outside the bound: along
     /// the top, or along the bottom when `bar_low` is set.
     bar: i32,
@@ -356,6 +361,7 @@ impl Art {
             lap: f.lap.map(|v| px(v.max(0))),
             across: f.across,
             down: f.down,
+            rule: (f.middle && f.rule > st && f.rule < by).then(|| (f.rule - st) as f32 * th as f32 / mh as f32),
             middle: (f.middle && mh > 0).then(|| src.part(sl, st, mw, mh, tw, th)),
             bar: 0,
             bar_low: false,
@@ -440,6 +446,7 @@ impl Art {
             cut: swap(self.cut),
             out: swap(self.out),
             middle: self.middle.as_ref().map(|m| m.upside_down()),
+            rule: self.rule.zip(self.middle.as_ref()).map(|(r, m)| m.h as f32 - r),
             bar_low: !self.bar_low,
             ..self.clone()
         }
@@ -451,6 +458,7 @@ impl Art {
         for p in a.corner.iter_mut().chain(a.edge.iter_mut()).chain(a.middle.iter_mut()) {
             *p = p.upside_down();
         }
+        a.rule = self.rule;
         a
     }
 
@@ -475,6 +483,7 @@ impl Art {
             across: self.across,
             down: self.down,
             middle: self.middle.clone(),
+            rule: self.rule,
             bar: 0,
             bar_low: false,
         };
@@ -551,6 +560,26 @@ impl Art {
             }
             oy += m.h;
         }
+    }
+
+    /// The lines of ruled paper: how far below the bound's top edge the first one is, and how far apart they are.
+    pub fn rules(&self) -> Option<(f32, i32)> {
+        Some(((self.cut[TOP] - self.out[TOP]).max(0) as f32 + self.rule?, self.middle.as_ref()?.h))
+    }
+
+    /// The same paper with its lines `apart` from each other.
+    pub fn with_rules(&self, apart: i32) -> Art {
+        let mut a = self.clone();
+        if let Some(m) = self.middle.as_ref().filter(|m| m.h > 0 && apart > 0) {
+            a.rule = self.rule.map(|r| r * apart as f32 / m.h as f32);
+            a.middle = Some(m.part(0, 0, m.w, m.h, m.w, apart));
+            // (The lines go on to the edge of the paper, which is in the side pieces.)
+            for i in [LEFT, RIGHT] {
+                let e = &self.edge[i];
+                a.edge[i] = e.part(0, 0, e.w, e.h, e.w, apart);
+            }
+        }
+        a
     }
 
     /// Room the border needs round a bound at least `min_h` tall: left, top, right, bottom.
@@ -958,5 +987,20 @@ mod tests {
         assert_eq!(d.px[8] >> 24, 255);
         assert!((0x7D..=0x80).contains(&(d.px[8] >> 16 & 255)));
         assert_eq!(over(0, 0x12345678), 0x12345678);
+    }
+
+    /// The line of ruled paper is where it is in the picture, at any size, and moves with the paper.
+    #[test]
+    fn lines_of_paper_are_found() {
+        let p = Pic::blank(240, 285);
+        let f = Frame { slice: [50, 115, 100, 115], out: [25, 70, 45, 80], size: 40, middle: true, rule: 145, ..Default::default() };
+        let art = Art::new(&p, &f, 0.4).unwrap();
+        let near = |a: Option<(f32, i32)>, first: f32, apart: i32| a.is_some_and(|a| (a.0 - first).abs() < 0.01 && a.1 == apart);
+        assert!(near(art.rules(), 18.0 + 12.0, 22), "{:?}", art.rules());
+        assert!(near(art.with_rules(21).rules(), 18.0 + 12.0 * 21.0 / 22.0, 21));
+        assert!(near(art.at_bottom().rules().map(|r| (r.0 - (46 - 32) as f32, r.1)), 12.0, 22), "{:?}", art.at_bottom().rules());
+        for f in [Frame { rule: 0, ..f.clone() }, Frame { rule: 115, ..f.clone() }, Frame { rule: 170, ..f.clone() }, Frame { middle: false, ..f.clone() }] {
+            assert_eq!(Art::new(&p, &f, 0.4).unwrap().rules(), None);
+        }
     }
 }

@@ -19,6 +19,12 @@ The small icons on bounds and in the settings window are Google's
 Copyright 2019 The Lexend Project Authors (https://github.com/googlefonts/lexend). Licensed under the SIL Open Font
 License, version 1.1; the full text is in `assets/fonts/OFL.txt`.
 
+## Script language: Lua
+
+Custom widgets are written in [Lua](https://www.lua.org) 5.4.8, copyright 1994-2025 Lua.org, PUC-Rio, under the MIT
+licence (the text is at the end of `vendor/lua/lua.h`). Its parts for files, programs and loading other code are left
+out.
+
 ## Rust libraries
 
 Each library keeps its own copyright and licence; the source of every version is on https://crates.io.

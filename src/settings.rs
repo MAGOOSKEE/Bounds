@@ -76,8 +76,11 @@ fn path() -> std::path::PathBuf {
 }
 
 pub fn load() -> Settings {
+    std::fs::read_to_string(path()).map(|t| parse(&t)).unwrap_or_default()
+}
+
+pub fn parse(t: &str) -> Settings {
     let mut s = Settings::default();
-    let Ok(t) = std::fs::read_to_string(path()) else { return s };
     for l in t.lines() {
         let Some((k, v)) = l.split_once('=') else { continue };
         let v = v.trim();
@@ -121,11 +124,14 @@ pub fn load() -> Settings {
 }
 
 pub fn save(s: &Settings) {
-    let t = format!(
+    let _ = std::fs::write(path(), to_text(s));
+}
+
+pub fn to_text(s: &Settings) -> String {
+    format!(
         "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\nfavourites={}\n",
         s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules, s.favourites
-    );
-    let _ = std::fs::write(path(), t);
+    )
 }
 
 /// Every setting back to its usual value. What only records what has already happened (the

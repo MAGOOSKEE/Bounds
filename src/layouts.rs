@@ -193,7 +193,11 @@ pub fn read_config_flagged(mons: &[Mon]) -> Option<(Vec<BoundData>, bool)> {
 /// come and go (and a profile switcher makes that happen at every sign-in), so they are kept here.
 pub fn read_icons(mons: &[Mon]) -> Vec<(String, i32, i32)> {
     let p = config_path_for(&geom_key(mons)).with_extension("icons");
-    let Ok(t) = std::fs::read_to_string(p) else { return vec![] };
+    std::fs::read_to_string(p).map(|t| parse_icons(&t)).unwrap_or_default()
+}
+
+/// Desktop icons and their places, one to a line: name, x, y.
+pub fn parse_icons(t: &str) -> Vec<(String, i32, i32)> {
     t.lines()
         .filter_map(|l| {
             let mut it = l.rsplitn(3, '\t');
@@ -302,7 +306,8 @@ fn kind_str(k: Kind) -> &'static str {
 fn meta_text(m: &Meta) -> String {
     let mut s = format!("name={}\nkind={}\ncreated={}\nsignature={}\norigin={},{}\nbounds={}\n", m.name.replace('\n', " "), kind_str(m.kind), m.created, m.signature, m.origin.0, m.origin.1, m.bounds);
     for mo in &m.mons {
-        s.push_str(&format!("mon={}|{}|{}|{}|{}|{}\n", mo.device, mo.rect.left, mo.rect.top, mo.rect.right, mo.rect.bottom, mo.primary as i32));
+        s.push_str(&mon_line(mo));
+        s.push('\n');
     }
     s
 }
@@ -323,17 +328,36 @@ fn parse_meta(id: &str, t: &str) -> Meta {
             }
             "bounds" => m.bounds = v.parse().unwrap_or(0),
             "mon" => {
-                let p: Vec<&str> = v.split('|').collect();
-                if p.len() == 6 {
-                    let n = |i: usize| p[i].parse::<i32>().unwrap_or(0);
-                    let rect = RECT { left: n(1), top: n(2), right: n(3), bottom: n(4) };
-                    m.mons.push(Mon { device: p[0].to_string(), rect, work: rect, primary: p[5] == "1", dpi: 96 });
-                }
+                // (Up to 0.4.0 the display scaling was left out: 0 until `load_meta` works it out.)
+                let old = v.split('|').count() == 6;
+                m.mons.extend(parse_mon_line(v).map(|mo| if old { Mon { dpi: 0, ..mo } } else { mo }));
             }
             _ => {}
         }
     }
     m
+}
+
+/// A layout's details. One saved by 0.4.0 or older does not say how its monitors were scaled, but its bounds
+/// do: without that, bounds saved at 150% came back half as big again on the very same monitor.
+fn load_meta(id: &str) -> Option<Meta> {
+    let dir = root().join(id);
+    let mut m = parse_meta(id, &std::fs::read_to_string(dir.join("meta.ini")).ok()?);
+    if m.mons.iter().any(|mo| mo.dpi == 0) {
+        let bounds = std::fs::read_to_string(dir.join("bounds.ini")).map(|t| model::parse(&t)).unwrap_or_default();
+        scales_from_bounds(&mut m, &bounds);
+    }
+    Some(m)
+}
+
+fn scales_from_bounds(m: &mut Meta, bounds: &[BoundData]) {
+    let (ox, oy) = m.origin;
+    let known: Vec<(i32, i32, u32)> = bounds.iter().filter(|b| b.dpi > 0).map(|b| (b.x + ox + b.w / 2, b.y + oy + 20, b.dpi as u32)).collect();
+    for mo in m.mons.iter_mut().filter(|mo| mo.dpi == 0) {
+        let r = mo.rect;
+        let on = known.iter().find(|(x, y, _)| *x >= r.left && *x < r.right && *y >= r.top && *y < r.bottom);
+        mo.dpi = on.or(known.first()).map(|k| k.2).unwrap_or(96);
+    }
 }
 
 /// Write a layout folder. `preview` is a bitmap to store as `preview.png`.
@@ -357,7 +381,7 @@ pub fn write(meta: &Meta, bounds: &[BoundData], icons: &[(String, i32, i32)], pr
 
 pub fn read(id: &str) -> Option<Loaded> {
     let dir = root().join(id);
-    let meta = parse_meta(id, &std::fs::read_to_string(dir.join("meta.ini")).ok()?);
+    let meta = load_meta(id)?;
     let bounds = model::parse(&std::fs::read_to_string(dir.join("bounds.ini")).ok()?);
     let mut icons = vec![];
     if let Ok(t) = std::fs::read_to_string(dir.join("icons.txt")) {
@@ -382,9 +406,7 @@ pub fn list() -> Vec<Meta> {
                 continue;
             }
             let id = e.file_name().to_string_lossy().into_owned();
-            if let Ok(t) = std::fs::read_to_string(e.path().join("meta.ini")) {
-                v.push(parse_meta(&id, &t));
-            }
+            v.extend(load_meta(&id));
         }
     }
     v.sort_by_key(|m| std::cmp::Reverse(m.created));
@@ -451,7 +473,8 @@ pub fn tidy(bounds: &mut [BoundData], mons: &[Mon], deco: Deco) {
         }
         let sh = shown_h(d, deco(d).2);
         d.x = (d.x + origin.0).clamp(wk.left, (wk.right - d.w).max(wk.left)) - origin.0;
-        d.y = (d.y + origin.1).clamp(wk.top, (wk.bottom - sh).max(wk.top)) - origin.1;
+        let top = wk.top + deco(d).1.min(0);
+        d.y = (d.y + origin.1).clamp(top, (wk.bottom - sh).max(top)) - origin.1;
     }
     // Bounds resting on the bottom (or top) edge of a monitor are a row: they are set side by side, left to
     // right, so each stays on the edge (they are never lifted off it to make room).
@@ -663,6 +686,8 @@ fn fit_best(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: 
         let (cw, ch) = ((cm.rect.right - cm.rect.left).max(1), (cm.rect.bottom - cm.rect.top).max(1));
         // A rolled-up bound shows only its title bar: that is where its bottom edge is (before and after).
         let bar_old = deco(d).2;
+        // (Rows at the top that are empty may be above the screen.)
+        let above = deco(d).1.min(0);
         let same_scale = sm.dpi == cm.dpi;
         if sm.rect.left - old_origin.0 == cm.rect.left - cur_origin.0 && sm.rect.top - old_origin.1 == cm.rect.top - cur_origin.1 && sw == cw && sh == ch && same_scale {
             // The same monitor in the same place at the same scale: nothing to do.
@@ -697,13 +722,13 @@ fn fit_best(bounds: &mut [BoundData], old: &[Mon], old_origin: (i32, i32), now: 
         let mut ny = if bg < tg && bg <= near_bottom {
             nw.bottom - bg.max(0) - eff_h
         } else if tg <= NEAR {
-            nw.top + tg.max(0)
+            nw.top + tg.max(above)
         } else {
             let mid = (sy + eff_h / 2 - sm.rect.top) as i64 * ch as i64 / sh as i64;
             cm.rect.top + mid as i32 - eff_h / 2
         };
         nx = nx.clamp(nw.left, (nw.right - d.w).max(nw.left));
-        ny = ny.clamp(nw.top, (nw.bottom - eff_h).max(nw.top));
+        ny = ny.clamp(nw.top + above, (nw.bottom - eff_h).max(nw.top + above));
         d.x = nx - cur_origin.0;
         d.y = ny - cur_origin.1;
     }
@@ -968,6 +993,24 @@ mod fit_tests {
     }
 
     #[test]
+    fn the_empty_strip_of_a_bound_without_a_title_bar_does_not_count() {
+        // The second one never shows its title bar: 34 empty rows at its top, 8 pixels of gap to be seen.
+        let never = |d: &BoundData| (0, if d.id == 2 { -34 } else { 0 }, 34);
+        let mut bs = vec![bound(100, 100, 300, 200, false), bound(100, 274, 300, 200, false), bound(500, -34, 300, 200, false)];
+        (bs[1].id, bs[2].id) = (2, 3);
+        tidy(&mut bs, &[mon(1920, 1080)], &never);
+        assert_eq!((bs[0].y, bs[1].y), (100, 274));
+        // One with a title bar is kept on the screen, one without may reach above it by its empty rows.
+        assert_eq!(bs[2].y, 0);
+        bs[2].y = -34;
+        tidy(&mut bs, &[mon(1920, 1080)], &|_| (0, -34, 34));
+        assert_eq!(bs[2].y, -34);
+        // On a larger screen it is still against the top.
+        fit(&mut bs, &[mon(1920, 1080)], (0, 0), &[mon(2560, 1440)], false, &|_| (0, -34, 34));
+        assert_eq!(bs[2].y, -34);
+    }
+
+    #[test]
     fn a_crowded_column_against_the_taskbar_ends_up_with_no_overlaps() {
         // What a 2560x1440 arrangement became on a 1280x720 screen with a 48 px taskbar.
         let mut m = mon(1280, 720);
@@ -1134,6 +1177,33 @@ mod fit_tests {
         eprintln!("{:?}", bs.iter().map(|d| (d.x, d.y, d.w, d.h, d.rolled)).collect::<Vec<_>>());
         for b in bs.iter().filter(|b| b.rolled) {
             assert_eq!(b.y + 54, 2064, "bar at {},{} is not on the bottom", b.x, b.y);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A layout comes back at the size it was saved at, on a display at any scaling.
+    #[test]
+    fn a_layout_comes_back_the_same_on_a_scaled_display() {
+        let rect = RECT { left: 0, top: 0, right: 2880, bottom: 1800 };
+        for dpi in [96, 120, 144, 192] {
+            let now = [Mon { device: "\\\\.\\DISPLAY1".into(), rect, work: RECT { bottom: 1728, ..rect }, primary: true, dpi }];
+            let bound = BoundData { w: 600, h: 420, dpi: dpi as i32, ..BoundData::new(1, "Work", 300, 200) };
+            let meta = Meta { id: "1-manual".into(), name: "x".into(), kind: Kind::Manual, created: 1, signature: signature(&now), origin: (0, 0), bounds: 1, mons: now.to_vec() };
+            let text = meta_text(&meta);
+            // Up to 0.4.0 a monitor's line ended after its sixth part.
+            let old: String = text.lines().map(|l| if l.starts_with("mon=") { l.split('|').take(6).collect::<Vec<_>>().join("|") } else { l.to_string() } + "\n").collect();
+            for t in [text, old] {
+                let mut m = parse_meta("1-manual", &t);
+                let mut b = vec![bound.clone()];
+                scales_from_bounds(&mut m, &b);
+                assert!(same_geometry(&m.mons, &now) && !preview_differs(&m.mons, &now), "{dpi}: {t}");
+                remap(&mut b, &m, &now, false, &|_| (0, 0, 30));
+                assert_eq!((b[0].x, b[0].y, b[0].w, b[0].h), (300, 200, 600, 420), "{dpi}: {t}");
+            }
         }
     }
 }

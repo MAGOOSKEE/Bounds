@@ -56,10 +56,10 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let leader = a.data.iter().find(|x| x.id == w.group).unwrap_or(d);
         let tabs: Vec<(u32, String)> = members_ro(a, w.group).iter().map(|&m| (a.data[m].id, a.data[m].title.clone())).collect();
-        Some((d.id, leader.rolled, leader.locked, leader.theme.clone(), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone(), theme::category(t) == 1)).collect::<Vec<_>>(), tabs))
+        Some((d.id, leader.rolled, leader.locked, (leader.theme.clone(), leader.bar), !d.portal.is_empty(), d.explore, a.themes.iter().map(|t| (t.id.clone(), t.name.clone(), theme::category(t) == 1)).collect::<Vec<_>>(), tabs, d.widget.clone()))
     })
     .flatten();
-    let Some((id, rolled, locked, theme_id, portal, explore, themes, tabs)) = info else { return };
+    let Some((id, rolled, locked, (theme_id, bar), portal, explore, themes, tabs, widget)) = info else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(styles) = CreatePopupMenu() else { return };
@@ -94,7 +94,8 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             let _ = AppendMenuW(styles, MF_SEPARATOR, 0, PCWSTR::null());
             add(styles, 10, w!("Keep this theme in Favourites"), st.is_favourite(&theme_id));
         }
-        add(menu, 1, w!("Rename bound"), false);
+        let named = |s: &str| wide(&format!("{s} {}", if widget.is_empty() { "bound" } else { "widget" }));
+        add(menu, 1, PCWSTR(named("Rename").as_ptr()), false);
         if tabs.len() > 1 {
             // The tabs, to switch between (the only way in the "menu only" tab style).
             if let Ok(tab_menu) = CreatePopupMenu() {
@@ -114,12 +115,26 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             }
             let _ = AppendMenuW(menu, MF_POPUP, colours.0 as usize, w!("Colour"));
         }
+        if let Ok(bars) = CreatePopupMenu() {
+            add(bars, 700, w!("As in Settings"), bar == 0);
+            let _ = AppendMenuW(bars, MF_SEPARATOR, 0, PCWSTR::null());
+            for (i, name) in [w!("Always visible"), w!("On mouseover"), w!("Never")].into_iter().enumerate() {
+                add(bars, 701 + i, name, bar == i as u32 + 1);
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, bars.0 as usize, w!("Title bar"));
+        }
         add(menu, 2, if rolled { w!("Roll down") } else { w!("Roll up") }, false);
-        add(menu, 3, w!("Lock bound"), locked);
+        add(menu, 3, PCWSTR(named("Lock").as_ptr()), locked);
         if portal {
             add(menu, 4, w!("Open folder in Explorer"), false);
             add(menu, 8, w!("Explore folders in this bound"), explore);
-        } else {
+        } else if widgets::kind(&widget) == "custom" {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            for (i, t) in custom::menu_lines(&widget) {
+                let t = wide(t);
+                add(menu, i, PCWSTR(t.as_ptr()), false);
+            }
+        } else if widget.is_empty() {
             add(menu, 5, w!("Sort icons by name"), false);
             if let Ok(kinds) = CreatePopupMenu() {
                 let on = sorting::kinds_of(id);
@@ -134,7 +149,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         add(menu, 6, w!("Create new tab"), false);
-        add(menu, 7, w!("Delete bound"), false);
+        add(menu, 7, PCWSTR(named("Delete").as_ptr()), false);
         let cmd = track(menu);
         let _ = DestroyMenu(menu);
         match cmd {
@@ -176,7 +191,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                 save_all();
             }
             6 => new_tab(hwnd),
-            7 => delete_bound(id),
+            7 => close_bound(id),
             10 => {
                 settings::update(|s| s.set_favourite(&theme_id, !s.is_favourite(&theme_id)));
             }
@@ -187,6 +202,8 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             }
             c if (600..620).contains(&c) => sorting::toggle_kind(id, (c - 600) as usize),
             650 => sorting::sort_now(),
+            c if (700..704).contains(&c) => set_bar(hwnd, (c - 700) as u32),
+            c if (710..720).contains(&c) => custom::menu_chosen(&widget, c as usize),
             c if (500..520).contains(&c) => {
                 // One colour sets the whole look of this bound (and its tabs).
                 if let Some((_, base)) = theme::QUICK_COLOURS.get((c - 500) as usize) {
@@ -487,12 +504,24 @@ pub(crate) fn set_desktop_entry(on: bool) {
 pub(crate) fn app_menu() {
     let hidden = app(|a| a.quick_hidden).unwrap_or(false);
     let entry = desktop_entry_installed();
+    let kinds = widgets::rows(100);
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         add(menu, 1, w!("Create Bound Here"), false);
         add(menu, 5, w!("Create Folder Link Here…"), false);
+        if let Ok(m) = CreatePopupMenu() {
+            for (i, r) in kinds.iter().enumerate() {
+                if matches!(r.what, widgets::What::NewScript) || i == widgets::KINDS.len() {
+                    let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+                }
+                let name = wide(&r.name.replace('&', "&&"));
+                add(m, 3000 + i, PCWSTR(name.as_ptr()), false);
+            }
+            add(m, 60, w!("Open Widgets Folder"), false);
+            let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, w!("Create Widget Here"));
+        }
         let Ok(btn) = CreatePopupMenu() else { return };
         let mode = BAND_MODE.load(Ordering::Relaxed);
         add(btn, 20, w!("Right mouse button"), mode == 2);
@@ -534,6 +563,8 @@ pub(crate) fn app_menu() {
         }
         if !bounds_core::integration::is_packaged() {
             add(menu, 40, w!("Check for updates…"), false);
+        }
+        if bounds_core::integration::desktop_entry_possible() {
             add(menu, 4, w!("Add “Configure Bounds” to desktop menu"), entry);
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -543,6 +574,11 @@ pub(crate) fn app_menu() {
         match cmd {
             1 => create_default(false),
             5 => create_default(true),
+            60 => custom::open_folder(),
+            c if (3000..3000 + kinds.len() as i32).contains(&c) => {
+                let p = cursor_pos();
+                widgets::place_row(RECT { left: p.x, top: p.y, right: p.x, bottom: p.y }, &kinds[(c - 3000) as usize], false);
+            }
             2 => toggle_quick_hide(),
             3 => reload_all(),
             30 => {
@@ -597,6 +633,7 @@ pub(crate) fn toggle_quick_hide() {
         a.quick_hidden
     })
     .unwrap_or(false);
+    widgets::wake(); // (it goes back to sleep if they were hidden)
     QH_HIDDEN.store(hiding, Ordering::Relaxed);
     let mode = HIDE_MODE.load(Ordering::Relaxed);
     if !hiding {

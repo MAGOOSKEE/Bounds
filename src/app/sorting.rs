@@ -41,7 +41,7 @@ fn file_away(data: &mut [BoundData], rules: &str, dirs: &[PathBuf], path: &str) 
         return false;
     }
     let Some(id) = sort::target(rules, path, p.is_dir()) else { return false };
-    let Some(d) = data.iter_mut().find(|d| d.id == id && d.portal.is_empty()) else { return false };
+    let Some(d) = data.iter_mut().find(|d| d.id == id && d.takes_icons()) else { return false };
     d.items.push(path.to_string());
     true
 }

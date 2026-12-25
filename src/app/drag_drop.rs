@@ -52,12 +52,12 @@ pub(crate) fn target_bound(hwnd: HWND, pt: &POINTL) -> Option<u32> {
 
 #[allow(non_snake_case)]
 impl IDropTarget_Impl for BoundDrop_Impl {
-    fn DragEnter(&self, _data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        unsafe { *effect = DROPEFFECT_MOVE };
+    fn DragEnter(&self, _data: windows::core::Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
+        unsafe { *effect = if on_widget(self.hwnd, pt) { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
         Ok(())
     }
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        unsafe { *effect = DROPEFFECT_MOVE };
+        unsafe { *effect = if on_widget(self.hwnd, pt) { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
         // Icons dragged within their own bound: show where they would land.
         if drag_from_here(self.hwnd) {
             set_drop_marker(self.hwnd, insert_index(self.hwnd, pt));
@@ -81,6 +81,10 @@ impl IDropTarget_Impl for BoundDrop_Impl {
                 return Ok(());
             }
         }
+        if on_widget(self.hwnd, pt) {
+            unsafe { *effect = DROPEFFECT_NONE };
+            return Ok(());
+        }
         let paths = data.as_ref().map(drop_paths).unwrap_or_default();
         let target = target_bound(self.hwnd, pt);
         unsafe { *effect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_MOVE } };
@@ -101,6 +105,12 @@ thread_local! {
     /// The bound icons are being dragged from, and their parsing names (to rearrange within it).
     pub(crate) static DRAG_FROM: RefCell<Option<(HWND, Vec<String>)>> = const { RefCell::new(None) };
     pub(crate) static PENDING_REORDER: RefCell<Vec<(HWND, Vec<String>, usize)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a drop here would land on a widget (or its tab): those take no icons.
+fn on_widget(hwnd: HWND, pt: &POINTL) -> bool {
+    let to = target_bound(hwnd, pt);
+    app(|a| a.data.iter().any(|d| Some(d.id) == to && !d.widget.is_empty())).unwrap_or(false)
 }
 
 /// Where dropped icons would go in this bound: before the item at this index (or at the end).

@@ -36,8 +36,16 @@ mod popup;
 mod drag_drop;
 #[path = "app/bound_window.rs"]
 mod bound_window;
+#[path = "app/access.rs"]
+mod access;
 #[path = "app/control_window.rs"]
 mod control_window;
+#[path = "app/widgets.rs"]
+mod widgets;
+#[path = "app/notes.rs"]
+mod notes;
+#[path = "app/custom.rs"]
+mod custom;
 #[path = "app/frame_clock.rs"]
 mod frame_clock;
 
@@ -398,7 +406,7 @@ enum Hit {
 
 #[derive(Clone, Copy)]
 struct Drag {
-    mode: u8, // 0 move, else resize edges (L=1 R=2 T=4 B=8)
+    mode: u8, // 0 move, 255 nothing (a press on a locked widget), else resize edges (L=1 R=2 T=4 B=8)
     c0: POINT,
     r0: RECT,
     moved: bool,
@@ -410,6 +418,7 @@ struct Drag {
 enum EditKind {
     Title(u32),
     Item(usize),
+    Note(u32),
 }
 
 struct Win {
@@ -1104,7 +1113,9 @@ unsafe fn compose(hwnd: HWND, cr: &RECT) -> Option<(HDC, HBITMAP, *mut u32)> {
             let st = style_of(a, &leader.theme);
             let title_h = lay(hwnd, cr, false, native::spacing(), a.icon_px).title_h;
             let band = !st.band_on_hover || a.wins[wi].hover_win || st.keep_hover;
-            Some((st.alpha.max(2), st.band_alpha.max(2), title_h, band, st.radius, body_top_a(a, hwnd, cr)))
+            // (A note is solid while it is written: the text box on it is, and its edges would stand out.)
+            let body = if matches!(a.wins[wi].edit, Some((_, EditKind::Note(_)))) { 255 } else { st.alpha.max(2) };
+            Some((body, st.band_alpha.max(2), title_h, band, st.radius, body_top_a(a, hwnd, cr)))
         })
         .flatten()?;
         let screen = GetDC(None);
@@ -1362,8 +1373,8 @@ fn rect_in_parent(hwnd: HWND) -> RECT {
 // the way out, and pointer positions are swapped back on the way in (so text is never mirrored).
 thread_local! { static FLIP: RefCell<std::collections::HashMap<isize, bool>> = RefCell::new(std::collections::HashMap::new()); }
 
-/// Is the bound resting on the top of its screen?
-fn docked_at_top(hwnd: HWND) -> bool {
+/// Is the bound resting on the top of its screen? (`bare`: rows at its top that are empty.)
+fn docked_at_top(hwnd: HWND, bare: i32) -> bool {
     let r = rect_in_parent(hwnd);
     unsafe {
         let mut o = POINT { x: 0, y: 0 };
@@ -1371,7 +1382,7 @@ fn docked_at_top(hwnd: HWND) -> bool {
         let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
         let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetMonitorInfoW(mon, &mut mi).as_bool() && sr.top <= mi.rcWork.top + 24 * dpi_of(hwnd) / 96
+        GetMonitorInfoW(mon, &mut mi).as_bool() && sr.top + bare <= mi.rcWork.top + 24 * dpi_of(hwnd) / 96
     }
 }
 
@@ -1384,7 +1395,7 @@ fn update_flip(hwnd: HWND) {
     })
     .flatten()
     .unwrap_or(false);
-    let on = wanted && docked_at_top(hwnd);
+    let on = wanted && docked_at_top(hwnd, 0);
     FLIP.with(|m| m.borrow_mut().insert(hwnd.0 as isize, on));
 }
 
@@ -1808,6 +1819,8 @@ fn main() {
         unsafe {
             if let Ok(h) = FindWindowW(w!("BoundsCtl"), PCWSTR::null()) {
                 let m = if std::env::args().any(|a| a == "--quit") { WM_CLOSE } else { WM_CONFIG };
+                // The user just clicked something to get here: let the settings window that opens come to the front.
+                let _ = AllowSetForegroundWindow(u32::MAX);
                 let _ = PostMessageW(Some(h), m, WPARAM(0), LPARAM(0));
             } else if std::env::args().any(|a| a == "--config") {
                 // Not running: just open the settings window.
@@ -2027,6 +2040,7 @@ fn main() {
             }
         });
         reload_all();
+        widgets::wake();
 
         // Daily autosave: a first check shortly after start, then every hour.
         SetTimer(Some(ctl), T_AUTOSAVE_FIRST, 20_000, None);
@@ -2042,6 +2056,7 @@ fn main() {
             DispatchMessageW(&msg);
         }
 
+        notes::save_open_notes();
         // Shutdown: save, then give every icon back before anything else can fail.
         save_all();
         native::restore_all();

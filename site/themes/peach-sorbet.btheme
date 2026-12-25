@@ -1,0 +1,17 @@
+name=Peach Sorbet
+author=Bounds
+shadow=0
+alpha=240
+radius=20
+description=Peach melting into pink, with round corners.
+body=#ffd9c0
+body2=#ffb0c0
+gradient=1
+band=#ffe8da
+rule=#ffc9b4
+text=#5a2433
+dim=#99606c
+sel=#ffc4a6
+sel_edge=#e5607a
+tab=#fff4ec
+header_h=32

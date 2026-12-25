@@ -24,11 +24,30 @@ pub struct BoundData {
     /// icon cells, so when the icon size changes its size follows (0 = unknown).
     pub cell_w: i32,
     pub cell_h: i32,
+    /// When this bound shows its title bar: 0 as the setting for all bounds says, else 1 more than that
+    /// setting's numbers (1 always, 2 only under the pointer, 3 never). A tab group goes by its first bound.
+    pub bar: u32,
+    /// The widget it shows instead of icons: one of `WIDGETS`, for a note with the name of its file after it
+    /// (empty for a normal bound).
+    pub widget: String,
 }
 
+/// The widgets: as written in the bounds file, and as shown to people.
+pub const WIDGETS: [(&str, &str); 4] = [("clock", "Clock"), ("calendar", "Calendar"), ("notes", "Notes"), ("system", "System")];
+
 impl BoundData {
+    /// Which widget it shows, or "" for a bound with icons.
+    pub fn widget_kind(&self) -> &str {
+        self.widget.split(' ').next().unwrap_or("")
+    }
+
+    /// Whether desktop icons can be put in it (not in a folder link or a widget).
+    pub fn takes_icons(&self) -> bool {
+        self.portal.is_empty() && self.widget.is_empty()
+    }
+
     pub fn new(id: u32, title: &str, x: i32, y: i32) -> Self {
-        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0, keep_open: false, cell_w: 0, cell_h: 0 }
+        BoundData { id, title: title.into(), x, y, w: 420, h: 300, rolled: false, locked: false, theme: "dark".into(), items: vec![], portal: String::new(), tab: 0, explore: false, dpi: 0, keep_open: false, bar: 0, cell_w: 0, cell_h: 0, widget: String::new() }
     }
 }
 
@@ -85,6 +104,8 @@ pub fn parse(t: &str) -> Vec<BoundData> {
                     f.cell_h = b.trim().parse().unwrap_or(0);
                 }
             }
+            "bar" => f.bar = n().clamp(0, 3) as u32,
+            "widget" => f.widget = v.to_string(),
             "item" => f.items.push(v.to_string()),
             _ => {}
         }
@@ -133,6 +154,12 @@ pub fn to_text(bounds: &[BoundData]) -> String {
             "[bound {}]\ntitle={}\nx={}\ny={}\nw={}\nh={}\nrolled={}\nlocked={}\ntheme={}\nportal={}\ntab={}\nexplore={}\ndpi={}\nkeep_open={}\ncell={},{}\n",
             f.id, f.title.replace(['\r', '\n'], " "), f.x, f.y, f.w, f.h, f.rolled as i32, f.locked as i32, f.theme, f.portal, f.tab, f.explore as i32, f.dpi, f.keep_open as i32, f.cell_w, f.cell_h
         ));
+        if f.bar != 0 {
+            s.push_str(&format!("bar={}\n", f.bar));
+        }
+        if !f.widget.is_empty() {
+            s.push_str(&format!("widget={}\n", f.widget.replace(['\r', '\n'], " ")));
+        }
         for it in &f.items {
             s.push_str(&format!("item={it}\n"));
         }
@@ -143,6 +170,27 @@ pub fn to_text(bounds: &[BoundData]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A widget is still one after saving and loading, and takes no icons.
+    #[test]
+    fn a_widget_is_kept() {
+        let mut d = BoundData::new(4, "Shopping", 10, 20);
+        assert!(d.takes_icons() && d.widget_kind().is_empty());
+        assert!(!to_text(std::slice::from_ref(&d)).contains("widget="));
+        d.widget = "notes 18c9a2".into();
+        let back = parse(&to_text(&[d]));
+        assert_eq!((back[0].widget.as_str(), back[0].widget_kind(), back[0].takes_icons()), ("notes 18c9a2", "notes", false));
+    }
+
+    /// A bound's own choice for its title bar is kept, and one without a choice is written as before.
+    #[test]
+    fn a_title_bar_choice_is_kept() {
+        let mut d = BoundData::new(4, "Games", 10, 20);
+        assert!(!to_text(std::slice::from_ref(&d)).contains("bar="));
+        d.bar = 3;
+        assert_eq!(parse(&to_text(&[d]))[0].bar, 3);
+        assert_eq!(parse("[bound 1]\nbar=9\n[bound 2]\nbar=-1\n").iter().map(|b| b.bar).collect::<Vec<_>>(), [3, 0]);
+    }
 
     /// The first bound of a tab group is the one without a group number, whatever an older version wrote.
     #[test]

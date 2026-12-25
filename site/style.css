@@ -84,6 +84,10 @@ footer .links { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-bottom: 14
 .wiki pre { background: var(--soft); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; }
 .wiki pre code { background: none; padding: 0; font-size: 15px; line-height: 1.55; }
 kbd { font: 0.85em "Lexend", "Segoe UI", sans-serif; background: var(--soft); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 1px 7px; white-space: nowrap; }
+.wiki main .themes { list-style: none; padding: 0; margin: 18px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 24px; }
+.wiki main .themes img { margin: 0 0 10px; }
+.wiki main .themes li { margin: 0; }
+.wiki main .themes h3, .wiki main .themes p { margin: 0 0 4px; }
 .pager { display: flex; justify-content: space-between; gap: 20px; border-top: 1px solid var(--rule); margin-top: 48px; padding-top: 18px; }
 .pager a { text-decoration: none; }
 .pager a[rel=next] { margin-left: auto; text-align: right; }

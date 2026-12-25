@@ -2,7 +2,7 @@
 
 Bounds is a small, free Windows program that groups desktop icons into labelled areas called bounds, shows any
 folder on the desktop with a folder link, and saves whole layouts. It is built to use very little memory and
-almost no processor time: the program that stays running is one native executable of about 1 MB, and the
+almost no processor time: the program that stays running is one native executable of about 2 MB, and the
 settings window is a separate program that only loads while it is open.
 
 ## How it works
@@ -20,14 +20,17 @@ settings window is a separate program that only loads while it is open.
 - Roll-up that opens on hover (also on the taskbar and the top of the screen), tabs, locking, resizing in icon
   cells, snapping to screen edges and to other bounds.
 - Themes with a visual editor, a Simple Theme Editor for one-colour looks, see-through backgrounds, tab styles, title bar
-  options and decorative tops.
+  options (for each bound, too) and decorative tops.
 - Hide or show everything with a double-click.
 - Layouts: manual and daily automatic saves, restored across monitor set-ups.
 - Follows Windows display scaling per monitor.
+- Moving a whole set-up to another computer in one file.
+- Arrow keys in a bound, and support for screen readers.
+- Widgets: clock, calendar, notes and system, and custom ones written in Lua. A script can reach nothing outside its
+  widget but what it lists and the user allows.
 - Settings window, self-update from GitHub releases, start at sign-in, installer.
 
 ## Planned
-- A plugin system and widgets (clock, system monitor, notes) built on plugin folders.
 - Translations.
 
 Anything beyond this comes later, if at all.

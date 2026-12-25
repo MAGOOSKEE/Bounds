@@ -17,6 +17,7 @@ alpha=235</code></pre>
 <h2>Name and colours</h2>
 <table class="keys">
 <tr><td><code>name</code>, <code>author</code></td><td>Any text.</td></tr>
+<tr><td><code>description</code></td><td>The line under the name in the library, up to 160 characters.</td></tr>
 <tr><td><code>body</code></td><td>Background.</td></tr>
 <tr><td><code>band</code></td><td>Title bar.</td></tr>
 <tr><td><code>rule</code></td><td>Line under the title bar.</td></tr>
@@ -37,6 +38,7 @@ alpha=235</code></pre>
 <tr><td><code>band_on_hover</code></td><td>Title bar only under the pointer.</td></tr>
 <tr><td><code>keep_hover</code></td><td>Keep the backing behind the title.</td></tr>
 <tr><td><code>buttons</code>, <code>keep_buttons</code></td><td>Have the menu and close buttons at all, and show them without the pointer.</td></tr>
+<tr><td><code>buttons_in</code></td><td>Two numbers, 0 to 80: how far in from the left the menu button is, and from the right the close button. A bound too narrow for that moves them back out.</td></tr>
 </table>
 
 <h2>Fonts</h2>
@@ -64,6 +66,8 @@ alpha=235</code></pre>
 <tr><td><code>frame_fill</code></td><td>Two numbers, for the top and bottom and for the sides: 0 stretch, 1 whole tiles, 2 repeat.</td></tr>
 <tr><td><code>frame_lap</code></td><td>Two numbers: the soft join across and down.</td></tr>
 <tr><td><code>frame_middle</code></td><td>Fill the bound with the middle of the picture.</td></tr>
+<tr><td><code>frame_bar</code></td><td>How many rows of the picture, counted from the bound's top edge down, are the title bar. 0 for a plain title bar.</td></tr>
+<tr><td><code>frame_rule</code></td><td>For ruled paper: the row of the picture, in its middle, that has a line. Notes are then written on the lines. 0 for none.</td></tr>
 </table>
 
 <h2>Decorative top</h2>

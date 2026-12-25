@@ -1,0 +1,14 @@
+name=Night Shift
+author=Bounds
+shadow=1
+alpha=246
+radius=8
+description=Dim red only, so your eyes stay used to the dark.
+body=#0b0303
+band=#170505
+rule=#3f100c
+text=#d9493c
+dim=#8c2e26
+sel=#3a0d0a
+sel_edge=#b0332a
+tab=#320b08

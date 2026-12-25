@@ -192,7 +192,8 @@ pub(crate) fn custom_font(base: HFONT, family: &str, size_pt: i32, bold: bool, i
                 lf.lfFaceName[i] = ch;
             }
         }
-        if size_pt > 0 {
+        if size_pt != 0 {
+            // (With a minus it is the height of a whole line instead of the letters.)
             lf.lfHeight = -(size_pt * dpi / 72);
         }
         lf.lfWeight = if bold { 700 } else { 400 };
@@ -416,6 +417,11 @@ pub(crate) fn ensure_window(a: &mut App, leader: u32) {
 }
 
 pub(crate) fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) {
+    add_bound_as(x, y, w, h, portal, None);
+}
+
+/// `widget`: its title, and what is written in the bounds file for it.
+pub(crate) fn add_bound_as(x: i32, y: i32, w: i32, h: i32, portal: Option<String>, widget: Option<(&str, String)>) {
     log(&format!("add_bound at {x},{y} size {w}x{h} portal={portal:?}"));
     let mut created = None;
     app(|a| {
@@ -427,6 +433,9 @@ pub(crate) fn add_bound(x: i32, y: i32, w: i32, h: i32, portal: Option<String>) 
         if let Some(p) = &portal {
             d.title = PathBuf::from(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Folder link".into());
             d.portal = p.clone();
+        }
+        if let Some((title, id)) = &widget {
+            (d.title, d.widget) = (title.to_string(), id.clone());
         }
         a.data.push(d);
         created = Some(id);
@@ -452,6 +461,7 @@ pub(crate) fn add_paths(bound_id: u32, paths: Vec<String>) {
                 let nav = wi.map(|i| a.wins[i].nav.clone()).unwrap_or_default();
                 (true, Some(portal_folder(&d, &nav)))
             }
+            Some(d) if !d.takes_icons() => (false, None), // a widget
             Some(_) => (false, desktop_dirs().into_iter().next()),
             None => (false, None),
         }
@@ -518,7 +528,20 @@ pub(crate) fn release_items(items: &[(String, String)], screen: POINT) {
     save_all();
 }
 
+/// Delete a bound because its button or menu says so. A note with something in it is asked about first.
+pub(crate) fn close_bound(id: u32) {
+    let d = app(|a| a.data.iter().find(|d| d.id == id).cloned()).flatten();
+    if let Some(d) = d.filter(|d| d.widget_kind() == "notes" && !notes::note(&d.widget).trim().is_empty()) {
+        let ask = format!("Delete the note “{}”?\n\nIts text goes to the Recycle Bin.", d.title);
+        if message_box(&ask, "Bounds", MB_YESNO | MB_ICONQUESTION) != IDYES {
+            return;
+        }
+    }
+    delete_bound(id);
+}
+
 pub(crate) fn delete_bound(id: u32) {
+    let gone = app(|a| a.data.iter().find(|d| d.id == id).cloned()).flatten();
     let hwnd_to_kill = app(|a| {
         let Some(wi) = a.wins.iter().position(|w| w.active == id || w.group == id) else {
             // No window for it (it could not be drawn): still take it out of the list.
@@ -554,6 +577,14 @@ pub(crate) fn delete_bound(id: u32) {
         unsafe {
             let _ = RevokeDragDrop(h);
             let _ = DestroyWindow(h);
+        }
+    }
+    if let Some(d) = gone.filter(|d| matches!(d.widget_kind(), "notes" | "custom")) {
+        if app(|a| a.data.iter().any(|x| x.widget == d.widget)) == Some(false) {
+            match d.widget_kind() {
+                "notes" => notes::recycle_note(&d.widget, &d.title),
+                _ => custom::forget(&d.widget, &d.title),
+            }
         }
     }
     // A rule for a deleted bound must not pass to a later one given the same id.
@@ -630,6 +661,9 @@ pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
         }
         a.wins[wi].reveal_to = target;
         a.wins[wi].tick = now_ms();
+        if target > 0.0 && a.data.iter().any(|d| d.id == a.wins[wi].active && !d.widget.is_empty()) {
+            widgets::wake(); // what it shows may be old by now
+        }
         Some(())
     })
     .flatten();
@@ -756,7 +790,7 @@ pub(crate) fn auto_roll_on_dock(hwnd: HWND) {
     })
     .flatten()
     .unwrap_or((true, false, true));
-    if !rolled && !keep && !locked && (docked_at_bottom(hwnd) || docked_at_top(hwnd)) {
+    if !rolled && !keep && !locked && (docked_at_bottom(hwnd) || docked_at_top(hwnd, app(|a| bare_top(a, hwnd)).unwrap_or(0))) {
         toggle_rollup_by(hwnd, false);
     }
 }
@@ -767,7 +801,7 @@ pub(crate) fn toggle_rollup(hwnd: HWND) {
 
 /// Roll a bound up or down; `double_click` says the double-click on its title did it.
 pub(crate) fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
-    let docked = docked_at_bottom(hwnd) || docked_at_top(hwnd);
+    let docked = docked_at_bottom(hwnd) || docked_at_top(hwnd, 0);
     let cr = client(hwnd);
     let target = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -804,8 +838,12 @@ pub(crate) fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
             let sr = RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y };
             let mon = MonitorFromRect(&sr, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if GetMonitorInfoW(mon, &mut mi).as_bool() && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96 {
+            let known = GetMonitorInfoW(mon, &mut mi).as_bool();
+            if known && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96 {
                 top = r.bottom - h;
+            } else if known {
+                // (One without a title bar may reach above the screen with its empty strip; the label must not.)
+                top = top.max(mi.rcWork.top - o.y);
             }
             let animating = app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].reveal > 0.0)).flatten().unwrap_or(false);
             if !animating {
@@ -822,5 +860,6 @@ pub(crate) fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
         round_corners(hwnd);
         invalidate(hwnd);
         save_all();
+        access::changed(hwnd, EVENT_OBJECT_STATECHANGE, 0);
     }
 }

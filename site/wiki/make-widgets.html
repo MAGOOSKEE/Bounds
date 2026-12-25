@@ -1,0 +1,68 @@
+<!-- title: Make a widget -->
+<!-- description: Write your own Bounds widget: a few lines of Lua that draw on the desktop, step by step. -->
+<p>A custom widget is one text file with a short script in it. The language is <a href="https://www.lua.org/manual/5.4/">Lua</a>, which many games and desktop tools use too. If you have never seen it, the examples here are enough to start with.</p>
+
+<h2>Your first one</h2>
+<ol>
+<li>Draw a rectangle on the desktop, point at <b>Create Widget Here</b> and choose <b>New Custom Widget</b>.</li>
+<li>It appears on the desktop, and its script opens in Notepad.</li>
+<li>Change <code>Days until New Year</code> to something else and save. The widget changes at once.</li>
+</ol>
+<p>To come back to it later, right-click the widget and choose <b>Edit script</b>. If there is a mistake in the script, the widget says what is wrong and in which line.</p>
+
+<h2>How a script is built</h2>
+<pre><code>-- name: Countdown
+-- size: 260 x 150
+-- every: 1 minute
+
+local title = "Summer holidays"
+
+function draw()
+  local left = days(2027, 7, 24) - days()
+  text(title, width / 2, 6, { align = "center", color = "dim" })
+  text(left, width / 2, 26, { size = 54, bold = true, align = "center" })
+end</code></pre>
+<ul>
+<li><b>The lines at the top</b> give its name, the size of a new one, and how often it is drawn again. All of them can be left out.</li>
+<li><b><code>draw</code></b> runs each time. It starts from an empty widget and draws everything that should be on it.</li>
+<li><b>Places</b> are counted from the top left corner, to the right and down. <code>width</code> and <code>height</code> are how much room there is right now, so use them instead of fixed numbers and the widget fits any size.</li>
+<li><b>Colours</b> such as <code>"text"</code>, <code>"dim"</code> and <code>"accent"</code> come from the theme. A widget that uses them looks right in every theme.</li>
+</ul>
+
+<h2>Clicks, and things to remember</h2>
+<p>Add a function called <code>click</code> and it runs when the widget is clicked. What you <code>remember</code> is still there after a restart.</p>
+<pre><code>function draw()
+  text(recall("count", 0), width / 2, height / 2, { size = 40, align = "center", middle = true })
+end
+
+function click(x, y)
+  remember("count", recall("count", 0) + 1)
+end</code></pre>
+<p>Ordinary variables keep their value too, but only until Bounds closes or the script changes.</p>
+
+<h2 id="needs">When it needs more</h2>
+<p>At first a script can only draw, tell the time, see how busy the PC is, and remember. For anything else it has to ask, with a line at its top that says exactly what for:</p>
+<table class="keys">
+<tr><td><code>-- needs: internet api.example.com</code></td><td>Get data from this website and no other.</td></tr>
+<tr><td><code>-- needs: read C:\Lists\todo.txt</code></td><td>Read this file. With <code>\</code> at the end it is a folder, with all files in it.</td></tr>
+<tr><td><code>-- needs: write C:\Lists\todo.txt</code></td><td>Write this file, or files in this folder. Only text: <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code> and <code>.log</code>.</td></tr>
+<tr><td><code>-- needs: open https://example.com</code></td><td>Open this website, file or program when the widget is clicked.</td></tr>
+<tr><td><code>-- needs: run nvidia-smi -L</code></td><td>Run exactly this command, without a window, and read what it prints.</td></tr>
+</table>
+<p>Bounds shows this list to whoever adds the widget and asks whether to allow it. Until they answer, the script does not run at all. If they say no, it runs without these things, so it can still show something useful. If the script later asks for something new, Bounds asks again.</p>
+<img src="img/widget-permission.png" alt="A weather widget that waits, and the question whether it may get data from api.open-meteo.com and open open-meteo.com." loading="lazy" width="800" height="460">
+<p>To change your answer, right-click the widget and choose <b>Permissions</b>.</p>
+<p>This widget shows a file that another program writes:</p>
+<pre><code>-- needs: read %USERPROFILE%\Documents\today.txt
+
+function draw()
+  local words, problem = read("%USERPROFILE%\\Documents\\today.txt")
+  text(words or problem, 0, 0, { fit = width })
+end</code></pre>
+<p>In the script itself every <code>\</code> is written twice, because a single one has a meaning of its own in Lua. In the lines at the top, write it once.</p>
+
+<h2>Share it</h2>
+<p>Send the <code>.lua</code> file. To use one that you were given, right-click the tray icon, choose <b>Create Widget Here</b>, <b>Open Widgets Folder</b>, and put the file there. It is then in the list with the others.</p>
+<p>Before you allow what a widget asks for, think about who wrote it. One that asks for nothing cannot reach your files, your programs or the internet. One that may <code>run</code> a command can do whatever that command does.</p>
+
+<p>Next: <a href="widget-reference.html">everything a script can use</a>, or <a href="more-widgets.html">finished widgets</a> to take apart.</p>

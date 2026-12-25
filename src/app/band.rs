@@ -303,14 +303,21 @@ pub(crate) static TAB_STYLE: AtomicU32 = AtomicU32::new(3);
 /// When a bound shows its title bar: 0 always, 1 only while the pointer is over it, 2 never.
 pub(crate) static TITLEBAR: AtomicU32 = AtomicU32::new(0);
 
+/// When a bound shows its title bar (the numbers of `TITLEBAR`): its own choice, else the one for all.
+/// `leader` is the first bound of its tab group.
+pub(crate) fn bar_mode(leader: &BoundData) -> u32 {
+    if leader.bar == 0 { TITLEBAR.load(Ordering::Relaxed) } else { leader.bar - 1 }
+}
+
 /// Does a bound show its title bar right now? A rolled-up bound and one being renamed always do
 /// (otherwise there would be nothing to roll down, or nowhere to type).
-pub(crate) fn header_shown(hover: bool, editing: bool, rolled: bool) -> bool {
-    rolled || editing || match TITLEBAR.load(Ordering::Relaxed) {
-        1 => hover,
-        2 => false,
-        _ => true,
-    }
+pub(crate) fn header_shown(leader: &BoundData, w: &Win, rolled: bool) -> bool {
+    rolled
+        || match bar_mode(leader) {
+            1 => w.hover_win || w.edit.is_some(),
+            2 => matches!(w.edit, Some((_, EditKind::Title(_)))),
+            _ => true,
+        }
 }
 
 /// Where a bound's body rectangle starts inside its window. Normally 0 (the title bar is the top
@@ -318,15 +325,34 @@ pub(crate) fn header_shown(hover: bool, editing: bool, rolled: bool) -> bool {
 /// and see-through: the body is its own rounded rectangle, and the title bar pops up in that strip,
 /// tucked behind the body's top edge, when the pointer comes.
 pub(crate) fn body_top_a(a: &App, hwnd: HWND, cr: &RECT) -> i32 {
-    if TITLEBAR.load(Ordering::Relaxed) == 0 {
-        return 0;
-    }
-    let Some(wi) = win_index_ro(a, hwnd) else { return 0 };
-    let w = &a.wins[wi];
+    let Some(w) = win_index_ro(a, hwnd).map(|wi| &a.wins[wi]) else { return 0 };
+    let Some(leader) = a.data.iter().find(|d| d.id == w.group).filter(|d| bar_mode(d) != 0) else { return 0 };
     let l = lay(hwnd, cr, false, native::spacing(), a.icon_px);
     // (A drop-down at the top of the screen always has its label.)
-    let rolled = a.data.iter().any(|d| d.id == w.group && d.rolled) || cr.bottom <= l.title_h + 2 || is_flipped(hwnd);
-    if header_shown(w.hover_win, w.edit.is_some(), rolled) { 0 } else { l.title_h }
+    let rolled = leader.rolled || cr.bottom <= l.title_h + 2 || is_flipped(hwnd);
+    if header_shown(leader, w, rolled) { 0 } else { l.title_h }
+}
+
+/// The rows at the top of a bound's window that stay empty, because it never shows its title bar.
+/// Bounds line up by what can be seen of them, so these do not count.
+pub(crate) fn bare_top(a: &App, hwnd: HWND) -> i32 {
+    let never = win_index_ro(a, hwnd).and_then(|wi| a.data.iter().find(|d| d.id == a.wins[wi].group)).is_some_and(|d| bar_mode(d) == 2);
+    if never { body_top_a(a, hwnd, &client(hwnd)) } else { 0 }
+}
+
+/// Give a bound (and its tabs) its own choice for the title bar; the numbers are those of `BoundData::bar`.
+pub(crate) fn set_bar(hwnd: HWND, bar: u32) {
+    app(|a| {
+        if let Some(wi) = win_index(a, hwnd) {
+            for m in members(a, a.wins[wi].group) {
+                a.data[m].bar = bar.min(3);
+            }
+        }
+    });
+    present(hwnd);
+    // (A title bar that comes back must not be above the screen.)
+    rescue_offscreen(hwnd);
+    save_all();
 }
 
 thread_local! {

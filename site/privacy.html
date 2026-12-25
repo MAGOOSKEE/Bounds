@@ -15,17 +15,18 @@
 <header class="top"><div class="wrap"><a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Bounds</a><nav aria-label="Main"><a href="./">Home</a></nav></div></header>
 <main id="main" class="wrap page">
 <h1>Privacy policy</h1>
-<p><em>Last updated: December 22, 2026</em></p>
+<p><em>Last updated: December 25, 2026</em></p>
 <p>Bounds ("the app") is a free desktop organizer for Windows. It lets you group the icons on your desktop into labelled areas called bounds. This policy explains what the app does with information.</p>
 
 <h2>The short version</h2>
-<p>Bounds does not collect, sell or share your personal information, and it has no accounts, advertising, analytics or telemetry. Everything you set up stays on your computer. The only times the app contacts the internet are to check GitHub for a newer version of itself (the version from GitHub only) and to show contributor pictures on its Credits page. Both are described below, and the update check can be turned off.</p>
+<p>Bounds does not collect, sell or share your personal information, and it has no accounts, advertising, analytics or telemetry. Everything you set up stays on your computer. The only times the app contacts the internet are to check GitHub for a newer version of itself (the version from GitHub only) to show contributor pictures on its Credits page, and to get data for a custom widget that you allowed to do so. All of them are described below, and the update check can be turned off.</p>
 
 <h2>Information the app handles on your device</h2>
 <p>This information stays on your device and is never sent to the developer or to anyone else.</p>
 <ul>
 <li><b>Desktop contents.</b> Bounds reads the names, icons and positions of the files, folders and shortcuts on your desktop. It uses these to draw them inside your bounds and to remember where you placed them. To tell which items are new when it sorts them by type, it keeps a list of their paths in <code>%APPDATA%\Bounds</code>.</li>
 <li><b>Your settings, themes and layouts.</b> Your bounds, their names, positions, sizes, themes, colours and options are saved as ordinary files in your user profile (<code>%APPDATA%\Bounds</code>). Bounds also remembers a layout for each combination of monitors, resolution and display scaling, so your arrangement comes back when your screens change. A theme you export to share is one file that contains the pictures it uses.</li>
+<li><b>Widgets.</b> The text of your notes, and what a custom widget remembers, are saved in <code>%APPDATA%\Bounds</code>. The system widget reads how busy your processor, memory and disk are, shows it, and keeps none of it. A custom widget can read or write one of your files, or run a command, only if you allowed exactly that.</li>
 <li><b>Display information.</b> Bounds reads the number, size and scaling of your monitors so it can place bounds correctly.</li>
 <li><b>Start-up entry.</b> If you choose to start Bounds when you sign in, a start-up entry is created for your Windows account (in the Store version, Windows' own start-up setting). You can turn it off in the app's settings or in Windows.</li>
 <li><b>Troubleshooting files.</b> If Bounds stops on an internal error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>. If you turn on diagnostics in the settings it also writes log files to <code>%APPDATA%\Bounds\diagnostics</code>. These stay on your computer and are never uploaded.</li>
@@ -33,21 +34,22 @@
 <p>You can delete all of this by uninstalling Bounds and deleting the <code>%APPDATA%\Bounds</code> folder.</p>
 
 <h2>Contact with the internet</h2>
-<p>Bounds contacts GitHub (github.com and api.github.com, run by GitHub, Inc.) in two cases. It uses the <code>curl.exe</code> tool that comes with Windows to do so.</p>
+<p>On its own, Bounds contacts only GitHub (github.com and api.github.com, run by GitHub, Inc.), in the first two cases below. The third happens only if you add such a widget and allow it. Bounds uses the <code>curl.exe</code> tool that comes with Windows for all of them.</p>
 <ol>
 <li><b>Checking for updates (version from GitHub only).</b> Unless you turn it off, Bounds asks GitHub shortly after it starts, and then from time to time, whether a newer release exists. If one does, Bounds downloads it, checks it against the SHA-256 checksum GitHub publishes for that file, and installs it the next time the app starts, after telling you it is restarting. The request is an ordinary web request that identifies itself as "bounds-updater". Like any website request, it lets GitHub see your IP address. Bounds sends no information from your desktop, files or settings. You can turn automatic checks off in the app's Updates page. When they are off, Bounds only contacts GitHub if you ask it to check. The Microsoft Store version does not check for updates at all: the Store does that.</li>
 <li><b>Credits page.</b> When you open the Credits page, Bounds asks GitHub for the list of the project's contributors and downloads their public profile pictures. The pictures are saved in <code>%APPDATA%\Bounds\avatars</code> so they don't need to be fetched again.</li>
+<li><b>Custom widgets.</b> A custom widget is a script that you wrote or got from someone else. It can get data from the internet only if it names the website and you allow it when Bounds asks. Bounds then contacts that website, and no other, as often as the script says. The website sees your IP address and whatever the script puts in the request, such as the place a weather widget is for. You can take the permission back at any time: right-click the widget and choose Permissions.</li>
 </ol>
-<p>GitHub handles those requests under its own <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. Bounds does not contact any other server and does not use cookies or tracking technologies. If you set a <code>BOUNDS_GITHUB_TOKEN</code> environment variable yourself (for a private copy of the project), Bounds sends that token to GitHub with its requests; nothing is ever borrowed from other programs.</p>
+<p>GitHub handles the requests it gets under its own <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. A website a widget contacts has its own rules. Bounds does not contact any other server and does not use cookies or tracking technologies. If you set a <code>BOUNDS_GITHUB_TOKEN</code> environment variable yourself (for a private copy of the project), Bounds sends that token to GitHub with its requests; nothing is ever borrowed from other programs.</p>
 
 <h2>Information the app does not collect</h2>
 <p>Bounds does not collect your name, email address, location, device identifiers, browsing activity, the contents of your files, usage statistics or crash reports.</p>
 
 <h2>Sharing of information</h2>
-<p>Because the app collects no personal information, there is nothing to sell, rent or disclose to third parties. The developer does not receive the requests described above. They go directly from your computer to GitHub.</p>
+<p>Because the app collects no personal information, there is nothing to sell, rent or disclose to third parties. The developer does not receive the requests described above. They go directly from your computer to GitHub, or to the website a widget is allowed to use.</p>
 
 <h2>Files you open and move</h2>
-<p>When you open, move or arrange items through Bounds, the app uses the standard Windows functions for those actions. Bounds does not upload or copy your files anywhere.</p>
+<p>When you open, move or arrange items through Bounds, the app uses the standard Windows functions for those actions. Bounds does not upload or copy your files anywhere. (A custom widget that you allowed both to read a file and to use a website could send what it read to that website, which is why Bounds asks first.)</p>
 
 <h2>Distribution through the Microsoft Store</h2>
 <p>If you get Bounds from the Microsoft Store, Microsoft handles the download and update process under its own <a href="https://privacy.microsoft.com">privacy statement</a>. Microsoft may provide the developer with aggregated statistics, such as the number of downloads, that do not identify you.</p>

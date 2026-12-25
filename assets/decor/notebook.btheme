@@ -26,3 +26,4 @@ frame_size=40
 frame_fill=1,2
 frame_lap=0,0
 frame_middle=1
+frame_rule=145

@@ -33,7 +33,8 @@ if (-not $SkipBuild -and -not $Programs) {
     # in .cargo\config.toml, so the C++ runtime is built in here too.
     $before = $env:CARGO_ENCODED_RUSTFLAGS
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~" + [char]31 + "--remap-path-prefix=$root=." + [char]31 + '-Ctarget-feature=+crt-static'
-    try { cargo build --release } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
+    # (--workspace: with the library for the desktop menu, which only the package has.)
+    try { cargo build --release --workspace } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 }
 
@@ -46,15 +47,17 @@ $stage = Join-Path $root 'dist\msix-stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 $from = if ($Programs) { (Resolve-Path $Programs).Path } else { Join-Path $root 'target\release' }
-Copy-Item (Join-Path $from 'bounds.exe'), (Join-Path $from 'bounds-settings.exe'), (Join-Path $from 'bounds-recover.exe'), LICENSE, THIRD-PARTY-NOTICES.md $stage
+Copy-Item (Join-Path $from 'bounds.exe'), (Join-Path $from 'bounds-settings.exe'), (Join-Path $from 'bounds-recover.exe'), (Join-Path $from 'bounds_menu.dll'), LICENSE, THIRD-PARTY-NOTICES.md $stage
 Copy-Item msix\Assets (Join-Path $stage 'Assets') -Recurse
 
 # Refuse to package a program that still names the folder of the person building it.
-foreach ($exe in Get-ChildItem $stage -Filter *.exe) {
+foreach ($exe in Get-ChildItem $stage\* -Include *.exe, *.dll) {
     $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe.FullName))
     if ($text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
         throw "$($exe.Name) contains $env:USERPROFILE. Build it again without -SkipBuild."
     }
+    # (And one that needs the Visual C++ runtime: it does not start on a PC without it.)
+    if ($text.Contains('VCRUNTIME140')) { throw "$($exe.Name) needs the Visual C++ runtime. Build it again without -SkipBuild." }
 }
 
 $manifest = Get-Content msix\AppxManifest.xml.in -Raw

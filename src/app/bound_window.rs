@@ -3,6 +3,9 @@ use super::*;
 
 // ---------------------------------------------------------------- bound window procedure
 
+/// The `mode` of a press on a locked widget: a click if it stays in place, and never a move.
+const PRESS: u8 = 255;
+
 /// When logging is on (a file called `debug` in the data folder, or Diagnostics in Settings), note any
 /// message that kept a window busy for long enough to be felt as a stutter.
 pub(crate) fn slow_note(what: &str, msg: u32, wp: usize, t0: std::time::Instant) {
@@ -10,6 +13,20 @@ pub(crate) fn slow_note(what: &str, msg: u32, wp: usize, t0: std::time::Instant)
     if ms >= 30 {
         log(&format!("slow: {what} message {msg:#06x} (wparam {wp}) took {ms} ms"));
     }
+}
+
+thread_local! {
+    /// Where a note was clicked to write in it.
+    pub(crate) static NOTE_CLICK: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+}
+
+/// The number of the bound that is showing in this window, if it is a note.
+pub(crate) fn note_of(hwnd: HWND) -> Option<u32> {
+    app(|a| {
+        let w = &a.wins[win_index(a, hwnd)?];
+        a.data.iter().find(|d| d.id == w.active && d.widget_kind() == "notes").map(|d| d.id)
+    })
+    .flatten()
 }
 
 pub(crate) unsafe extern "system" fn bound_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -47,6 +64,12 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             comp::drop_window(hwnd);
             drop_surface(hwnd);
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        // A screen reader asks what this is.
+        WM_GETOBJECT if lp.0 as i32 == OBJID_CLIENT.0 => access::answer(hwnd, wp),
+        m if m == access::WM_ACCESS_DO => {
+            access::act(hwnd, wp.0);
+            LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
@@ -156,6 +179,9 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                             a.wins[wi].drag = Some(d);
                         }
                     });
+                }
+                if d.mode == PRESS {
+                    return LRESULT(0);
                 }
                 if let (Some(tab), true) = (d.tab, d.moved) {
                     // A tab dragged along the bar changes places; pulled well away it separates.
@@ -301,12 +327,17 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 unsafe { SetCapture(hwnd); }
                 return LRESULT(0);
             }
+            if let (Some(id), Hit::Body, 0) = (note_of(hwnd), &s.hit, s.zone) {
+                NOTE_CLICK.with(|c| c.set(Some((x, y))));
+                begin_edit(hwnd, EditKind::Note(id));
+                return LRESULT(0);
+            }
             match s.hit {
                 Hit::Ham => bound_menu(hwnd),
                 Hit::Close => {
                     let id = app(|a| a.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.active)).flatten();
                     if let Some(id) = id {
-                        delete_bound(id);
+                        close_bound(id);
                     }
                 }
                 Hit::Up => {
@@ -420,15 +451,13 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     invalidate(hwnd);
                 }
                 Hit::Grab => {
-                    if !s.locked {
-                        let c = cursor_pos();
-                        app(|a| {
-                            if let Some(wi) = win_index(a, hwnd) {
-                                a.wins[wi].drag = Some(Drag { mode: 0, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: None });
-                            }
-                        });
-                        unsafe { SetCapture(hwnd); }
-                    }
+                    let (c, mode) = (cursor_pos(), if s.locked { PRESS } else { 0 });
+                    app(|a| {
+                        if let Some(wi) = win_index(a, hwnd) {
+                            a.wins[wi].drag = Some(Drag { mode, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: None });
+                        }
+                    });
+                    unsafe { SetCapture(hwnd); }
                 }
                 Hit::Title | Hit::None => {
                     if s.locked && s.zone == 0 && y >= s.l.title_h {
@@ -502,6 +531,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     }
                     check_dpi(hwnd);
                     save_all();
+                } else if (d.mode == 0 || d.mode == PRESS) && !d.on_text && d.tab.is_none() && msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) >= head_px(hwnd) {
+                    custom::clicked(hwnd, lo(lp), int_y(hwnd, hi(lp)));
                 } else if d.on_text && msg == WM_LBUTTONUP {
                     let id = app(|a| a.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.active)).flatten();
                     if let Some(id) = id {
@@ -517,6 +548,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             match s.hit {
                 Hit::Item(i) => open_item(hwnd, i),
                 Hit::Body if s.portal => open_portal_folder(hwnd),
+                // (Of quick clicks every second one comes as a double click.)
+                Hit::Grab => custom::clicked(hwnd, x, y),
                 Hit::Title | Hit::None if y < s.l.title_h && s.zone == 0 => {
                     let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
                     if ctrl && s.portal {
@@ -543,7 +576,10 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 let wi = win_index(a, hwnd)?;
                 let l = lay(hwnd, &cr, false, cell, a.icon_px);
                 let n = a.wins[wi].items.len();
-                a.wins[wi].scroll = (a.wins[wi].scroll - delta.signum()).clamp(0, max_scroll(&l, &cr, n));
+                let widget = a.data.iter().any(|d| d.id == a.wins[wi].active && !d.widget.is_empty());
+                // (A note goes three lines at a time, like text elsewhere.)
+                let (step, most) = if widget { (3, notes::note_scroll_max(hwnd)) } else { (1, max_scroll(&l, &cr, n)) };
+                a.wins[wi].scroll = (a.wins[wi].scroll - delta.signum() * step).clamp(0, most);
                 Some(())
             });
             invalidate(hwnd);
@@ -573,10 +609,14 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 delete_selected(hwnd);
             } else if k == VK_F2.0 && sel.len() == 1 {
                 begin_edit(hwnd, EditKind::Item(sel[0]));
+            } else if let (true, Some(id)) = (k == VK_RETURN.0, note_of(hwnd)) {
+                begin_edit(hwnd, EditKind::Note(id));
             } else if k == VK_RETURN.0 && !sel.is_empty() {
                 for i in sel.iter().take(10) {
                     open_item(hwnd, *i);
                 }
+            } else if [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END].iter().any(|v| v.0 == k) {
+                walk(hwnd, VIRTUAL_KEY(k));
             }
             LRESULT(0)
         }
@@ -608,7 +648,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
                 let st = style_of(a, &leader.theme);
                 let title = matches!(a.wins[wi].edit, Some((_, EditKind::Title(_))) | None);
-                Some(if title { title_box(hwnd, &st) } else { (st.text, st.tab) })
+                let note = matches!(a.wins[wi].edit, Some((_, EditKind::Note(_))));
+                Some(if title { title_box(hwnd, &st) } else { (st.text, if note { st.body } else { st.tab }) })
             })
             .flatten();
             let (words, back) = st.unwrap_or_else(|| {
@@ -619,6 +660,11 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 let dc = HDC(wp.0 as *mut c_void);
                 SetTextColor(dc, words);
                 SetBkColor(dc, back);
+                // (A note is written on the theme's own paper.)
+                if let Some(paper) = notes::paper(HWND(lp.0 as *mut c_void)) {
+                    SetBkMode(dc, TRANSPARENT);
+                    return LRESULT(paper.0 as isize);
+                }
                 static_brush(back)
             }
         }
@@ -631,6 +677,58 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// The arrow keys, Home and End: select the next icon that way and bring it into view.
+fn walk(hwnd: HWND, key: VIRTUAL_KEY) {
+    let (cr, cell) = (client(hwnd), native::spacing());
+    let to = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let l = lay(hwnd, &cr, false, cell, a.icon_px);
+        let w = &mut a.wins[wi];
+        let to = step_to(w.sel.last().copied(), w.items.len(), cols_of(&l, &cr).max(1) as usize, key)?;
+        let (row, visible) = (to as i32 / cols_of(&l, &cr), ((cr.bottom - l.title_h - l.pad) / l.ch).max(1));
+        w.scroll = w.scroll.clamp((row - visible + 1).max(0), row).min(max_scroll(&l, &cr, w.items.len()));
+        (w.sel, w.anchor) = (vec![to], Some(to));
+        Some(to)
+    })
+    .flatten();
+    if let Some(i) = to {
+        sync_expand(hwnd);
+        invalidate(hwnd);
+        access::selected(hwnd, i);
+    }
+}
+
+/// Which of `n` icons in rows of `cols` a key goes to from the one selected (none yet: the first).
+fn step_to(from: Option<usize>, n: usize, cols: usize, key: VIRTUAL_KEY) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    let Some(i) = from else { return Some(if key == VK_END { last } else { 0 }) };
+    Some(match key {
+        VK_LEFT => i.saturating_sub(1),
+        VK_RIGHT => (i + 1).min(last),
+        VK_UP => i.checked_sub(cols).unwrap_or(i),
+        VK_DOWN if i + cols <= last => i + cols,
+        // The last row can be short: down from above its gap goes to its end.
+        VK_DOWN if i / cols < last / cols => last,
+        VK_HOME => 0,
+        VK_END => last,
+        _ => i,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_keys_stay_on_the_icons() {
+        // Seven icons in rows of three: 0 1 2 / 3 4 5 / 6
+        let go = |from, key| step_to(from, 7, 3, key);
+        assert_eq!([go(None, VK_RIGHT), go(None, VK_END), go(Some(0), VK_LEFT), go(Some(2), VK_RIGHT), go(Some(6), VK_RIGHT)], [Some(0), Some(6), Some(0), Some(3), Some(6)]);
+        assert_eq!([go(Some(1), VK_UP), go(Some(4), VK_UP), go(Some(1), VK_DOWN), go(Some(5), VK_DOWN), go(Some(6), VK_DOWN)], [Some(1), Some(1), Some(4), Some(6), Some(6)]);
+        assert_eq!(step_to(None, 0, 3, VK_DOWN), None);
     }
 }
 

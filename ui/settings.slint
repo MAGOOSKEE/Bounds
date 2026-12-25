@@ -10,6 +10,7 @@ export struct BoundRow {
     detail: string,
     theme-index: int,
     locked: bool,
+    bar: int,
     explore: bool,
     portal: bool,
 }
@@ -1389,8 +1390,9 @@ export component SettingsWindow inherits Window {
 
     in-out property <int> page: 0;
     // The pages are gathered into seven groups: 0 Home, 1 Bounds, 2 Look, 3 Features, 4 Settings, 5 Updates, 6 About.
+    // (The Store updates its version by itself, so that one has no Updates: What's new is under About there.)
     pure function group-of(p: int) -> int {
-        return (p == 0 || p == 13) ? 0 : ((p == 1 || p == 2) ? 1 : ((p == 6 || p == 7 || p == 15 || p == 16) ? 2 : (((p >= 8 && p <= 11) || p == 17) ? 3 : (p == 12 ? 4 : ((p == 3 || p == 14) ? 5 : 6)))));
+        return (p == 0 || p == 13) ? 0 : ((p == 1 || p == 2) ? 1 : ((p == 6 || p == 7 || p == 15 || p == 16) ? 2 : (((p >= 8 && p <= 11) || p == 17) ? 3 : (p == 12 ? 4 : ((!root.store-build && (p == 3 || p == 14)) ? 5 : 6)))));
     }
     property <int> group: root.group-of(root.page);
     // General
@@ -1400,6 +1402,8 @@ export component SettingsWindow inherits Window {
     callback simple-open();
     in-out property <bool> start-with-windows;
     in-out property <bool> desktop-menu;
+    in property <bool> desktop-menu-possible: true;
+    in-out property <bool> desktop-shortcut;
     in-out property <bool> snap: true;
     in-out property <bool> reveal-hover: true;
     in-out property <float> roll-ms: 400;
@@ -1575,6 +1579,8 @@ export component SettingsWindow inherits Window {
     in-out property <bool> edit-frame-middle;
     // Rows of the picture that take the title bar's place.
     in-out property <float> edit-frame-bar;
+    // Where the picture's line is, if it is ruled paper. (Kept as the theme has it.)
+    in-out property <int> edit-frame-rule;
     // How far in the title bar's buttons stay.
     in-out property <float> edit-in-l;
     in-out property <float> edit-in-r;
@@ -1605,6 +1611,7 @@ export component SettingsWindow inherits Window {
     callback bound-title(int, string);
     callback bound-theme(int, int);
     callback bound-lock(int, bool);
+    callback bound-bar(int, int);
     callback bound-explore(int, bool);
     callback bound-delete(int);
     // Type sorting: where new desktop items go. Index 0 of the targets leaves them on the desktop.
@@ -1624,6 +1631,10 @@ export component SettingsWindow inherits Window {
     callback install-update();
     callback open-url(string);
     callback open-folder();
+    callback setup-save();
+    callback setup-open();
+    callback setup-use();
+    in-out property <string> setup-waiting;
 
     // Drives the feature pictures (only while the window is open).
     Timer {
@@ -1656,7 +1667,7 @@ export component SettingsWindow inherits Window {
             NavItem { text: "Look"; icon: @image-url("../assets/icons/palette.svg"); active: root.group == 2; clicked => { root.page = 6; } }
             NavItem { text: "Features"; icon: @image-url("../assets/icons/tune.svg"); active: root.group == 3; clicked => { root.page = 8; } }
             NavItem { text: "Settings"; icon: @image-url("../assets/icons/settings.svg"); active: root.group == 4; clicked => { root.page = 12; } }
-            NavItem { text: "Updates"; icon: @image-url("../assets/icons/sync.svg"); active: root.group == 5; clicked => { root.page = 3; } }
+            if !root.store-build: NavItem { text: "Updates"; icon: @image-url("../assets/icons/sync.svg"); active: root.group == 5; clicked => { root.page = 3; } }
             NavItem { text: "About"; icon: @image-url("../assets/icons/info.svg"); active: root.group == 6; clicked => { root.page = 4; } }
         }
     }
@@ -1684,6 +1695,7 @@ export component SettingsWindow inherits Window {
         if root.group == 5: SubTab { text: "Updates"; active: root.page == 3; clicked => { root.page = 3; } }
         if root.group == 5: SubTab { text: "What's new"; active: root.page == 14; clicked => { root.page = 14; } }
         if root.group == 6: SubTab { text: "About"; active: root.page == 4; clicked => { root.page = 4; } }
+        if root.group == 6 && root.store-build: SubTab { text: "What's new"; active: root.page == 14; clicked => { root.page = 14; } }
         if root.group == 6: SubTab { text: "Credits"; active: root.page == 5; clicked => { root.page = 5; root.credits-shown(); } }
     }
 
@@ -1715,6 +1727,7 @@ export component SettingsWindow inherits Window {
                         "Rename a bound: click its title and type.",
                         "Adjust a bound: drag its title bar to move it, drag an edge to resize it.",
                         "Fill it: drag icons in. Drag them out again to put them back on the desktop.",
+                        "Add a widget: choose Create Widget Here instead, for a clock, a calendar, notes and more.",
                     ];
                 }
                 Caption { text: "Where to go next"; height: 18px; }
@@ -1767,7 +1780,7 @@ export component SettingsWindow inherits Window {
                         Chip { text: "Right button"; active: root.create-buttons == 2; clicked => { root.create-buttons = 2; root.setting-int("create_buttons", 2); } }
                         Chip { text: "Left and right together"; active: root.create-buttons == 3; clicked => { root.create-buttons = 3; root.setting-int("create_buttons", 3); } }
                     }
-                    Text { x: 16px; y: 88px; width: parent.width - 32px; text: "Drag an empty part of the desktop, then pick Create Bound Here or Create Folder Link Here."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                    Text { x: 16px; y: 88px; width: parent.width - 32px; text: "Drag an empty part of the desktop, then pick a bound, a folder link or a widget."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
                 }
                 Card {
                     height: 118px;
@@ -1786,11 +1799,13 @@ export component SettingsWindow inherits Window {
                 }
                 Caption { text: "Start-up"; height: 18px; }
                 Card {
-                    height: root.store-build ? 60px : 2 * 60px + 1px;
+                    height: root.store-build && root.desktop-menu-possible ? 3 * 60px + 2px : 2 * 60px + 1px;
                     VerticalLayout {
                         ToggleRow { label: "Start Bounds with Windows"; hint: "Starts Bounds when you sign in to Windows."; checked <=> root.start-with-windows; toggled(v) => { root.setting-bool("start_with_windows", v); } }
-                        if !root.store-build: Divider { }
-                        if !root.store-build: ToggleRow { label: "“Configure Bounds” in the desktop right-click menu"; hint: "On Windows 11 it appears under Show more options."; checked <=> root.desktop-menu; toggled(v) => { root.setting-bool("desktop_menu", v); } }
+                        if root.desktop-menu-possible: Divider { }
+                        if root.desktop-menu-possible: ToggleRow { label: "“Configure Bounds” in the desktop right-click menu"; hint: root.store-build ? "Right-click an empty spot on the desktop to open these settings." : "On Windows 11 it appears under Show more options."; checked <=> root.desktop-menu; toggled(v) => { root.setting-bool("desktop_menu", v); } }
+                        if root.store-build: Divider { }
+                        if root.store-build: ToggleRow { label: "“Configure Bounds” shortcut on the desktop"; hint: "Opens these settings. Turn it off before you uninstall Bounds: Windows leaves shortcuts behind."; checked <=> root.desktop-shortcut; toggled(v) => { root.setting-bool("desktop_shortcut", v); } }
                     }
                 }
                 Caption { text: "Your desktop icons"; height: 18px; }
@@ -1808,6 +1823,24 @@ export component SettingsWindow inherits Window {
                         alignment: end;
                         Chip { text: "Yes, close Bounds"; tone: Theme.danger; clicked => { root.confirm-reset = 0; root.recover-icons(); } }
                         Chip { text: "Cancel"; clicked => { root.confirm-reset = 0; } }
+                    }
+                }
+                Caption { text: "Move to another PC"; height: 18px; }
+                Card {
+                    height: 72px;
+                    Text { x: 16px; y: 14px; width: parent.width - 330px; text: root.setup-waiting == "" ? "Your setup in one file" : "Use the setup in this file?"; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { x: 16px; y: 38px; width: parent.width - 330px; text: root.setup-waiting == "" ? "Bounds, themes and settings, without the files on your desktop." : "It has " + root.setup-waiting + ". Your bounds are saved as a layout first."; color: Theme.dim; font-size: 12px; overflow: elide; }
+                    HorizontalLayout {
+                        x: parent.width - 286px - 16px;
+                        y: 19px;
+                        width: 286px;
+                        height: 34px;
+                        spacing: 8px;
+                        alignment: end;
+                        if root.setup-waiting == "": Chip { text: "Open a file…"; clicked => { root.setup-open(); } }
+                        if root.setup-waiting == "": Chip { text: "Save to a file…"; clicked => { root.setup-save(); } }
+                        if root.setup-waiting != "": Chip { text: "Yes, use it"; active: true; clicked => { root.setup-waiting = ""; root.setup-use(); } }
+                        if root.setup-waiting != "": Chip { text: "Cancel"; clicked => { root.setup-waiting = ""; } }
                     }
                 }
                 Caption { text: "Reset"; height: 18px; }
@@ -2193,13 +2226,20 @@ export component SettingsWindow inherits Window {
                             current-index: f.theme-index;
                             selected(v) => { root.bound-theme(f.id, self.current-index); }
                         }
-        LabeledToggle { text: "Locked"; checked: f.locked; toggled(v) => { root.bound-lock(f.id, v); } }
+                        Text { text: "Title bar"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                        ComboBox {
+                            width: 150px;
+                            model: ["As set for all", "Always visible", "On mouseover", "Never"];
+                            current-index: f.bar;
+                            selected(v) => { root.bound-bar(f.id, self.current-index); }
+                        }
+                        LabeledToggle { text: "Locked"; checked: f.locked; toggled(v) => { root.bound-lock(f.id, v); } }
                         if f.portal: LabeledToggle { text: "Explore folders"; checked: f.explore; toggled(v) => { root.bound-explore(f.id, v); } }
                     }
                     Chip {
                         x: parent.width - 120px - 16px;
                         width: 120px;
-                        y: 70px;
+                        y: 12px;
                         text: "Remove";
                         icon: @image-url("../assets/icons/delete.svg");
                         tone: Theme.danger;
@@ -2323,13 +2363,13 @@ export component SettingsWindow inherits Window {
                 padding-right: 32px;
                 spacing: 16px;
                 alignment: start;
-                Page { height: 62px; title: "Updates"; subtitle: root.store-build ? "The Microsoft Store keeps Bounds up to date." : "Bounds keeps itself up to date from its GitHub releases."; }
+                Page { height: 62px; title: "Updates"; subtitle: "Bounds keeps itself up to date from its GitHub releases."; }
                 Card {
-                    height: root.store-build ? 110px : 150px;
+                    height: 150px;
                     Caption { x: 16px; y: 14px; text: "Installed version"; }
                     Text { x: 16px; y: 34px; text: root.version; color: Theme.text; font-size: 22px; font-weight: 700; }
                     Text { x: 16px; y: 72px; width: parent.width - 32px; text: root.update-status; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
-                    if !root.store-build: HorizontalLayout {
+                    HorizontalLayout {
                         x: 16px;
                         y: 104px;
                         height: 34px;
@@ -2339,11 +2379,11 @@ export component SettingsWindow inherits Window {
                         Chip { text: "Install the latest"; icon: @image-url("../assets/icons/download.svg"); active: true; clicked => { root.install-update(); } }
                     }
                 }
-                if !root.store-build: Card {
+                Card {
                     height: 60px;
                     ToggleRow { label: "Update automatically"; hint: "Checks daily and installs the next time Bounds starts. You are told before Bounds restarts."; checked <=> root.auto-update; toggled(v) => { root.setting-bool("auto_update", v); } }
                 }
-                if !root.store-build: Text { text: "Each download is checked against the SHA-256 hash GitHub publishes for it before it is used."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                Text { text: "Each download is checked against the SHA-256 hash GitHub publishes for it before it is used."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             }
         }
 
@@ -2368,6 +2408,8 @@ export component SettingsWindow inherits Window {
                 Chip { text: "Export"; clicked => { root.theme-export(); } }
                 Chip { text: "Delete"; tone: Theme.danger; enabled: !root.edit-builtin; clicked => { root.theme-delete(); } }
             }
+            // (Left out of a narrow window, where the buttons need the room.)
+            Link { visible: parent.width > 790px; x: parent.width - self.width - 14px; y: 68px; height: 34px; vertical-alignment: center; text: "More themes online"; url: "https://magooskee.github.io/Bounds/wiki/more-themes.html"; font-size: 13px; open(u) => { root.open-url(u); } }
             ScrollView {
                 y: 114px;
                 width: parent.width;
@@ -2598,7 +2640,7 @@ export component SettingsWindow inherits Window {
                         MiniBound { x: 10px; y: 10px; width: parent.width - 20px; height: 60px; tabs: 0; bar: i; }
                     }
                 }
-                Text { text: "A bound that is rolled up or being renamed always shows its title bar. With Never, hold Alt and drag to move a bound; right-click it for its menu."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                Text { text: "A bound that is rolled up or being renamed always shows its title bar. With Never, move a bound by its upper edge, or hold Alt and drag it anywhere; right-click it for its menu, where each bound can also have its own choice under Title bar."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
             }
         }
 
@@ -3063,6 +3105,7 @@ export component SettingsWindow inherits Window {
                         Text { text: "Third-party software"; color: Theme.text; font-size: 17px; font-weight: 700; }
                         CreditLine { name: "Slint"; url: "https://slint.dev"; note: "The toolkit this window is built with, by SixtyFPS GmbH. GNU General Public License 3.0."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "Material Symbols"; url: "https://fonts.google.com/icons"; note: "The small icons on bounds and in this window, by Google. Apache License 2.0."; open(u) => { root.open-url(u); } }
+                        CreditLine { name: "Lua"; url: "https://www.lua.org"; note: "The language of custom widgets, copyright 1994-2025 Lua.org, PUC-Rio. MIT licence."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "Lexend"; url: "https://github.com/googlefonts/lexend"; note: "The typeface in this window, copyright 2019 The Lexend Project Authors. SIL Open Font License 1.1."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "windows-rs"; url: "https://github.com/microsoft/windows-rs"; note: "Rust bindings for Windows, by Microsoft. MIT or Apache License 2.0."; open(u) => { root.open-url(u); } }
                         CreditLine { name: "Rust libraries"; url: "https://crates.io"; note: "resvg, png and others used to build Bounds, each under its own licence."; open(u) => { root.open-url(u); } }
@@ -3100,7 +3143,7 @@ export component SettingsWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             Text { text: "Bounds"; color: Theme.text; font-size: 22px; font-weight: 700; }
-                            Text { text: "Version " + root.version; color: Theme.dim; font-size: 12px; }
+                            Text { text: "Version " + root.version + (root.store-build ? ". The Microsoft Store keeps it up to date." : ""); color: Theme.dim; font-size: 12px; }
                         }
                     }
                     Text { text: "Group your desktop icons into bounds, show any folder with a folder link, and save and restore whole layouts. Bounds is free software under the GNU General Public License 3.0: use it for anything, change it and share it. It comes without any warranty."; color: Theme.dim; font-size: 13px; wrap: word-wrap; }

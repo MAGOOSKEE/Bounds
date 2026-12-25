@@ -14,7 +14,7 @@ fn reg(args: &[&str]) -> bool {
 const TASK: &str = "Bounds";
 
 /// True when this copy runs from an installed package (the Microsoft Store build). Such a copy is
-/// updated by the Store, starts through its package's start-up task and cannot add shell menu entries.
+/// updated by the Store, starts through its package's start-up task and adds its menu entry through its manifest.
 pub fn is_packaged() -> bool {
     use std::sync::OnceLock;
     static PACKAGED: OnceLock<bool> = OnceLock::new();
@@ -191,14 +191,43 @@ pub fn logo_file() -> std::path::PathBuf {
     p
 }
 
-pub fn desktop_entry() -> bool {
-    // A packaged app's registry writes are private to it, so Explorer would never see this entry.
-    !is_packaged() && reg(&["query", MENU_KEY])
+/// A packaged app's registry writes are private to it, so Explorer would never see an entry made that way. The
+/// package declares one instead (the library in `menu`), which shows itself only while this file says "1".
+fn menu_file() -> std::path::PathBuf {
+    crate::model::data_dir().join("desktop-menu.txt")
 }
 
-/// The top entry of the desktop right-click menu ("Show more options" on Windows 11).
+/// Can the entry be there at all? Windows 10 shows a package's entries in folder windows, never on the desktop.
+pub fn desktop_entry_possible() -> bool {
+    !is_packaged() || windows_build() >= 22000
+}
+
+fn windows_build() -> u32 {
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    // (GetVersionEx gives an old number to programs whose manifest does not name the newest Windows.)
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32;
+    }
+    let mut info = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+    unsafe { RtlGetVersion(&mut info) };
+    info.dwBuildNumber
+}
+
+pub fn desktop_entry() -> bool {
+    if !desktop_entry_possible() {
+        return false;
+    }
+    if is_packaged() {
+        return std::fs::read_to_string(menu_file()).is_ok_and(|t| t.trim() == "1");
+    }
+    reg(&["query", MENU_KEY])
+}
+
+/// "Configure Bounds" in the desktop right-click menu (for the setup version, under "Show more options" on Windows 11).
 pub fn set_desktop_entry(on: bool, exe: &Path) {
     if is_packaged() {
+        let _ = std::fs::write(menu_file(), if on { "1" } else { "0" });
         return;
     }
     if on {
@@ -211,6 +240,93 @@ pub fn set_desktop_entry(on: bool, exe: &Path) {
     } else {
         reg(&["delete", MENU_KEY, "/f"]);
     }
+}
+
+/// The package's own shortcut on the desktop. (The setup program offers one too; a package has to make its own.)
+/// It points at the app, not at a file: the package's folder changes with every update.
+mod shortcut {
+    use std::path::PathBuf;
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, IShellLinkW, ILFree, SHGetKnownFolderPath, SHGetNameFromIDList, SHParseDisplayName, ShellLink, KF_FLAG_DEFAULT, SIGDN_DESKTOPABSOLUTEPARSING};
+
+    /// The id Windows starts this app by.
+    fn app_id() -> Option<String> {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentPackageFamilyName(length: *mut u32, name: *mut u16) -> i32;
+        }
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        // (The length counts the closing zero.)
+        (unsafe { GetCurrentPackageFamilyName(&mut len, buf.as_mut_ptr()) } == 0).then(|| format!("{}!Bounds", String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)])))
+    }
+
+    /// Where it can be: the second name is for a desktop that has the setup version's shortcut already.
+    fn places() -> Vec<PathBuf> {
+        let Ok(p) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }) else { return vec![] };
+        let desktop = unsafe { p.to_string() }.unwrap_or_default();
+        unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+        ["Configure Bounds.lnk", "Configure Bounds (2).lnk"].map(|n| PathBuf::from(&desktop).join(n)).to_vec()
+    }
+
+    /// What a shortcut points at, as Windows names it.
+    fn target(link: &std::path::Path) -> Option<String> {
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(link.as_os_str()), STGM_READ).ok()?;
+            let id = l.GetIDList().ok()?;
+            let name = SHGetNameFromIDList(id, SIGDN_DESKTOPABSOLUTEPARSING);
+            ILFree(Some(id));
+            let name = name.ok()?;
+            let text = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as *const _));
+            text
+        }
+    }
+
+    pub fn find() -> Option<PathBuf> {
+        let app = app_id()?;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        places().into_iter().find(|p| p.exists() && target(p).is_some_and(|t| t.ends_with(&app)))
+    }
+
+    pub fn make() -> Option<()> {
+        if find().is_some() {
+            return Some(());
+        }
+        let at = places().into_iter().find(|p| !p.exists())?;
+        unsafe {
+            let mut id = std::ptr::null_mut();
+            SHParseDisplayName(&HSTRING::from(format!("shell:AppsFolder\\{}", app_id()?)), None, &mut id, 0, None).ok()?;
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let set = link.SetIDList(id);
+            ILFree(Some(id));
+            set.ok()?;
+            // (Bounds opens its settings window for this.)
+            let _ = link.SetArguments(windows::core::w!("--config"));
+            let _ = link.SetDescription(windows::core::w!("Opens the settings of Bounds"));
+            link.cast::<IPersistFile>().ok()?.Save(&HSTRING::from(at.as_os_str()), true).ok()
+        }
+    }
+}
+
+/// Is the package's shortcut on the desktop?
+pub fn desktop_shortcut() -> bool {
+    is_packaged() && shortcut::find().is_some()
+}
+
+/// Put it there or take it away. Says whether that worked.
+pub fn set_desktop_shortcut(on: bool) -> bool {
+    if !is_packaged() {
+        return false;
+    }
+    if on {
+        return shortcut::make().is_some();
+    }
+    shortcut::find().is_none_or(|p| std::fs::remove_file(p).is_ok())
 }
 
 #[cfg(test)]

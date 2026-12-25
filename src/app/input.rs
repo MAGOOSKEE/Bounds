@@ -38,9 +38,18 @@ pub(crate) fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         // its bar, folded up, has no height to change.
         // (The edges are where they are shown: for a drop-down with its label at the bottom, the pointer's
         // height is turned back from the layout's to the window's own.)
-        let zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled && cr.bottom <= l.title_h + 4, x, disp_y(hwnd, y)) };
-        let header_on = header_shown(w.hover_win, w.edit.is_some(), leader.rolled || cr.bottom <= l.title_h + 2 || is_flipped(hwnd));
+        let mut zone = if leader.locked { 0 } else { resize_zone(&l, &cr, leader.rolled && cr.bottom <= l.title_h + 4, x, disp_y(hwnd, y)) };
+        // (Without a title bar the upper edge is that of the body. It is a slim one: right under it is the strip
+        // that moves the bound, which is wanted more often.)
+        let bare = bare_top(a, hwnd);
+        let edge = if bare > 0 { l.grip / 2 } else { 0 };
+        if !leader.locked && (bare..bare + edge).contains(&y) {
+            zone |= 4;
+        }
+        let header_on = header_shown(leader, w, leader.rolled || cr.bottom <= l.title_h + 2 || is_flipped(hwnd));
         let buttons = style_of(a, &leader.theme).buttons && header_on;
+        // A widget has nothing to select, so it can be moved by any part of it. (A click on a note writes in it.)
+        let drag_anywhere = !d.widget.is_empty() && d.widget_kind() != "notes";
         let hit = if zone != 0 {
             Hit::None
         } else if buttons && pt_in(&l.ham, x, y) {
@@ -51,7 +60,7 @@ pub(crate) fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
             Hit::Up
         } else if y < l.title_h && !header_on {
             Hit::None // a hidden title bar is still a place to grab the bound
-        } else if !header_on && y >= l.title_h && y < l.title_h + grab_h(&l) {
+        } else if !header_on && y >= l.title_h && y < l.title_h + edge + grab_h(&l) {
             Hit::Grab
         } else if y < l.title_h {
             if ntabs > 1 && tab_strip() {
@@ -68,7 +77,7 @@ pub(crate) fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
         } else if sbar.as_ref().is_some_and(|(t, _, _)| pt_in(t, x, y)) {
             Hit::Scroll
         } else {
-            (0..w.items.len()).find(|&i| pt_in(&item_rect(&l, &cr, w.scroll, i), x, y)).map(Hit::Item).unwrap_or(Hit::Body)
+            (0..w.items.len()).find(|&i| pt_in(&item_rect(&l, &cr, w.scroll, i), x, y)).map(Hit::Item).unwrap_or(if drag_anywhere { Hit::Grab } else { Hit::Body })
         };
         Some(Snap { cr, l, hit, portal, locked: leader.locked, zone, sb: sbar })
     })
@@ -137,7 +146,8 @@ pub(crate) fn nearest(value: i32, targets: &[i32], thr: i32) -> Option<i32> {
     targets.iter().map(|t| t - value).filter(|d| d.abs() <= thr).min_by_key(|d| d.abs())
 }
 
-/// Snap a bound rectangle (screen coordinates) to the screen edges and to other bounds.
+/// Snap a bound rectangle (screen coordinates) to the screen edges and to other bounds. (What counts is what
+/// can be seen: the empty strip of one that never shows its title bar is left out.)
 /// `mode` 0 = moving the whole bound, otherwise the resize edges being dragged (L=1 R=2 T=4 B=8).
 /// Holding Alt turns snapping off.
 pub(crate) fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
@@ -155,10 +165,13 @@ pub(crate) fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
         a.wins.iter().filter(|w| w.hwnd != hwnd).map(|w| unsafe {
             let mut o = RECT::default();
             let _ = GetWindowRect(w.hwnd, &mut o);
+            o.top += bare_top(a, w.hwnd);
             o
         }).collect()
     })
     .unwrap_or_default();
+    let bare = app(|a| bare_top(a, hwnd)).unwrap_or(0);
+    r.top += bare;
     let gap = detect_gap(&others, 10 * dpi / 96);
 
     // Candidate x positions for the bound's left edge and right edge (and y for top/bottom).
@@ -201,6 +214,7 @@ pub(crate) fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
         if mode & 4 != 0 { if let Some(d) = nearest(r.top, &tops, thr) { r.top += d; } }
         if mode & 8 != 0 { if let Some(d) = nearest(r.bottom, &bottoms, thr) { r.bottom += d; } }
     }
+    r.top -= bare;
     r
 }
 
@@ -509,7 +523,7 @@ pub(crate) fn cursor_for(hwnd: HWND, x: i32, y: i32) -> Option<HCURSOR> {
         Hit::Ham | Hit::Close | Hit::Up | Hit::Seg(_) => load(IDC_HAND),
         Hit::Title if !s.locked => Some(combo_cursor()),
         Hit::None if y < s.l.title_h && !s.locked => load(IDC_SIZEALL),
-        Hit::Grab if !s.locked => load(IDC_SIZEALL),
+        Hit::Grab if !s.locked && y < s.l.title_h + s.l.grip / 2 + grab_h(&s.l) && shape_top(hwnd) > 0 => load(IDC_SIZEALL),
         _ => None,
     }
 }
@@ -538,6 +552,7 @@ pub(crate) fn bound_under(p: POINT, except: HWND) -> Option<HWND> {
     app(|a| a.wins.iter().map(|w| w.hwnd).filter(|h| *h != except).find(|h| unsafe {
         let mut r = RECT::default();
         let _ = GetWindowRect(*h, &mut r);
+        r.top += bare_top(a, *h);
         p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
     }))
     .flatten()
@@ -791,7 +806,9 @@ pub(crate) fn rescue_offscreen(hwnd: HWND) {
         let (w, h) = (sr.right - sr.left, sr.bottom - sr.top);
         let th = head_px(hwnd).min(h);
         // The bar is at the top, or at the bottom for a drop-down that rests on the top of the screen.
-        let (bar_top, bar_bottom) = if is_flipped(hwnd) { (sr.bottom - th, sr.bottom) } else { (sr.top, sr.top + th) };
+        // (One that never shows it is grabbed by the top of its body.)
+        let top = sr.top + app(|a| bare_top(a, hwnd)).unwrap_or(0);
+        let (bar_top, bar_bottom) = if is_flipped(hwnd) { (sr.bottom - th, sr.bottom) } else { (top, top + th) };
         let mut dy = 0;
         if bar_top < m.top {
             dy = m.top - bar_top;
@@ -1083,6 +1100,7 @@ pub(crate) fn new_tab(hwnd: HWND) {
         d.w = leader.w;
         d.h = leader.h;
         d.theme = leader.theme.clone();
+        d.bar = leader.bar;
         d.dpi = leader.dpi;
         d.tab = group;
         a.data.push(d);

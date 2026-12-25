@@ -1,9 +1,13 @@
-//! Build step: pre-renders the Material icons into small alpha masks, turns the logo into the
+//! Build step: packs the demonstration GIFs into reels, pre-renders the Material icons into small alpha masks, turns the logo into the
 //! program icon (and a PNG for the settings window), and compiles the settings window's UI.
 use resvg::{tiny_skia, usvg};
 use std::path::{Path, PathBuf};
 
-const ICONS: [&str; 7] = ["menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "favorite"];
+#[allow(dead_code)]
+#[path = "src/reel.rs"]
+mod reel;
+
+const ICONS: [&str; 14] = ["menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "favorite", "widget", "clock", "calendar", "note", "system", "custom", "add"];
 const N: u32 = 64;
 const LOGO_SIZES: [u32; 8] = [16, 20, 24, 32, 48, 64, 128, 256];
 
@@ -67,12 +71,71 @@ fn png_bytes(pix: &tiny_skia::Pixmap) -> Vec<u8> {
     out
 }
 
+/// A GIF as a reel (see `src/reel.rs`).
+fn reel_of(gif: &Path) -> Vec<u8> {
+    let mut o = gif::DecodeOptions::new();
+    o.set_color_output(gif::ColorOutput::RGBA);
+    let mut d = o.read_info(std::fs::File::open(gif).unwrap()).unwrap();
+    let (w, h, once) = (d.width() as usize, d.height() as usize, matches!(d.repeat(), gif::Repeat::Finite(0)));
+    let mut canvas = vec![[0u8; 3]; w * h];
+    let mut frames = vec![];
+    while let Some(f) = d.read_next_frame().unwrap() {
+        assert!(f.dispose != gif::DisposalMethod::Background, "{}: frames may only add to the one before", gif.display());
+        let (l, t, fw) = (f.left as usize, f.top as usize, f.width as usize);
+        for (i, p) in f.buffer.chunks_exact(4).enumerate().filter(|(_, p)| p[3] > 0) {
+            canvas[(t + i / fw) * w + l + i % fw].copy_from_slice(&p[..3]);
+        }
+        frames.push((canvas.clone(), f.delay * 10));
+    }
+    reel::pack(w as u16, h as u16, once, &frames).unwrap_or_else(|| panic!("{} could not be packed (more than 255 colours?)", gif.display()))
+}
+
+/// Every recording in `assets/demos`, a few at a time. One that has not changed since it was packed is left alone.
+fn pack_demos(demos: &Path, out: &Path) {
+    println!("cargo:rerun-if-changed={}", demos.display());
+    println!("cargo:rerun-if-changed=src/reel.rs");
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let made_by = time(&std::env::current_exe().unwrap());
+    let mut todo: Vec<(PathBuf, PathBuf)> = std::fs::read_dir(demos).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "gif")).map(|p| (p.clone(), out.join(p.file_stem().unwrap()).with_extension("reel"))).collect();
+    todo.retain(|(gif, reel)| time(reel).is_none() || time(reel) < time(gif) || time(reel) < made_by);
+    let todo = std::sync::Mutex::new(todo);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().min(6)) {
+            s.spawn(|| loop {
+                let Some((gif, reel)) = todo.lock().unwrap().pop() else { break };
+                std::fs::write(reel, reel_of(&gif)).unwrap();
+            });
+        }
+    });
+}
+
+/// Lua, for the scripts of custom widgets, with the layer that puts limits on them (see vendor/lua/README.md).
+fn build_lua(root: &Path) {
+    let (lua, own) = (root.join("vendor/lua"), root.join("src/script"));
+    println!("cargo:rerun-if-changed={}", lua.display());
+    // (Not the whole folder: the Rust files in it are cargo's own business.)
+    for f in ["glue.c", "strings.c"] {
+        println!("cargo:rerun-if-changed={}", own.join(f).display());
+    }
+    let mut c = cc::Build::new();
+    c.include(&lua).warnings(false).files([own.join("glue.c"), own.join("strings.c")]);
+    // (`strings.c` brings lstrlib.c in itself.)
+    c.files(std::fs::read_dir(&lua).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "c") && !p.ends_with("lstrlib.c")));
+    c.compile("bounds_lua");
+}
+
 fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
     // Settings window: its toolkit and an include path for the generated logo picture.
     let cfg = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()).with_include_paths(vec![out.clone()]);
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        build_lua(&root);
+    }
+
+    pack_demos(&root.join("assets/demos"), &out);
 
     // Material icons -> alpha masks.
     for name in ICONS {

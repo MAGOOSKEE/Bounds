@@ -16,11 +16,19 @@ thread_local! {
     pub(crate) static POP_RETURNABLE: Cell<bool> = const { Cell::new(false) };
     pub(crate) static POP_DORMANT: Cell<u64> = const { Cell::new(0) };
     pub(crate) static POP_LEFT: Cell<u64> = const { Cell::new(0) };
+    /// The list of widgets beside the menu, while it is open, and the row lit in it.
+    static POP_LIST: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    static POP_LIST_HOVER: Cell<i32> = const { Cell::new(-1) };
+    static POP_LIST_ROWS: RefCell<Vec<widgets::Row>> = const { RefCell::new(Vec::new()) };
 }
 pub(crate) const T_POP: usize = 2;
 pub(crate) const T_FADE: usize = 4;
 pub(crate) const FADE_MS: u64 = 160;
 pub(crate) const T_EVAL: usize = 3;
+/// How many custom widgets the list shows. (The tray icon's menu has more.)
+const MOST_SCRIPTS: usize = 12;
+/// (A timer of the menu's own window.)
+const T_LIST: usize = 1;
 
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -37,8 +45,120 @@ pub(crate) fn pop_rows() -> Vec<&'static str> {
     if POP_SEL.with(|p| !p.borrow().is_empty()) {
         vec!["Create Bound with Selected Items"]
     } else {
-        vec!["Create Bound Here", "Create Folder Link Here"]
+        vec!["Create Bound Here", "Create Folder Link Here", "Create Widget Here"]
     }
+}
+
+/// The row of the Create menu that opens the list of widgets.
+fn opens_list(row: i32) -> bool {
+    row == 2 && POP_SEL.with(|p| p.borrow().is_empty())
+}
+
+/// Is this the list of widgets (not the Create menu itself)?
+fn is_list(hwnd: HWND) -> bool {
+    !hwnd.is_invalid() && POP_LIST.with(|p| p.get()) == hwnd
+}
+
+/// The words in each row, and the picture before them (None: the bound and the folder have their own).
+fn rows_of(hwnd: HWND) -> Vec<(String, Option<&'static [u8]>)> {
+    if is_list(hwnd) {
+        POP_LIST_ROWS.with(|r| r.borrow().iter().map(|r| (r.name.clone(), Some(r.icon))).collect())
+    } else {
+        pop_rows().into_iter().enumerate().map(|(i, t)| (t.to_string(), (i == 2).then_some(icons::WIDGET))).collect()
+    }
+}
+
+/// The row that is lit in one of the two (-1: none).
+fn pop_hover(hwnd: HWND, row: i32) -> i32 {
+    if is_list(hwnd) { POP_LIST_HOVER.with(|h| h.replace(row)) } else { POP_HOVER.with(|h| h.replace(row)) }
+}
+
+/// Light a row, and draw the menu again if it was another one.
+fn pop_light(hwnd: HWND, row: i32) -> bool {
+    let changed = pop_hover(hwnd, row) != row;
+    if changed {
+        // (A plain repaint: `invalidate` is for the bounds, which this window is not.)
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+    changed
+}
+
+/// One of the two little windows, shown without taking the focus.
+fn pop_window(r: &RECT) -> HWND {
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let style = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let h = CreateWindowExW(style, w!("BoundsPop"), w!(""), WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(hinst), None).unwrap_or_default();
+        if !h.is_invalid() {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        }
+        h
+    }
+}
+
+/// Where a list goes that opens from row `row` (its top and bottom) of a menu: to the right of the menu, on the
+/// other side if there is no room, its first row level with that one unless it would run off the screen.
+fn list_place(menu: &RECT, row: (i32, i32), size: (i32, i32), pad: i32, screen: &RECT) -> RECT {
+    let (w, h) = size;
+    let x = if menu.right - pad + w <= screen.right { menu.right - pad } else { menu.left + pad - w };
+    let x = x.min(screen.right - w).max(screen.left);
+    let y = (row.0 - pad).min(screen.bottom - h).max(screen.top);
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
+
+/// Open the list of widgets beside the Create menu.
+fn list_show(menu: HWND) {
+    if !POP_LIST.with(|p| p.get()).is_invalid() {
+        return;
+    }
+    let rows = widgets::rows(MOST_SCRIPTS);
+    let mut r = RECT::default();
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (dpi, words) = unsafe {
+        let _ = GetWindowRect(menu, &mut r);
+        let _ = GetMonitorInfoW(MonitorFromWindow(menu, MONITOR_DEFAULTTONEAREST), &mut mi);
+        // As wide as its longest name needs.
+        let dc = GetDC(None);
+        let old = SelectObject(dc, app(|a| a.label_font).unwrap_or_default().into());
+        let words = rows.iter().map(|k| text_w(dc, &k.name)).max().unwrap_or(0);
+        SelectObject(dc, old);
+        ReleaseDC(None, dc);
+        (GetDpiForWindow(menu) as i32, words)
+    };
+    let (pad, rh) = pop_metrics(dpi);
+    let size = (2 * pad + words + (6 + 16 + 8 + 36) * dpi / 96, 2 * pad + rows.len() as i32 * rh);
+    let row = r.top + pad + 2 * rh;
+    let h = pop_window(&list_place(&r, (row, row + rh), size, pad, &mi.rcWork));
+    if h.is_invalid() {
+        return;
+    }
+    POP_LIST_ROWS.with(|p| *p.borrow_mut() = rows);
+    POP_LIST_HOVER.with(|p| p.set(-1));
+    POP_LIST.with(|p| p.set(h));
+    POP_BORN.with(|b| b.set(now_ms()));
+    unsafe {
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+    }
+}
+
+fn list_close() {
+    let h = POP_LIST.with(|p| p.replace(HWND::default()));
+    if !h.is_invalid() {
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+/// How long the pointer rests on a row before its list opens (or closes again): as in Windows' own menus.
+fn list_delay() -> u32 {
+    let mut ms = 400u32;
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETMENUSHOWDELAY, 0, Some(&mut ms as *mut u32 as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    ms.clamp(10, 1000)
 }
 
 /// Size of the Create menu's parts at a given dpi: (border + padding, row height).
@@ -48,7 +168,7 @@ pub(crate) fn pop_metrics(dpi: i32) -> (i32, i32) {
 
 pub(crate) fn pop_row_at(hwnd: HWND, y: i32) -> i32 {
     let (top, rh) = pop_metrics(unsafe { GetDpiForWindow(hwnd) } as i32);
-    let n = pop_rows().len() as i32;
+    let n = rows_of(hwnd).len() as i32;
     ((y - top) / rh.max(1)).clamp(0, n - 1)
 }
 
@@ -70,16 +190,20 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);
                 let (top, rh) = pop_metrics(dpi);
-                let folder_row = |i: usize| i == 1 || POP_SEL.with(|p| p.borrow().is_empty()) && i == 1;
-                for (i, t) in pop_rows().iter().enumerate() {
+                let kinds = is_list(hwnd);
+                let lit = if kinds { POP_LIST_HOVER.with(|h| h.get()) } else { POP_HOVER.with(|h| h.get()) };
+                let folder_row = |i: usize| i == 1 && !kinds;
+                for (i, (t, picture)) in rows_of(hwnd).iter().enumerate() {
                     let r = RECT { left: top, top: top + i as i32 * rh, right: cr.right - top, bottom: top + (i as i32 + 1) * rh };
-                    if POP_HOVER.with(|h| h.get()) == i as i32 {
+                    if lit == i as i32 {
                         fill(dc, &r, hot);
                     }
                     // The row's picture: a small bound, or a yellow folder.
                     let ic = sc(16);
                     let ir = RECT { left: r.left + sc(6), top: r.top + (rh - ic) / 2, right: r.left + sc(6) + ic, bottom: r.top + (rh - ic) / 2 + ic };
-                    if folder_row(i) {
+                    if let Some(mask) = *picture {
+                        icons::draw(dc, mask, &ir, if dark { rgb(196, 198, 206) } else { rgb(70, 70, 76) }, 100);
+                    } else if folder_row(i) {
                         // A small filled yellow folder.
                         let tab = RECT { left: ir.left, top: ir.top + sc(2), right: ir.left + sc(7), bottom: ir.top + sc(5) };
                         round_fill(dc, &tab, rgb(222, 168, 40), None, sc(1));
@@ -91,6 +215,10 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                     }
                     let mut tr = RECT { left: ir.right + sc(8), right: r.right - sc(8), ..r };
                     text_at(dc, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX, ink, false);
+                    if !kinds && i == 2 {
+                        // More to choose from.
+                        icons::draw(dc, icons::CHEVRON, &RECT { left: r.right - sc(20), right: r.right - sc(4), ..ir }, ink, 100);
+                    }
                 }
                 let _ = EndPaint(hwnd, &ps);
             }
@@ -98,32 +226,60 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
         }
         WM_MOUSEMOVE => {
             let row = pop_row_at(hwnd, hi(lp));
-            if POP_HOVER.with(|h| h.replace(row)) != row {
-                // (A plain repaint: `invalidate` is for the bounds, which this window is not.)
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
-                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 });
+            let changed = pop_light(hwnd, row);
+            unsafe {
+                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 });
+                if is_list(hwnd) {
+                    // On the way here the pointer may have crossed other rows of the menu: the list stays.
+                    let menu = POP.with(|p| p.get());
+                    let _ = KillTimer(Some(menu), T_LIST);
+                    pop_light(menu, 2);
+                } else if changed {
+                    SetTimer(Some(hwnd), T_LIST, list_delay(), None);
                 }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == T_LIST => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), T_LIST);
+            }
+            // The pointer rested on a row: that of the list opens it, any other closes it.
+            let row = POP_HOVER.with(|h| h.get());
+            if opens_list(row) {
+                list_show(hwnd);
+            } else if row >= 0 {
+                list_close();
             }
             LRESULT(0)
         }
         0x02A3 => {
-            // WM_MOUSELEAVE: no button is lit once the pointer is off the menu.
-            if POP_HOVER.with(|h| h.replace(-1)) != -1 {
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
-                }
-            }
+            // WM_MOUSELEAVE: no row is lit once the pointer is off the menu, but the one whose list is open.
+            let open = !is_list(hwnd) && !POP_LIST.with(|p| p.get()).is_invalid();
+            pop_light(hwnd, if open { 2 } else { -1 });
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let row = pop_row_at(hwnd, hi(lp));
+            let kinds = is_list(hwnd);
+            if !kinds && opens_list(row) {
+                // (A click need not wait.)
+                list_show(hwnd);
+                return LRESULT(0);
+            }
             let target = POP_RECT.with(|r| r.get());
             log(&format!("popup click row {row} target {},{} {}x{}", target.left, target.top, target.right - target.left, target.bottom - target.top));
             let sel: Vec<String> = POP_SEL.with(|p| std::mem::take(&mut *p.borrow_mut()));
             pop_close();
             if sel.is_empty() {
-                create_from_rect(target, row == 1);
+                if kinds {
+                    let rows = POP_LIST_ROWS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+                    if let Some(row) = rows.get(row as usize) {
+                        widgets::place_row(target, row, true);
+                    }
+                } else {
+                    create_from_rect(target, row == 1);
+                }
             } else {
                 create_from_selection(target, sel);
             }
@@ -148,6 +304,7 @@ pub(crate) fn pop_close() {
         frame_clock::stop(T_FADE);
         let _ = KillTimer(Some(ctl), T_POP);
         let _ = KillTimer(Some(ctl), T_EVAL);
+        list_close();
         let p = POP.with(|p| p.replace(HWND::default()));
         if !p.is_invalid() {
             let _ = DestroyWindow(p);
@@ -162,6 +319,7 @@ pub(crate) fn pop_close() {
 
 pub(crate) fn pop_show(target: RECT) {
     // Replace an old popup, but keep the drag rectangle: it stays until the pointer moves away.
+    list_close();
     let old = POP.with(|p| p.replace(HWND::default()));
     if !old.is_invalid() {
         unsafe {
@@ -180,12 +338,10 @@ pub(crate) fn pop_show(target: RECT) {
     let x = if c.x + 2 + w_ <= vx + vw { c.x + 2 } else { c.x - w_ - 2 }.max(vx);
     let y = (c.y - h_ + 2).min(vy + vh - h_).max(vy);
     unsafe {
-        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BoundsPop"), w!(""), WS_POPUP, x, y, w_, h_, None, None, Some(hinst), None).unwrap_or_default();
+        let h = pop_window(&RECT { left: x, top: y, right: x + w_, bottom: y + h_ });
         if h.is_invalid() {
             return;
         }
-        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
         POP.with(|p| p.set(h));
         if let Ok(mut g) = POP_SCREEN.lock() {
             *g = Some(RECT { left: x, top: y, right: x + w_, bottom: y + h_ });
@@ -207,8 +363,7 @@ pub(crate) const GONE_PX: f64 = 192.0;
 
 pub(crate) fn set_pop_alpha(f: f32) {
     unsafe {
-        let p = POP.with(|p| p.get());
-        if !p.is_invalid() {
+        for p in [POP.with(|p| p.get()), POP_LIST.with(|p| p.get())].into_iter().filter(|p| !p.is_invalid()) {
             let _ = SetLayeredWindowAttributes(p, COLORREF(0), (255.0 * f) as u8, LWA_ALPHA);
         }
         let b = BAND.with(|b| b.get());
@@ -220,7 +375,7 @@ pub(crate) fn set_pop_alpha(f: f32) {
 
 pub(crate) fn show_pop_windows(show: bool) {
     unsafe {
-        for h in [POP.with(|p| p.get()), BAND.with(|b| b.get())] {
+        for h in [POP.with(|p| p.get()), POP_LIST.with(|p| p.get()), BAND.with(|b| b.get())] {
             if !h.is_invalid() {
                 let _ = ShowWindow(h, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
@@ -287,11 +442,10 @@ pub(crate) fn dist_to_rect(p: POINT, r: &RECT) -> f64 {
     dx.hypot(dy)
 }
 
-/// The rectangle that stays under the menu together with the menu itself: what the pointer is measured from.
+/// The rectangle that stays under the menu together with the menu itself (and the list beside it): what the pointer is measured from.
 pub(crate) fn pop_box() -> RECT {
     let mut b = POP_RECT.with(|r| r.get());
-    let p = POP.with(|p| p.get());
-    if !p.is_invalid() {
+    for p in [POP.with(|p| p.get()), POP_LIST.with(|p| p.get())].into_iter().filter(|p| !p.is_invalid()) {
         let mut r = RECT::default();
         unsafe {
             let _ = GetWindowRect(p, &mut r);
@@ -431,4 +585,24 @@ pub(crate) fn create_from_rect(r: RECT, portal: bool) {
 pub(crate) fn create_default(portal: bool) {
     let c = cursor_pos();
     create_from_rect(RECT { left: c.x, top: c.y, right: c.x + 420, bottom: c.y + 300 }, portal);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list of widgets opens beside the menu, level with its row, and never off the screen.
+    #[test]
+    fn the_list_opens_beside_its_row() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 920 };
+        let place = |x: i32, y: i32| {
+            let menu = RECT { left: x, top: y, right: x + 250, bottom: y + 78 };
+            let r = list_place(&menu, (y + 51, y + 75), (120, 102), 3, &screen);
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        };
+        assert_eq!(place(500, 300), (747, 348, 120, 102));
+        // No room on the right: on the left. No room below: moved up.
+        assert_eq!(place(1600, 300), (1483, 348, 120, 102));
+        assert_eq!(place(500, 830), (747, 818, 120, 102));
+    }
 }

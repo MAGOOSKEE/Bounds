@@ -6,7 +6,8 @@
 <tr><td>Draw a bound with</td><td>Left button</td><td>Left, right, or both mouse buttons together.</td></tr>
 <tr><td>Menus</td><td>Follow Windows</td><td>Light or dark right-click menus.</td></tr>
 <tr><td>Start Bounds with Windows</td><td>Asked in setup</td><td>Starts when you sign in.</td></tr>
-<tr><td>Configure Bounds in the desktop menu</td><td>Asked in setup</td><td>A shortcut to the settings.</td></tr>
+<tr><td>Configure Bounds in the desktop menu</td><td>Asked in setup</td><td>Opens the settings from a right-click on the desktop. In the Microsoft Store version it is off at first, and only there on Windows 11.</td></tr>
+<tr><td>Configure Bounds shortcut on the desktop</td><td>Off</td><td>Microsoft Store version only; the setup program asks instead. Turn it off before you uninstall, because Windows leaves shortcuts behind.</td></tr>
 <tr><td>Keep bounds lined up</td><td>On</td><td>Snapping while you move. Alt ignores it.</td></tr>
 <tr><td>Keep bounds sized to whole icons</td><td>On</td><td>Snapping while you resize.</td></tr>
 <tr><td>When the resolution changes</td><td>Best fit</td><td>See <a href="layouts.html">Layouts</a>.</td></tr>
@@ -18,8 +19,14 @@
 <tr><td>Roll speed</td><td>400 ms</td><td>From 40 to 2000.</td></tr>
 <tr><td>Switch tabs on mouse-over</td><td>Off</td><td>Pointing at a tab shows it.</td></tr>
 <tr><td>Double-click the desktop to hide</td><td>On</td><td>And what to hide.</td></tr>
-<tr><td>Update automatically</td><td>On</td><td>Looks once a day on GitHub and installs the next time Bounds starts. The Microsoft Store version is updated by the Store instead.</td></tr>
+<tr><td>Update automatically</td><td>On</td><td>Looks once a day on GitHub and installs the next time Bounds starts. The Microsoft Store version is updated by the Store instead and has no Updates page.</td></tr>
 </table>
+<h2 id="move">Move to another PC</h2>
+<p>On the Settings page, <b>Save to a file</b> puts your bounds, your own themes and your settings into one <code>.bsetup</code> file. On the other PC, choose <b>Open a file</b>, look at what is in it, and press <b>Yes, use it</b>. The bounds you had there are saved as a layout first.</p>
+<p>The files on your desktop are not in it, so copy those yourself. An icon that has the same name on the other desktop goes back into its bound, and a folder link works again if the folder is in the same place.</p>
+<p>It is a plain text file. The names of your bounds and of the files and folders in them are in it, so look through it before you give it to anyone.</p>
+
+<h2>Start again</h2>
 <p>The Settings page can also delete the themes you made, or put every option back to its usual value. Neither touches your bounds or layouts.</p>
 
 <h2>Files</h2>
@@ -30,6 +37,10 @@
 <tr><td><code>themes</code></td><td>Themes you made or imported, and their pictures. See <a href="theme-files.html">Theme files</a>.</td></tr>
 <tr><td><code>layouts</code></td><td>Saved layouts.</td></tr>
 <tr><td><code>configs</code></td><td>The arrangement for each set of monitors.</td></tr>
+<tr><td><code>notes</code></td><td>The text of each note.</td></tr>
+<tr><td><code>widgets</code></td><td>The scripts of custom widgets. See <a href="make-widgets.html">Make a widget</a>.</td></tr>
+<tr><td><code>widget-data</code></td><td>What those widgets remember.</td></tr>
+<tr><td><code>widget-permissions.txt</code></td><td>What you allowed or refused them.</td></tr>
 <tr><td><code>crash.txt</code></td><td>Only there if Bounds stopped on an error.</td></tr>
 </table>
 

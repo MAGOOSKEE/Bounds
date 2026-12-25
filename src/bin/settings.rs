@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bounds_core::frame::{Fill, Frame, Pic};
 use bounds_core::theme::{self, Border, Theme};
-use bounds_core::{credits, integration, ipc, layouts, model, settings, sort, update};
+use bounds_core::{credits, integration, ipc, layouts, model, reel::Reel, settings, setup, sort, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::LPARAM;
@@ -34,10 +34,14 @@ fn bound_rows() -> Vec<BoundRow> {
             let portal = !d.portal.is_empty();
             let n = d.items.len();
             let mut detail = if portal { d.portal.clone() } else { format!("{n} item{}  ·  {}×{}", if n == 1 { "" } else { "s" }, d.w, d.h) };
+            let widget = model::WIDGETS.iter().find(|w| w.0 == d.widget_kind()).map(|w| w.1);
+            if let Some(name) = widget.or(bounds_core::script::parts(&d.widget).map(|p| p.1)) {
+                detail = format!("{name}  ·  {}×{}", d.w, d.h);
+            }
             if d.tab != 0 {
                 detail.push_str("  ·  in a tab group");
             }
-            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder link" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, explore: d.explore, portal }
+            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { "Folder link" } else if !d.widget.is_empty() { "Widget" } else { "Bound" }.into(), detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, bar: d.bar as i32, explore: d.explore, portal }
         })
         .collect()
 }
@@ -45,7 +49,7 @@ fn bound_rows() -> Vec<BoundRow> {
 /// The bounds a file type can be sent to, with names that tell same-named ones apart.
 fn sort_targets() -> Vec<(u32, String)> {
     let mut out: Vec<(u32, String)> = vec![];
-    for d in model::load().iter().filter(|d| d.portal.is_empty()) {
+    for d in model::load().iter().filter(|d| d.takes_icons()) {
         let mut name = d.title.clone();
         let mut n = 1;
         while out.iter().any(|(_, t)| *t == name) {
@@ -160,9 +164,29 @@ fn color_slots(t: &Theme) -> Vec<ColorSlot> {
     SLOTS.iter().enumerate().map(|(i, (k, l))| ColorSlot { key: (*k).into(), label: (*l).into(), value: to_color(theme_color(t, i)), hex: hex_of(theme_color(t, i)).into(), opacity: t.opac[i] as f32 }).collect()
 }
 
+/// A picture file for the window: PNG and JPEG are read here, anything else (BMP, GIF) by Windows.
+fn picture(path: &str) -> Option<slint::Image> {
+    let path = std::path::Path::new(path);
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
+    if ["png", "jpg", "jpeg"].iter().any(|e| ext == *e) {
+        if let Ok(img) = slint::Image::load_from_path(path) {
+            return Some(img);
+        }
+    }
+    let pic = layouts::load_pixels(path)?;
+    let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(pic.w as u32, pic.h as u32);
+    for (to, p) in px.make_mut_slice().iter_mut().zip(&pic.px) {
+        *to = slint::Rgba8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8, a: (p >> 24) as u8 };
+    }
+    Some(slint::Image::from_rgba8_premultiplied(px))
+}
+
 /// A picture's pixels, premultiplied as the borders want them.
 fn pixels(path: &str) -> Option<Pic> {
-    let src = slint::Image::load_from_path(std::path::Path::new(path)).ok()?.to_rgba8()?;
+    let src = picture(path)?.to_rgba8()?;
     let pre = |v: u8, a: u8| (v as u32 * a as u32 + 127) / 255;
     let px = src.as_slice().iter().map(|p| (p.a as u32) << 24 | pre(p.r, p.a) << 16 | pre(p.g, p.a) << 8 | pre(p.b, p.a)).collect();
     Some(Pic { px, w: src.width() as i32, h: src.height() as i32 })
@@ -495,6 +519,7 @@ fn frame_to_ui(ui: &SettingsWindow, f: &Frame) {
     ui.set_edit_lap_down(f.lap[1] as f32);
     ui.set_edit_frame_middle(f.middle);
     ui.set_edit_frame_bar(f.bar as f32);
+    ui.set_edit_frame_rule(f.rule);
 }
 
 /// The border as the editor's controls stand (none without a picture).
@@ -513,13 +538,14 @@ fn frame_from_ui(ui: &SettingsWindow) -> Frame {
         lap: [ui.get_edit_lap_across(), ui.get_edit_lap_down()].map(|v| v.round().max(0.0) as i32),
         middle: ui.get_edit_frame_middle(),
         bar: ui.get_edit_frame_bar().round().max(0.0) as i32,
+        rule: ui.get_edit_frame_rule(),
     }
 }
 
 /// Show the border's picture in the cut editor.
 fn load_frame_picture(ui: &SettingsWindow) {
     let path = ui.get_edit_frame_image().to_string();
-    let img = (!path.is_empty()).then(|| slint::Image::load_from_path(std::path::Path::new(&path)).ok()).flatten();
+    let img = picture(&path);
     let size = img.as_ref().map(|i| i.size()).unwrap_or_default();
     ui.set_edit_frame_preview(img.unwrap_or_default());
     ui.set_edit_pic_w(size.width as i32);
@@ -602,7 +628,7 @@ fn title_colours_to_ui(ui: &SettingsWindow) {
 
 fn load_header_preview(ui: &SettingsWindow) {
     let path = ui.get_edit_header_image().to_string();
-    match (!path.is_empty()).then(|| slint::Image::load_from_path(std::path::Path::new(&path)).ok()).flatten() {
+    match picture(&path) {
         Some(img) => {
             ui.set_edit_header_preview(img);
             ui.set_edit_header_has(true);
@@ -613,7 +639,7 @@ fn load_header_preview(ui: &SettingsWindow) {
 
 fn load_preview_image(ui: &SettingsWindow) {
     let path = ui.get_edit_image().to_string();
-    match (!path.is_empty()).then(|| slint::Image::load_from_path(std::path::Path::new(&path)).ok()).flatten() {
+    match picture(&path) {
         Some(img) => {
             ui.set_edit_image_preview(img);
             ui.set_edit_has_image(true);
@@ -681,42 +707,43 @@ fn open_url(url: &str) {
     }
 }
 
-// ---- feature demonstrations (looping GIFs recorded from the desktop by scripts/record_demos.py)
+// ---- feature demonstrations (recorded from the desktop by scripts/record_demos.py, packed by the build script)
 
-/// One recording: the name shown under it (when a page has several) and the GIF.
+/// One recording: the name shown under it (when a page has several) and its reel.
 type Demo = (&'static str, &'static [u8]);
 
-macro_rules! gif {
+macro_rules! reel {
     ($name:literal) => {
-        include_bytes!(concat!("../../assets/demos/", $name, ".gif"))
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".reel"))
     };
 }
 
-const WELCOME: Demo = ("Welcome", gif!("welcome"));
-const CREATE: Demo = ("On an empty spot", gif!("create"));
-const GATHER: Demo = ("Around your icons", gif!("gather"));
-const FILL: Demo = ("Fill it", gif!("fill"));
-const RESIZE: Demo = ("Resizing", gif!("resize"));
-const ROLLUP: Demo = ("On the desktop", gif!("rollup"));
-const DOCK: Demo = ("On the taskbar", gif!("dock"));
-const DROPDOWN: Demo = ("At the top of the screen", gif!("dropdown"));
-const TABS: Demo = ("Stacking bounds", gif!("tabs"));
-const TAB_STYLES: Demo = ("Tab styles", gif!("tab-styles"));
-const TITLEBAR: Demo = ("Title bars", gif!("titlebar"));
-const PORTAL: Demo = ("Folder links", gif!("portal"));
-const SNAP: Demo = ("Lining up", gif!("snap"));
-const LAYOUTS: Demo = ("Bringing a layout back", gif!("layouts"));
-const SORT: Demo = ("Sorting", gif!("sort"));
-const HIDE: Demo = ("Hide", gif!("hide"));
-const DECOR: Demo = ("Decorative themes", gif!("decor"));
-const FIT: Demo = ("Any size", gif!("fit"));
-const THEMES: Demo = ("Plain themes", gif!("themes"));
-const COLOURS: Demo = ("One colour", gif!("colours"));
+const WELCOME: Demo = ("Welcome", reel!("welcome"));
+const CREATE: Demo = ("On an empty spot", reel!("create"));
+const GATHER: Demo = ("Around your icons", reel!("gather"));
+const FILL: Demo = ("Fill it", reel!("fill"));
+const RESIZE: Demo = ("Resizing", reel!("resize"));
+const ROLLUP: Demo = ("On the desktop", reel!("rollup"));
+const DOCK: Demo = ("On the taskbar", reel!("dock"));
+const DROPDOWN: Demo = ("At the top of the screen", reel!("dropdown"));
+const TABS: Demo = ("Stacking bounds", reel!("tabs"));
+const TAB_STYLES: Demo = ("Tab styles", reel!("tab-styles"));
+const TITLEBAR: Demo = ("Title bars", reel!("titlebar"));
+const PORTAL: Demo = ("Folder links", reel!("portal"));
+const SNAP: Demo = ("Lining up", reel!("snap"));
+const LAYOUTS: Demo = ("Bringing a layout back", reel!("layouts"));
+const SORT: Demo = ("Sorting", reel!("sort"));
+const WIDGETS: Demo = ("Widgets", reel!("widgets"));
+const HIDE: Demo = ("Hide", reel!("hide"));
+const DECOR: Demo = ("Decorative themes", reel!("decor"));
+const FIT: Demo = ("Any size", reel!("fit"));
+const THEMES: Demo = ("Plain themes", reel!("themes"));
+const COLOURS: Demo = ("One colour", reel!("colours"));
 
 const PAGE_TUTORIAL: i32 = 13;
 
 /// The first-run tutorial: (title, what to do, a tip) and the recordings that show it.
-const TUTORIAL: [(&str, &str, &str, &[Demo]); 11] = [
+const TUTORIAL: [(&str, &str, &str, &[Demo]); 12] = [
     ("Draw a bound", "Drag across an empty part of your desktop, then choose Create Bound Here in the little menu that appears. Click its title to give it a name. Drag around some icons instead to make a bound with them in it.", "Draw with the right button, or both buttons, instead: Settings, Draw a bound with.", &[CREATE, GATHER]),
     ("Fill it", "Drag icons from your desktop into the bound. Drag them back out to put them on the desktop again.", "Hold Ctrl or Shift to select multiple items like normal, you can even drag select inside a bound.", &[FILL]),
     ("Give it a size", "Drag any side or corner of a bound. It grows and shrinks by whole icon cells, and shows its size beside the pointer.", "Rather have any size at all? Turn off Keep bounds sized to whole icons under Bounds, Layouts.", &[RESIZE]),
@@ -726,6 +753,7 @@ const TUTORIAL: [(&str, &str, &str, &[Demo]); 11] = [
     ("Show a folder", "Drag across the desktop and choose Create Folder Link Here to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", &[PORTAL]),
     ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", &[SNAP]),
     ("Let files sort themselves", "Under Features, Sorting, choose a bound for a type of file. New ones that reach your desktop go straight into it.", "Sort the desktop now, on the same page, does it for what is already there.", &[SORT]),
+    ("Add a widget", "Drag across the desktop, point at Create Widget Here and pick one: a clock, a calendar, notes, or how busy your PC is.", "New Custom Widget, at the end of that list, makes one you write yourself. The wiki on the website shows how.", &[WIDGETS]),
     ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", &[HIDE]),
     ("Make it yours", "Pick a theme for your bounds under Look, make a whole look from one colour, or build your own in the Theme editor.", "That's it. You can come back to this tutorial from Home at any time.", &[DECOR, FIT, THEMES, COLOURS]),
 ];
@@ -766,104 +794,32 @@ fn releases() -> Vec<Release> {
     out
 }
 
-/// Plays one GIF, decoding a frame at a time (so a long recording costs little memory).
-struct Player {
-    bytes: &'static [u8],
-    dec: Option<gif::Decoder<std::io::Cursor<&'static [u8]>>>,
-    canvas: Vec<u8>,
-    w: usize,
-    h: usize,
-    clear: Option<(usize, usize, usize, usize)>,
-    /// Play once and stay on the last frame (a GIF without a loop setting).
-    once: bool,
-    done: bool,
-    /// Frames left in this round, to know when it has been through once.
-    left: usize,
-    frames: usize,
-}
+/// Plays one recording.
+struct Player(Reel);
 
 impl Player {
-    fn new(bytes: &'static [u8]) -> Option<Player> {
-        let mut p = Player { bytes, dec: None, canvas: vec![], w: 0, h: 0, clear: None, once: false, done: false, left: 0, frames: 0 };
-        p.frames = Player::count(bytes);
-        p.open()?;
-        Some(p)
-    }
-
-    /// How many frames a recording has (read without decoding the pictures).
-    fn count(bytes: &'static [u8]) -> usize {
-        let mut o = gif::DecodeOptions::new();
-        o.skip_frame_decoding(true);
-        let Ok(mut d) = o.read_info(std::io::Cursor::new(bytes)) else { return 0 };
-        let mut n = 0;
-        while let Ok(Some(_)) = d.next_frame_info() {
-            n += 1;
-        }
-        n
+    fn new(reel: &'static [u8]) -> Option<Player> {
+        Reel::new(reel).map(Player)
     }
 
     /// Whether the recording has been shown to its end.
     fn ended(&self) -> bool {
-        self.left == 0
+        self.0.at >= self.0.count
     }
 
-    fn open(&mut self) -> Option<()> {
-        let mut o = gif::DecodeOptions::new();
-        o.set_color_output(gif::ColorOutput::RGBA);
-        let d = o.read_info(std::io::Cursor::new(self.bytes)).ok()?;
-        self.once = matches!(d.repeat(), gif::Repeat::Finite(0));
-        (self.w, self.h) = (d.width() as usize, d.height() as usize);
-        self.canvas = vec![0; self.w * self.h * 4];
-        self.clear = None;
-        self.left = self.frames;
-        self.dec = Some(d);
-        Some(())
-    }
-
-    /// The next frame (starting over at the end) and how long to show it, in milliseconds.
+    /// The next picture (starting over at the end, unless it plays once and stays on its last one) and how
+    /// long to show it, in milliseconds.
     fn next(&mut self) -> Option<(slint::Image, u64)> {
-        if self.done {
-            return None;
+        let r = &mut self.0;
+        if r.at >= r.count {
+            if r.once {
+                return None;
+            }
+            r.rewind();
         }
-        for _ in 0..2 {
-            let frame = self.dec.as_mut()?.read_next_frame().ok().flatten().map(|f| (f.left as usize, f.top as usize, f.width as usize, f.height as usize, f.buffer.to_vec(), f.dispose, f.delay));
-            let Some((l, t, fw, fh, buf, dispose, delay)) = frame else {
-                if self.once {
-                    self.done = true; // the last frame stays up
-                    return None;
-                }
-                self.open()?;
-                continue;
-            };
-            if let Some((cl, ct, cw, ch)) = self.clear.take() {
-                for y in ct..(ct + ch).min(self.h) {
-                    for x in cl..(cl + cw).min(self.w) {
-                        let i = (y * self.w + x) * 4;
-                        self.canvas[i..i + 4].copy_from_slice(&[0, 0, 0, 0]);
-                    }
-                }
-            }
-            for y in 0..fh {
-                for x in 0..fw {
-                    let (cx, cy) = (l + x, t + y);
-                    if cx >= self.w || cy >= self.h {
-                        continue;
-                    }
-                    let s = (y * fw + x) * 4;
-                    if buf[s + 3] > 0 {
-                        let d = (cy * self.w + cx) * 4;
-                        self.canvas[d..d + 4].copy_from_slice(&buf[s..s + 4]);
-                    }
-                }
-            }
-            self.left = self.left.saturating_sub(1);
-            if dispose == gif::DisposalMethod::Background {
-                self.clear = Some((l, t, fw, fh));
-            }
-            let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&self.canvas, self.w as u32, self.h as u32);
-            return Some((slint::Image::from_rgba8(px), (delay as u64 * 10).max(30)));
-        }
-        None
+        let ms = r.step()?;
+        let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&r.picture, r.w as u32, r.h as u32);
+        Some((slint::Image::from_rgba8(px), ms.max(30)))
     }
 }
 
@@ -913,7 +869,7 @@ fn start_demos(ui: &SettingsWindow) -> slint::Timer {
             st.player = st.demos.get(i).and_then(|d| Player::new(d.1));
             u.set_demo_current(i as i32);
             if let Some(p) = &st.player {
-                u.set_demo_aspect(p.w as f32 / p.h.max(1) as f32);
+                u.set_demo_aspect(p.0.w as f32 / p.0.h.max(1) as f32);
             }
         }
         if let Some((img, ms)) = st.player.as_mut().and_then(Player::next) {
@@ -955,16 +911,19 @@ fn main() {
     // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes).
     let args: Vec<String> = std::env::args().collect();
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
-        ui.set_page(n.clamp(0, 17));
+        // (The Store version has no Updates page: About says where its updates come from.)
+        ui.set_page(if n == 3 && update::store_managed() { 4 } else { n.clamp(0, 17) });
     }
     ui.on_file_name(|p| std::path::Path::new(p.as_str()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into());
     ui.set_version(update::current_version().into());
     settings_to_ui(&ui, &st);
     ui.set_start_with_windows(integration::start_with_windows());
     ui.set_desktop_menu(integration::desktop_entry());
+    ui.set_desktop_menu_possible(integration::desktop_entry_possible());
+    ui.set_desktop_shortcut(integration::desktop_shortcut());
     ui.set_data_dir(model::data_dir().display().to_string().into());
     ui.set_store_build(update::store_managed());
-    ui.set_update_status(if update::store_managed() { "Updates for this copy come from the Microsoft Store." } else { "Not checked yet." }.into());
+    ui.set_update_status("Not checked yet.".into());
 
     let bounds_model = Rc::new(VecModel::from(bound_rows()));
     let layouts_model = Rc::new(VecModel::from(layout_rows()));
@@ -1012,8 +971,18 @@ fn main() {
     {
         let toast = toast.clone();
         let exe = exe.clone();
+        let weak = ui.as_weak();
         ui.on_setting_bool(move |key, v| {
             match key.as_str() {
+                "desktop_shortcut" => {
+                    if !integration::set_desktop_shortcut(v) {
+                        toast("Could not change the shortcut on the desktop.");
+                        if let Some(u) = weak.upgrade() {
+                            u.set_desktop_shortcut(!v);
+                        }
+                        return;
+                    }
+                }
                 "start_with_windows" => integration::set_start_with_windows(v, &exe),
                 "desktop_menu" => integration::set_desktop_entry(v, &exe),
                 "snap" => { settings::update(|s| s.snap = v); }
@@ -1073,6 +1042,7 @@ fn main() {
         }
     });
     ui.on_bound_lock(|id, v| { ipc::send(&format!("bound\t{id}\tset\tlocked\t{}", v as i32)); });
+    ui.on_bound_bar(|id, i| { ipc::send(&format!("bound\t{id}\tset\tbar\t{}", i.clamp(0, 3))); });
     ui.on_bound_explore(|id, v| { ipc::send(&format!("bound\t{id}\tset\texplore\t{}", v as i32)); });
     {
         let need = need_app.clone();
@@ -1657,6 +1627,56 @@ fn main() {
                 }
                 ipc::send("reload-settings");
                 toast("All settings are back to their usual values.");
+            });
+        }
+        {
+            // The whole setup in one file, for another PC.
+            let toast = toast.clone();
+            ui.on_setup_save(move || {
+                let Some(path) = rfd::FileDialog::new().add_filter("Bounds setup", &["bsetup"]).set_file_name("My Bounds setup.bsetup").set_title("Save your setup").save_file() else { return };
+                match setup::export(&path) {
+                    Ok(()) => toast("Setup saved. Open it on your other PC, on this same page."),
+                    Err(e) => toast(&format!("Could not save: {e}")),
+                }
+            });
+        }
+        {
+            let opened: Rc<RefCell<Option<setup::Setup>>> = Rc::default();
+            {
+                let (weak, opened, toast) = (ui.as_weak(), opened.clone(), toast.clone());
+                ui.on_setup_open(move || {
+                    let Some(path) = rfd::FileDialog::new().add_filter("Bounds setup", &["bsetup"]).set_title("Open a setup").pick_file() else { return };
+                    match (setup::open(&path), weak.upgrade()) {
+                        (Ok(s), Some(u)) => {
+                            u.set_setup_waiting(s.summary().into());
+                            *opened.borrow_mut() = Some(s);
+                        }
+                        (Err(e), _) => toast(&format!("Could not open: {e}")),
+                        _ => {}
+                    }
+                });
+            }
+            let (weak, need, refresh, toast) = (ui.as_weak(), need_app.clone(), refresh_library.clone(), toast.clone());
+            ui.on_setup_use(move || {
+                if !need() {
+                    return;
+                }
+                let Some(s) = opened.borrow_mut().take() else { return };
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                match setup::apply(s, now) {
+                    Ok(layout) => {
+                        refresh();
+                        if let Some(u) = weak.upgrade() {
+                            settings_to_ui(&u, &settings::load());
+                        }
+                        match layout {
+                            Some(id) => ipc::send(&format!("use-setup\t{id}")),
+                            None => ipc::send("reload-settings") && ipc::send("reload-themes"),
+                        };
+                        toast("The setup is in place. Under Layouts you can go back.");
+                    }
+                    Err(e) => toast(&format!("Could not use it: {e}")),
+                }
             });
         }
         {

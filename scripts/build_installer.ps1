@@ -22,6 +22,11 @@ if ($Programs) {
     $ico = Get-ChildItem target\release\build -Recurse -Filter logo.ico | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
+# A program that needs the Visual C++ runtime does not start on a PC without it.
+foreach ($p in 'bounds.exe', 'bounds-settings.exe', 'bounds-recover.exe') {
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $from $p))) -match 'VCRUNTIME140') { throw "$p needs the Visual C++ runtime: build it with -Ctarget-feature=+crt-static (see .cargo\config.toml)" }
+}
+
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $stage = Join-Path $root 'dist\stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue

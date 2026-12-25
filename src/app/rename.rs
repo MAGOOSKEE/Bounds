@@ -34,7 +34,10 @@ pub(crate) unsafe extern "system" fn edit_host_proc(hwnd: HWND, msg: u32, wp: WP
 
 pub(crate) unsafe extern "system" fn edit_sub(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, parent: usize) -> LRESULT {
     let parent = HWND(parent as *mut c_void);
+    // A note keeps Enter for new lines.
+    let note = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as i32 & ES_WANTRETURN != 0;
     match msg {
+        WM_KEYDOWN | WM_CHAR if note && wp.0 as u16 == VK_RETURN.0 => {}
         WM_KEYDOWN if wp.0 as u16 == VK_RETURN.0 => {
             unsafe { let _ = PostMessageW(Some(parent), WM_EDIT_COMMIT, WPARAM(0), LPARAM(0)); }
             return LRESULT(0);
@@ -49,11 +52,24 @@ pub(crate) unsafe extern "system" fn edit_sub(hwnd: HWND, msg: u32, wp: WPARAM, 
         },
         _ => {}
     }
+    if note {
+        return notes::edit_message(hwnd, msg, wp, lp);
+    }
     unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+}
+
+/// What is in a text box, however long.
+pub(crate) fn edit_text(edit: HWND) -> String {
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(edit).max(0) as usize + 1];
+        let n = GetWindowTextW(edit, &mut buf);
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
 }
 
 pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
     finish_edit(hwnd, true);
+    let mut writing = None;
     let info = app(|a| {
         let wi = win_index(a, hwnd)?;
         let w = &a.wins[wi];
@@ -82,6 +98,15 @@ pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
                 }
                 Some((r, dt.title.clone(), style_fonts(a, &style_of(a, &w_theme(a, w)), l.s).0, false))
             }
+            EditKind::Note(_) => {
+                // (A title bar that hides shows while a note is written; one that never shows does not.)
+                let st = style_of(a, &w_theme(a, w));
+                let p = notes::place(hwnd, &st, style_fonts(a, &st, l.s).1, &cr, l.title_h, l.s, bare_top(a, hwnd));
+                let paper = border::paper(hwnd, &st, &cr, l.title_h, p.rows(), &p.r);
+                let (r, font) = (p.r, p.font);
+                writing = Some((p, paper));
+                Some((r, notes::shown(&notes::note(&d.widget)), font, true))
+            }
             EditKind::Item(i) => {
                 let ir = item_rect(&l, &cr, w.scroll, i);
                 let top = ir.top + l.s * 4 / 96 + l.icon;
@@ -97,6 +122,9 @@ pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
         let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
         if multi {
             style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_MULTILINE as u32) | WINDOW_STYLE(ES_AUTOVSCROLL as u32);
+        }
+        if matches!(kind, EditKind::Note(_)) {
+            style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32);
         }
         let tw = wide(&text);
         // The bound is drawn as one per-pixel picture, which cannot hold child controls, so the
@@ -124,7 +152,13 @@ pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
             }
         });
         let _ = SetFocus(Some(edit));
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        if let Some((p, paper)) = writing {
+            notes::begin(hwnd, edit, &p, paper, NOTE_CLICK.with(|c| c.take()));
+        } else {
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        // (A hidden title bar shows while its name is typed.)
+        invalidate(hwnd);
     }
 }
 
@@ -136,10 +170,19 @@ pub(crate) fn finish_edit(hwnd: HWND, commit: bool) {
     .flatten();
     let Some((edit, kind)) = taken else { return };
     let text;
+    let place = app(|a| {
+        let w = &a.wins[win_index(a, hwnd)?];
+        let (cr, st) = (client(hwnd), style_of(a, &w_theme(a, w)));
+        let l = lay(hwnd, &cr, false, native::spacing(), a.icon_px);
+        matches!(kind, EditKind::Note(_)).then(|| notes::place(hwnd, &st, style_fonts(a, &st, l.s).1, &cr, l.title_h, l.s, bare_top(a, hwnd)))
+    })
+    .flatten();
+    if let Some(p) = place {
+        let scroll = notes::scroll_of(edit, &p);
+        app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].scroll = scroll));
+    }
     unsafe {
-        let mut buf = [0u16; 512];
-        let n = GetWindowTextW(edit, &mut buf);
-        text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        text = edit_text(edit);
         let _ = RemoveWindowSubclass(edit, Some(edit_sub), 1);
         let host = GetParent(edit).unwrap_or_default();
         let _ = DestroyWindow(edit);
@@ -147,7 +190,16 @@ pub(crate) fn finish_edit(hwnd: HWND, commit: bool) {
             let _ = DestroyWindow(host);
         }
     }
+    notes::drop_paper(edit);
     invalidate(hwnd);
+    if let EditKind::Note(id) = kind {
+        let widget = app(|a| a.data.iter().find(|d| d.id == id).map(|d| d.widget.clone())).flatten();
+        // (Esc closes a note too, but never throws words away.)
+        if let Some(Err(e)) = widget.map(|w| notes::keep(&w, &text)) {
+            message_box(&format!("This note could not be saved.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
+        }
+        return;
+    }
     let text = text.trim().to_string();
     if !commit || text.is_empty() {
         return;
@@ -160,8 +212,10 @@ pub(crate) fn finish_edit(hwnd: HWND, commit: bool) {
                 }
             });
             save_all();
+            access::changed(hwnd, EVENT_OBJECT_NAMECHANGE, 0);
         }
         EditKind::Item(i) => rename_item(hwnd, i, &text),
+        EditKind::Note(_) => {}
     }
 }
 

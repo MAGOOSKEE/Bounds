@@ -809,6 +809,12 @@ def items(*names):
 
 # ---------------------------------------------------------------- scenes
 
+def pop_row(d, h, k):
+    """The middle of row k in the little Create menu, or in the list beside it."""
+    l, t, _, _ = window_rect(h)
+    return (l + 70, t + int(1 + d.s(2) + d.s(24) * (k + 0.5)))
+
+
 def draw_a_bound(d, a, b, still=None):
     """Drag across the desktop and choose Create Bound Here; returns the new bound's window."""
     d.hold(0.5)
@@ -824,8 +830,8 @@ def draw_a_bound(d, a, b, still=None):
         return None
     if still:
         d.save_still(*still)
-    l, t, r, bt = window_rect(pops[0])
-    row = (l + 70, t + (bt - t) // 4)
+    l, t, _, _ = window_rect(pops[0])
+    row = pop_row(d, pops[0], 0)
     d.glide(*row, 0.6)
     user32.SendMessageW(pops[0], WM_MOUSEMOVE, 0, pack(row[0] - l, row[1] - t))
     d.hold(0.35)
@@ -870,6 +876,62 @@ def scene_welcome(exe):
         d.captions.append(("Welcome!", window_rect(h), time.perf_counter()))
     d.hold(2.0)
     return d
+
+
+def scene_widgets(exe):
+    """Draw an area, choose Notes from the list of widgets, and write in it, beside a calendar and a clock with a script."""
+    ini = ("[bound 1]\ntitle=Clock with hands\nx=690\ny=50\nw=210\nh=210\ntheme=dark\nbar=3\nwidget=custom 1 hands\n"
+           "[bound 2]\ntitle=Calendar\nx=690\ny=285\nw=210\nh=210\ntheme=dark\nbar=3\nwidget=calendar\n")
+    d = Real(exe, "widgets", ini)
+    os.makedirs(os.path.join(d.data, "Bounds", "widgets"))
+    shutil.copy(os.path.join(ROOT, "site", "wiki", "files", "widgets", "hands.lua"), os.path.join(d.data, "Bounds", "widgets"))
+    d.start()
+    before = d.panels()
+    d.hold(0.5)
+    a, b = d.p(50, 60), d.p(400, 330)
+    d.glide(*a, 0.7)
+    d.button(True)
+    d.hold(0.1)
+    d.glide(*b, 1.2, drag=True)
+    d.hold(0.1)
+    d.button(False)
+    d.hold(0.5)
+    menu = windows_of(d.proc.pid, "BoundsPop")
+    if not menu:
+        raise SystemExit("the menu did not open")
+    d.glide(*pop_row(d, menu[0], 2), 0.6)
+    d.hold(0.8)
+    lists = [h for h in windows_of(d.proc.pid, "BoundsPop") if h != menu[0]]
+    if not lists:
+        raise SystemExit("the list of widgets did not open")
+    # Across to the list, then down to Notes.
+    d.glide(*pop_row(d, lists[0], 0), 0.6)
+    d.glide(*pop_row(d, lists[0], 2), 0.4)
+    d.hold(0.35)
+    d.click(*d.cursor, hold_after=0.6)
+    new = [h for h in d.panels() if h not in before]
+    if not new:
+        raise SystemExit("there is no new widget")
+    l, t, _, _ = window_rect(new[0])
+    d.glide(l + 60, t + int(d.s(70)), 0.6)
+    d.click(*d.cursor, hold_after=0.4)
+    write(d, "This weekend\r* water the plants\rbread, milk, eggs\rcall home")
+    d.glide(*d.p(560, 470), 0.7)
+    d.hold(1.6)
+    return d
+
+
+def write(d, text):
+    """Type into the note that is open."""
+    hosts = windows_of(d.proc.pid, "BoundsEditHost", d.desk)
+    if not hosts:
+        raise SystemExit("the note did not open")
+    edit = user32.FindWindowExW(hosts[0], None, "Edit", None)
+    for ch in text:
+        user32.SendMessageW(edit, WM_CHAR, ord(ch), 0)
+        d.hold(0.18 if ch == "\r" else 0.055)
+    d.hold(0.3)
+    user32.SendMessageW(edit, WM_KEYDOWN, 0x1B, 0)
 
 
 def scene_fill(exe):
@@ -1062,7 +1124,7 @@ def scene_themes(exe):
 
 
 def scene_decor(exe):
-    return looks(exe, "decor", (("castle", "Castle"), ("cat-nap", "Cat Nap"), ("night-city", "Night City"), ("candy-cane", "Candy Cane"),
+    return looks(exe, "decor", (("castle", "Castle"), ("cat-nap", "Cat Nap"), ("flower-bush", "Flower Bush"), ("night-city", "Night City"), ("candy-cane", "Candy Cane"),
                                 ("campfire", "Campfire"), ("coral-reef", "Coral Reef"), ("bookshelf", "Bookshelf"), ("cherry-blossom", "Cherry Blossom")),
                  "Home", "Home", (240, 180, *cells(5, 2)), 1.4)
 
@@ -1420,6 +1482,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
+          "widgets": scene_widgets,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,

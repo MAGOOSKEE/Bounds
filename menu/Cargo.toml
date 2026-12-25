@@ -1,0 +1,21 @@
+# "Configure Bounds" in the desktop's right-click menu, for the Microsoft Store package only: a package cannot
+# write Explorer's registry entries, it declares a small library in its manifest instead (msix\AppxManifest.xml.in).
+[package]
+name = "bounds-menu"
+version.workspace = true
+edition = "2021"
+description = "The desktop menu entry of the Bounds Store package"
+license = "GPL-3.0-only"
+
+[lib]
+name = "bounds_menu"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_UI_Shell",
+] }
+windows-core = "0.62"
