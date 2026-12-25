@@ -27,6 +27,11 @@ them after an update. Keep each item to one plain sentence.
 - Icons are sharp at every display scaling.
 - Bounds gives back the memory its drawing needed for a moment: about a third less with many bounds.
 - The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
+- The list of widgets in the Create menu shows as many as fit on the screen, and More leads to the rest.
+- Fixed: when Explorer stopped or was restarted, every bound lost its place and size. They now come back where they were within a second or two.
+- Fixed: after that, bounds were no longer see-through.
+- Fixed: on screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.
+- Fixed: on a second screen with other scaling, the menus and hints of Bounds were too small or too large.
 - Fixed: two widgets that show how busy the processor is got in each other's way.
 - Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
 - Fixed: opening the settings while the welcome window was still open showed an empty window.

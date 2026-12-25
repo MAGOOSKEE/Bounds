@@ -369,7 +369,7 @@ pub(crate) unsafe extern "system" fn tip_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 let cr = client(hwnd);
                 fill(dc, &cr, rgb(78, 84, 96));
                 fill(dc, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, rgb(30, 33, 40));
-                let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
+                let font = app(|a| fonts_for(a, dpi_of(hwnd)).1).unwrap_or_default();
                 SelectObject(dc, font.into());
                 SetBkMode(dc, TRANSPARENT);
                 let text = TIP_TEXT.with(|t| t.borrow().clone());
@@ -392,17 +392,17 @@ pub(crate) fn tip_show(text: &str, at: POINT) {
     }
     TIP_TEXT.with(|t| *t.borrow_mut() = text.to_string());
     unsafe {
-        let dpi = GetDpiForSystem() as i32;
-        let (font, _) = app(|a| (a.label_font, 0)).unwrap_or((HFONT::default(), 0));
+        let dpi = dpi_at(at);
+        let font = app(|a| fonts_for(a, dpi).1).unwrap_or_default();
         let dc = GetDC(None);
         let old = SelectObject(dc, font.into());
         let tw = text_w(dc, text);
         SelectObject(dc, old);
         ReleaseDC(None, dc);
         let (w, h) = (tw + 18 * dpi / 96, 24 * dpi / 96);
-        let (vx, vy, vw, vh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        let x = (at.x + 18 * dpi / 96).min(vx + vw - w).max(vx);
-        let y = (at.y + 22 * dpi / 96).min(vy + vh - h).max(vy);
+        let area = work_area_at(at);
+        let x = (at.x + 18 * dpi / 96).min(area.right - w).max(area.left);
+        let y = (at.y + 22 * dpi / 96).min(area.bottom - h).max(area.top);
         let cur = TIP.with(|t| t.get());
         if cur.is_invalid() {
             let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
@@ -579,6 +579,9 @@ pub(crate) fn scale_cells(len: i32, fixed: i32, f: f32) -> i32 {
 /// down, and a bound that grew pushes the ones beside and below it along, keeping the gaps between them.
 pub(crate) fn rescale_windows(fw: f32, fh: f32) {
     let hs = app(|a| a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
+    if hs.iter().any(|h| !alive(*h)) {
+        return;
+    }
     // (window, rectangle before, rectangle after, rolled up, the height it opens to)
     let mut items: Vec<(HWND, RECT, RECT, bool, i32)> = vec![];
     for h in hs {
@@ -657,6 +660,11 @@ pub(crate) fn rehost_if_needed() {
     if std::env::var_os("BOUNDS_TEST_PARENT").is_some() {
         return;
     }
+    if native::desktop_host().is_none() {
+        return;
+    }
+    ask_for_wallpaper_layer(unsafe { FindWindowW(w!("Progman"), None) }.unwrap_or_default());
+    // (On some versions of Windows the icons move to another window with that.)
     let Some(host) = native::desktop_host() else { return };
     let cur = PARENT.with(|p| p.get());
     if host == cur {
@@ -902,6 +910,9 @@ pub(crate) fn schedule_icon_restore() {
 
 pub(crate) fn guard_tick() {
     rehost_if_needed();
+    if !alive(PARENT.with(|p| p.get())) {
+        return; // Explorer is away: there is no desktop to look after until it is back.
+    }
     redraw_if_graphics_lost();
     watch_icons();
     if MODAL.with(|m| m.get()) > 0 || QH_HIDDEN.load(Ordering::Relaxed) {

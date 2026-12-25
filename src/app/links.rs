@@ -99,7 +99,7 @@ pub(crate) fn place(file: &str) {
     let mut area = RECT::default();
     let dpi = unsafe {
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        GetDpiForSystem() as i32
+        dpi_at(POINT { x: area.left, y: area.top })
     };
     let rect_of = |h: HWND| {
         let mut r = RECT::default();

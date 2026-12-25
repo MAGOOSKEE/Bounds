@@ -39,10 +39,14 @@ Done:
 - Sixteen widgets and thirteen themes in the store. Scripts can fill shapes, know time zones and the network, and cut or
   wrap long text.
 - The clock and the calendar follow a changed clock at once, and are woken on PCs that only half sleep.
+- Bounds keep their place, size and see-through look when Explorer stops or is restarted. (In 0.4.1 all of them are
+  lost: the positions are saved as zero. Tried on one screen and on two.)
+- Two screens with different scaling (100% and 150%): dragging across, docking, menus, hints, and unplugging the second.
 - The memory the graphics driver holds on to is given back after a burst of drawing (84 to 57 MB in a trial on a real card).
 
 Next, in this order:
-- Several monitors with different scaling, Explorer restarts, crash recovery, speed, and more tests.
+- Crash recovery of Bounds itself, the settings window on a screen with other scaling, speed, and more tests.
+- Bounds that 0.4.1 already saved with no size: put them back from the last saved layout by themselves.
 - Translations (waits for an answer: which languages, and who checks them).
 
 Not tried yet:

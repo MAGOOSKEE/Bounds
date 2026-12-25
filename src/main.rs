@@ -474,6 +474,9 @@ struct App {
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static CTL: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+    /// The bound that is being moved, and the display scaling where the pointer is. It has that scaling until it is
+    /// let go, however much of it is still on the monitor it comes from.
+    static MOVING: Cell<Option<(HWND, i32)>> = const { Cell::new(None) };
     static PARENT: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static NOTIFY: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_MSG: Cell<u32> = const { Cell::new(0) };
@@ -528,6 +531,9 @@ fn members(a: &App, group: u32) -> Vec<usize> {
 
 /// The display scaling (96 = 100%) of the monitor a window is on.
 fn dpi_of(hwnd: HWND) -> i32 {
+    if let Some((_, dpi)) = MOVING.with(|m| m.get()).filter(|m| m.0 == hwnd) {
+        return dpi;
+    }
     unsafe {
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let (mut x, mut y) = (96u32, 96u32);
@@ -547,6 +553,15 @@ fn dpi_at(screen: POINT) -> i32 {
         }
     }
     96
+}
+
+/// The part of the monitor at (or nearest to) a point that the taskbar leaves free.
+fn work_area_at(screen: POINT) -> RECT {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetMonitorInfoW(MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST), &mut mi);
+    }
+    mi.rcWork
 }
 
 fn client(hwnd: HWND) -> RECT {
@@ -762,6 +777,24 @@ fn diagnose() {
     let _ = std::fs::write(&path, &text);
     // Show it in Notepad (no dialog of our own).
     let _ = std::process::Command::new("notepad.exe").arg(bounds_core::integration::path_for_others(&path)).spawn();
+}
+
+thread_local! {
+    /// The Program Manager that has made its wallpaper layer.
+    static LAYER_OF: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Ask Program Manager to show the wallpaper in a layer of its own, under the icons. Without it there is nothing
+/// behind the bounds that they could let through, and they come out solid. A new Explorer has to be asked again.
+fn ask_for_wallpaper_layer(progman: HWND) {
+    if progman.is_invalid() || LAYER_OF.with(|l| l.get()) == progman {
+        return;
+    }
+    let answered = unsafe { SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None) }.0 != 0;
+    log(&format!("desktop: asked {:?} for a wallpaper layer: {}", progman.0, if answered { "done" } else { "no answer yet" }));
+    if answered {
+        LAYER_OF.with(|l| l.set(progman));
+    }
 }
 
 fn decide_renderer(parent: HWND) {
@@ -1359,6 +1392,11 @@ fn present_full(hwnd: HWND, cr: RECT, full: i32) {
         let _ = DeleteDC(m1);
         let _ = DeleteObject(d1.into());
     }
+}
+
+/// Is there still such a window? (Explorer takes those on the desktop with it when it stops.)
+fn alive(hwnd: HWND) -> bool {
+    unsafe { IsWindow(Some(hwnd)).as_bool() }
 }
 
 fn rect_in_parent(hwnd: HWND) -> RECT {
@@ -1977,7 +2015,7 @@ fn main() {
         // desktop and its icons to exist and settle.
         wait_for_desktop();
         let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
-        let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
+        ask_for_wallpaper_layer(progman);
         // The bounds live in the window that holds the icons (Program Manager, or on older Windows
         // a WorkerW): anywhere else they would be hidden behind it.
         let host = pick_host(progman);

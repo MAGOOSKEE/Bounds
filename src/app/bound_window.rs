@@ -231,6 +231,9 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     return LRESULT(0);
                 }
                 if d.moved {
+                    if d.mode == 0 {
+                        scale_on_the_way(hwnd, &mut d, c);
+                    }
                     apply_drag(hwnd, d);
                 }
                 return LRESULT(0);
@@ -521,7 +524,10 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 if msg == WM_LBUTTONUP {
                     unsafe { let _ = ReleaseCapture(); }
                 }
+                MOVING.with(|m| m.set(None));
                 if d.moved {
+                    // (Before it rolls up at a screen's edge: that keeps the width it has now.)
+                    check_dpi(hwnd);
                     if d.mode == 0 && d.tab.is_none() {
                         if bound_under(cursor_pos(), hwnd).is_some() {
                             try_merge_tabs(hwnd);

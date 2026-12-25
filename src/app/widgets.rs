@@ -338,7 +338,7 @@ pub(crate) fn add(r: RECT, name: &str, widget: String, size: (i32, i32), drawn: 
     unsafe {
         let _ = ScreenToClient(PARENT.with(|x| x.get()), &mut p);
     }
-    let dpi = unsafe { GetDpiForSystem() } as i32;
+    let dpi = dpi_at(POINT { x: r.left, y: r.top });
     let (w, h) = if drawn { (r.right - r.left, r.bottom - r.top) } else { (size.0 * dpi / 96, size.1 * dpi / 96) };
     add_bound_as(p.x, p.y, w, h, None, Some((name, widget)));
     wake();
@@ -372,12 +372,21 @@ pub(crate) enum What {
     /// A script in the widgets folder, by its file name.
     Script(String),
     NewScript,
+    /// There are more scripts than fit: show them from this one on.
+    More(usize),
 }
 
-/// All there are: Bounds' own, those with a script, and a new one of those.
-pub(crate) fn rows(most_scripts: usize) -> Vec<Row> {
+/// All there are: Bounds' own, those with a script, and a new one of those. If there are more scripts than
+/// `most`, these are the ones from number `from` on.
+pub(crate) fn rows(from: usize, most: usize) -> Vec<Row> {
     let mut v: Vec<Row> = KINDS.iter().enumerate().map(|(i, k)| Row { name: k.name.into(), icon: k.icon, what: What::Kind(i) }).collect();
-    v.extend(bounds_core::script::list().into_iter().take(most_scripts).map(|(file, h)| Row { name: h.name, icon: icons::named(h.icon).unwrap_or(icons::CUSTOM), what: What::Script(file) }));
+    let scripts = bounds_core::script::list();
+    let next = if from + most < scripts.len() { from + most } else { 0 };
+    let more = scripts.len() > most;
+    v.extend(scripts.into_iter().skip(from).take(most).map(|(file, h)| Row { name: h.name, icon: icons::named(h.icon).unwrap_or(icons::CUSTOM), what: What::Script(file) }));
+    if more {
+        v.push(Row { name: "More\u{2026}".into(), icon: icons::CHEVRON, what: What::More(next) });
+    }
     v.push(Row { name: "New Custom Widget".into(), icon: icons::ADD, what: What::NewScript });
     v
 }
@@ -387,6 +396,7 @@ pub(crate) fn place_row(r: RECT, row: &Row, drawn: bool) {
         What::Kind(i) => add_widget(r, *i, drawn),
         What::Script(file) => custom::place(r, file, drawn),
         What::NewScript => custom::place_new(r, drawn),
+        What::More(_) => {}
     }
 }
 

@@ -44,6 +44,11 @@ pub(crate) fn save_all() {
     let cell = cell96();
     app(|a| {
         for wi in 0..a.wins.len() {
+            // When Explorer stops, the windows of the bounds go with it. What was saved of them stays: a window
+            // that is gone would say it is at the corner of the screen, and has no size.
+            if !alive(a.wins[wi].hwnd) {
+                continue;
+            }
             let r = rect_in_parent(a.wins[wi].hwnd);
             let rolled = a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| d.rolled).unwrap_or(false);
             let h = if rolled { a.wins[wi].full_h } else { r.bottom - r.top };
@@ -596,6 +601,9 @@ pub(crate) fn delete_bound(id: u32) {
 
 /// A bound moved to a monitor with different scaling (or the scaling changed): keep it in proportion.
 pub(crate) fn check_dpi(hwnd: HWND) {
+    if !alive(hwnd) {
+        return;
+    }
     let now = dpi_of(hwnd);
     let change = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -615,6 +623,31 @@ pub(crate) fn check_dpi(hwnd: HWND) {
         }
         save_all();
     }
+}
+
+/// A bound that is being moved comes to a monitor with other scaling: it is as large there as it looked before,
+/// and the pointer stays on the same spot of it.
+pub(crate) fn scale_on_the_way(hwnd: HWND, d: &mut Drag, c: POINT) {
+    let (old, new) = (dpi_of(hwnd), dpi_at(c));
+    MOVING.with(|m| m.set(Some((hwnd, new))));
+    if old == new {
+        return;
+    }
+    let r = rect_in_parent(hwnd);
+    check_dpi(hwnd);
+    let mut p = c;
+    unsafe {
+        let _ = ScreenToClient(PARENT.with(|p| p.get()), &mut p);
+    }
+    let now = rect_in_parent(hwnd);
+    let (left, top) = (p.x - (p.x - r.left) * new / old, p.y - (p.y - r.top) * new / old);
+    d.c0 = c;
+    d.r0 = RECT { left, top, right: left + now.right - now.left, bottom: top + now.bottom - now.top };
+    app(|a| {
+        if let Some(wi) = win_index(a, hwnd) {
+            a.wins[wi].drag = Some(*d);
+        }
+    });
 }
 
 /// Monitors or their scaling changed: rebuild fonts and sizes and reload the icons at the right sharpness.
@@ -840,7 +873,8 @@ pub(crate) fn toggle_rollup_by(hwnd: HWND, double_click: bool) {
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
             let known = GetMonitorInfoW(mon, &mut mi).as_bool();
             if known && sr.bottom >= mi.rcWork.bottom - 24 * dpi_of(hwnd) / 96 {
-                top = r.bottom - h;
+                // (Much of it may hang below the screen. Where it is folded there may be another monitor, or none.)
+                top = r.bottom.min(mi.rcWork.bottom - o.y) - h;
             } else if known {
                 // (One without a title bar may reach above the screen with its empty strip; the label must not.)
                 top = top.max(mi.rcWork.top - o.y);

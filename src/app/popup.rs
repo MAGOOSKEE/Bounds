@@ -30,8 +30,6 @@ pub(crate) const T_POP: usize = 2;
 pub(crate) const T_FADE: usize = 4;
 pub(crate) const FADE_MS: u64 = 160;
 pub(crate) const T_EVAL: usize = 3;
-/// How many custom widgets the list shows. (The tray icon's menu has more.)
-const MOST_SCRIPTS: usize = 12;
 /// (A timer of the menu's own window.)
 const T_LIST: usize = 1;
 
@@ -136,24 +134,32 @@ fn list_place(menu: &RECT, row: (i32, i32), size: (i32, i32), pad: i32, screen: 
     RECT { left: x, top: y, right: x + w, bottom: y + h }
 }
 
-/// Open the list of widgets beside the Create menu.
-fn list_show(menu: HWND) {
+/// How many scripts the list of widgets has room for on a screen this high, beside the rows that are always
+/// there and the one that says there are more.
+fn scripts_that_fit(screen: i32, dpi: i32) -> usize {
+    let (pad, rh) = pop_metrics(dpi);
+    ((screen - 2 * pad) / rh - widgets::KINDS.len() as i32 - 2).max(1) as usize
+}
+
+/// Open the list of widgets beside the Create menu, with the scripts from number `from` on.
+fn list_show(menu: HWND, from: usize) {
     if !POP_LIST.with(|p| p.get()).is_invalid() {
         return;
     }
-    let rows = widgets::rows(MOST_SCRIPTS);
     let mut r = RECT::default();
     let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let (dpi, words) = unsafe {
+    let (dpi, rows, words) = unsafe {
         let _ = GetWindowRect(menu, &mut r);
         let _ = GetMonitorInfoW(MonitorFromWindow(menu, MONITOR_DEFAULTTONEAREST), &mut mi);
         // As wide as its longest name needs.
         let dc = GetDC(None);
-        let old = SelectObject(dc, app(|a| a.label_font).unwrap_or_default().into());
+        let dpi = dpi_of(menu);
+        let rows = widgets::rows(from, scripts_that_fit(mi.rcWork.bottom - mi.rcWork.top, dpi));
+        let old = SelectObject(dc, app(|a| fonts_for(a, dpi).1).unwrap_or_default().into());
         let words = rows.iter().map(|k| text_w(dc, &k.name)).max().unwrap_or(0);
         SelectObject(dc, old);
         ReleaseDC(None, dc);
-        (GetDpiForWindow(menu) as i32, words)
+        (dpi, rows, words)
     };
     let (pad, rh) = pop_metrics(dpi);
     let size = (2 * pad + words + (10 + 16 + 10 + 28) * dpi / 96, 2 * pad + rows.len() as i32 * rh);
@@ -195,7 +201,7 @@ pub(crate) fn pop_metrics(dpi: i32) -> (i32, i32) {
 }
 
 pub(crate) fn pop_row_at(hwnd: HWND, y: i32) -> i32 {
-    let (top, rh) = pop_metrics(unsafe { GetDpiForWindow(hwnd) } as i32);
+    let (top, rh) = pop_metrics(dpi_of(hwnd));
     let n = rows_of(hwnd).len() as i32;
     ((y - top) / rh.max(1)).clamp(0, n - 1)
 }
@@ -207,7 +213,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
                 let cr = client(hwnd);
-                let dpi = GetDpiForWindow(hwnd) as i32;
+                let dpi = dpi_of(hwnd);
                 let sc = |v: i32| v * dpi / 96;
                 let c = colours(menus_dark());
                 // (Drawn beside the screen first, so that nothing blinks as the pointer moves over the rows.)
@@ -221,7 +227,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 let old = SelectObject(mem, bmp.into());
                 fill(mem, &cr, if POP_ROUND.with(|r| r.get()) { c.face } else { c.edge });
                 fill(mem, &RECT { left: 1, top: 1, right: cr.right - 1, bottom: cr.bottom - 1 }, c.face);
-                let font = app(|a| a.label_font).unwrap_or_default();
+                let font = app(|a| fonts_for(a, dpi).1).unwrap_or_default();
                 let old_font = SelectObject(mem, font.into());
                 SetBkMode(mem, TRANSPARENT);
                 let (top, rh) = pop_metrics(dpi);
@@ -275,7 +281,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
             // The pointer rested on a row: that of the list opens it, any other closes it.
             let row = POP_HOVER.with(|h| h.get());
             if opens_list(row) {
-                list_show(hwnd);
+                list_show(hwnd, 0);
             } else if row >= 0 {
                 list_close();
             }
@@ -292,7 +298,16 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
             let kinds = is_list(hwnd);
             if !kinds && opens_list(row) {
                 // (A click need not wait.)
-                list_show(hwnd);
+                list_show(hwnd, 0);
+                return LRESULT(0);
+            }
+            let next = POP_LIST_ROWS.with(|r| match r.borrow().get(row as usize).map(|r| &r.what) {
+                Some(widgets::What::More(n)) if kinds => Some(*n),
+                _ => None,
+            });
+            if let Some(n) = next {
+                list_close();
+                list_show(POP.with(|p| p.get()), n);
                 return LRESULT(0);
             }
             let target = POP_RECT.with(|r| r.get());
@@ -352,14 +367,14 @@ pub(crate) fn pop_show(target: RECT) {
     POP_FADE.with(|f| f.set(0));
     POP_STATE.with(|s| s.set(1));
     let c = cursor_pos();
-    let dpi = unsafe { GetDpiForSystem() } as i32;
+    let dpi = dpi_at(c);
     let rows = pop_rows().len() as i32;
     let (pad, rh) = pop_metrics(dpi);
     let (w_, h_) = (250 * dpi / 96, 2 * pad + rows * rh);
-    let (vx, vy, vw, vh) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
-    // Beside the pointer, its lower corner at the pointer (on the other side if it would run off).
-    let x = if c.x + 2 + w_ <= vx + vw { c.x + 2 } else { c.x - w_ - 2 }.max(vx);
-    let y = (c.y - h_ + 2).min(vy + vh - h_).max(vy);
+    let area = work_area_at(c);
+    // Beside the pointer, its lower corner at the pointer (on the other side if it would run off this monitor).
+    let x = if c.x + 2 + w_ <= area.right { c.x + 2 } else { c.x - w_ - 2 }.max(area.left);
+    let y = (c.y - h_ + 2).min(area.bottom - h_).max(area.top);
     unsafe {
         let h = pop_window(&RECT { left: x, top: y, right: x + w_, bottom: y + h_ });
         if h.is_invalid() {
@@ -496,7 +511,7 @@ fn dismissed() -> bool {
 pub(crate) fn pop_tick() {
     let state = POP_STATE.with(|s| s.get());
     let c = cursor_pos();
-    let dpi = unsafe { GetDpiForSystem() } as f64;
+    let dpi = dpi_at(c) as f64;
     let (stable, gone) = (STABLE_PX * dpi / 96.0, GONE_PX * dpi / 96.0);
     match state {
         1 | 3 => {
@@ -640,5 +655,16 @@ mod tests {
         // No room on the right: on the left. No room below: moved up.
         assert_eq!(place(1600, 300), (1483, 348, 120, 102));
         assert_eq!(place(500, 830), (747, 818, 120, 102));
+    }
+
+    #[test]
+    fn the_list_is_no_higher_than_the_screen() {
+        for (screen, dpi) in [(1040, 96), (1128, 144), (720, 96), (1040, 192), (200, 96)] {
+            let n = scripts_that_fit(screen, dpi);
+            let (pad, rh) = pop_metrics(dpi);
+            let high = 2 * pad + (n + widgets::KINDS.len() + 2) as i32 * rh;
+            assert!(high <= screen || n == 1, "{n} at {screen} and {dpi}: {high}");
+            assert!(high + rh > screen, "one more fits at {screen} and {dpi}");
+        }
     }
 }

@@ -80,7 +80,7 @@ impl Pictures {
 }
 
 fn menu_side() -> i32 {
-    16 * unsafe { GetDpiForSystem() } as i32 / 96
+    16 * dpi_at(cursor_pos()) / 96
 }
 
 /// Colour and strength of a pixel, the way Windows wants them (already multiplied).
@@ -592,7 +592,7 @@ pub(crate) fn set_desktop_entry(on: bool) {
 pub(crate) fn app_menu() {
     let hidden = app(|a| a.quick_hidden).unwrap_or(false);
     let entry = desktop_entry_installed();
-    let kinds = widgets::rows(100);
+    let kinds = widgets::rows(0, 100);
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let mut pictures = Pictures::default();
