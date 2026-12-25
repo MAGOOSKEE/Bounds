@@ -89,7 +89,7 @@ pub fn fill_alpha(dc: HDC, r: &RECT, color: COLORREF, alpha: u32) {
     blit_argb(dc, r.left, r.top, w, h, &px);
 }
 
-fn blit_argb(dc: HDC, x: i32, y: i32, w: i32, h: i32, px: &[u32]) {
+pub fn blit_argb(dc: HDC, x: i32, y: i32, w: i32, h: i32, px: &[u32]) {
     unsafe {
         let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();

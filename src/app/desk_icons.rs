@@ -84,7 +84,7 @@ pub(crate) fn save_all() {
     });
 }
 
-pub(crate) fn create_window(d: &BoundData, header: i32) -> HWND {
+pub(crate) fn create_window(d: &BoundData, header: Head) -> HWND {
     unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let parent = PARENT.with(|p| p.get());
@@ -107,9 +107,9 @@ pub(crate) fn create_window(d: &BoundData, header: i32) -> HWND {
         )
         .unwrap_or_default();
         if !hwnd.is_invalid() {
-            HEADER_H.with(|m| m.borrow_mut().insert(hwnd.0 as isize, header));
+            HEADS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, header));
             if d.rolled {
-                let h = header * dpi_of(hwnd) / 96;
+                let h = header.h * dpi_of(hwnd) / 96;
                 let _ = SetWindowPos(hwnd, None, 0, 0, d.w.max(80), h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             let target: IDropTarget = BoundDrop { hwnd }.into();
@@ -310,12 +310,12 @@ pub(crate) fn refresh_themes() {
     .unwrap_or_default();
     for (h, alpha) in hs {
         set_alpha(h, alpha);
-        let hdr = app(|a| win_index(a, h).and_then(|wi| a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| (style_of(a, &d.theme).header, d.rolled && a.wins[wi].reveal == 0.0)))).flatten();
+        let hdr = app(|a| win_index(a, h).and_then(|wi| a.data.iter().find(|d| d.id == a.wins[wi].group).map(|d| (style_of(a, &d.theme).head(), d.rolled && a.wins[wi].reveal == 0.0)))).flatten();
         if let Some((hd, rolled)) = hdr {
-            HEADER_H.with(|m| m.borrow_mut().insert(h.0 as isize, hd));
+            HEADS.with(|m| m.borrow_mut().insert(h.0 as isize, hd));
             if rolled {
                 let r = rect_in_parent(h);
-                let tall = hd * dpi_of(h) / 96;
+                let tall = hd.h * dpi_of(h) / 96;
                 // A bar resting on the bottom of the screen keeps resting there whatever height the
                 // theme gives it (keeping its top instead would let it creep upwards with each change).
                 let top = if resting_on_bottom(h) { r.bottom - tall } else { r.top };
@@ -400,7 +400,7 @@ pub(crate) fn ensure_window(a: &mut App, leader: u32) {
         d.h = scale_cells(d.h, th + 2 * pad, fh);
         log(&format!("bound {} was saved at icon cell {}x{}; now {}x{}: size {}x{}", d.id, d.cell_w, d.cell_h, cell.0, cell.1, d.w, d.h));
     }
-    let hwnd = create_window(&d, style_of(a, &d.theme).header);
+    let hwnd = create_window(&d, style_of(a, &d.theme).head());
     if hwnd.is_invalid() {
         log(&format!("create_window FAILED for bound {leader}: {:?}", windows::core::Error::from_thread()));
         return;

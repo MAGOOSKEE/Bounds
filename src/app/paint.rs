@@ -200,6 +200,98 @@ fn optical_box(dc: HDC, middle_x2: i32) -> (i32, i32) {
     (top, top + tm.tmHeight)
 }
 
+thread_local! {
+    /// The average colour of the picture that is a window's title bar, when it was last drawn (0xRRGGBB).
+    static BAR_TONE: RefCell<std::collections::HashMap<isize, u32>> = RefCell::default();
+}
+
+fn swap_rb(c: u32) -> u32 {
+    ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+}
+
+/// The colours for words on a picture of the colour `on` (see `words_on`).
+fn ink_on(st: &Style, on: u32) -> (COLORREF, COLORREF, bool) {
+    let (ink, dim, other) = bounds_core::frame::words_on(on, swap_rb(st.text.0), swap_rb(st.dim.0), swap_rb(st.body.0));
+    (colorref(ink), colorref(dim), other)
+}
+
+/// The colours of the box a bound's name is typed in: its words, and what is behind them.
+pub(crate) fn title_box(hwnd: HWND, st: &Style) -> (COLORREF, COLORREF) {
+    match BAR_TONE.with(|t| t.borrow().get(&(hwnd.0 as isize)).copied()).filter(|_| st.covered) {
+        Some(on) => {
+            let ink = ink_on(st, on).0;
+            (ink, colorref(bounds_core::frame::shade_of(on, swap_rb(ink.0))))
+        }
+        None => (st.text, st.tab),
+    }
+}
+
+/// A soft shade behind words on a picture: the picture itself, smoothed and darkened (lightened for dark words),
+/// fading out over `fade` pixels inside `r`.
+pub(crate) fn shade(dc: HDC, r: &RECT, words: COLORREF, fade: i32) {
+    let Some((bits, w, h, stride)) = (unsafe { dib_pixels(dc) }) else { return };
+    let mut clip = RECT::default();
+    if unsafe { GetClipBox(dc, &mut clip) } == NULLREGION {
+        return;
+    }
+    let (x0, y0) = (r.left.max(clip.left).max(0), r.top.max(clip.top).max(0));
+    let (x1, y1) = (r.right.min(clip.right).min(w), r.bottom.min(clip.bottom).min(h));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let (sw, sh) = (x1 - x0, y1 - y0);
+    // (GDI may still have drawing to do: `GdiFlush` finishes it before the pixels are read.)
+    let at = |x: i32, y: i32| unsafe { bits.add(((y0 + y) * stride + x0 + x) as usize) };
+    let was: Vec<u32> = unsafe {
+        let _ = GdiFlush();
+        (0..sw * sh).map(|i| *at(i % sw, i / sw)).collect()
+    };
+    let ch = |s: u32| (words.0 >> s) & 0xFF;
+    let light = ch(0) * 299 + ch(8) * 587 + ch(16) * 114 > 128_000;
+    let new = bounds_core::frame::shaded(&was, sw, sh, (fade * 5 / 4).max(2), light);
+    let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+    let (hw, hh) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
+    let rad = hw.min(hh);
+    for y in 0..sh {
+        for x in 0..sw {
+            let (qx, qy) = (((x0 + x) as f32 + 0.5 - cx).abs() - (hw - rad), ((y0 + y) as f32 + 0.5 - cy).abs() - (hh - rad));
+            let inside = rad - (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() - qx.max(qy).min(0.0);
+            let t = (inside / fade.max(1) as f32).clamp(0.0, 1.0);
+            let k = t * t * (3.0 - 2.0 * t);
+            let i = (y * sw + x) as usize;
+            let mix = |s: u32| {
+                let (a, b) = (((was[i] >> s) & 0xFF) as f32, ((new[i] >> s) & 0xFF) as f32);
+                ((a + (b - a) * k).round() as u32) << s
+            };
+            if k > 0.0 {
+                unsafe { *at(x, y) = (was[i] & 0xFF00_0000) | mix(16) | mix(8) | mix(0) };
+            }
+        }
+    }
+}
+
+/// A light touch of `c` over what is there (`alpha` of 255), in a rounded rectangle: what lies on a shade lights up with it.
+pub(crate) fn glow(dc: HDC, r: &RECT, c: COLORREF, alpha: u32, radius: i32) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w < 1 || h < 1 {
+        return;
+    }
+    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+    let rad = (radius as f32 / 2.0).clamp(0.0, hw.min(hh));
+    let px: Vec<u32> = (0..w * h)
+        .map(|i| {
+            let a = (alpha as f32 * rr_coverage((i % w) as f32 + 0.5, (i / w) as f32 + 0.5, hw, hh, hw, hh, rad)).round() as u32;
+            let ch = |s: u32| ((c.0 >> s) & 0xFF) * a / 255;
+            (a << 24) | (ch(0) << 16) | (ch(8) << 8) | ch(16)
+        })
+        .collect();
+    icons::blit_argb(dc, r.left, r.top, w, h, &px);
+}
+
+/// On each side of a name, at 100% scaling: DrawText wants a pixel or two more than the measured width for some
+/// names ("flower-bush"), and would cut them although there is room.
+const SLACK: i32 = 2;
+
 pub(crate) fn text_at(dc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT, color: COLORREF, shadow: bool) {
     // An empty text has no buffer to point at, and DrawText reads from it all the same when it may shorten the
     // text with "...": a bound without a title would stop the program.
@@ -258,7 +350,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         let st = style_of(a, &leader.theme);
         let portal = !d.portal.is_empty();
         let explore = portal && d.explore;
-        let l = lay(hwnd, &cr, explore, cell, a.icon_px);
+        let mut l = lay(hwnd, &cr, explore, cell, a.icon_px);
         let rolled = cr.bottom <= l.title_h + 2;
         let (title_font, label_font) = style_fonts(a, &st, l.s);
         let mem_ids = members_ro(a, w.group);
@@ -275,7 +367,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         let header_on = header_shown(w.hover_win, w.edit.is_some(), rolled || leader.rolled || is_flipped(hwnd));
         if show_band && header_on {
             fill(mem, &RECT { left: 0, top: 0, right: cr.right, bottom: l.title_h }, st.band);
-            if !rolled {
+            if !rolled && !st.covered {
                 // The line between the title bar and the body: on the body's side, so for a drop-down (its
                 // label at the bottom) it is the top of the label.
                 if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
@@ -349,33 +441,63 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
         if let Some(r) = hide_rgn {
             SelectClipRgn(mem, Some(r));
         }
+        // On a picture the words, buttons and tabs are in the theme's text colour or in its body's, whichever stands
+        // out better there (dark on pale stone, light on dark leaves). The names of the files keep theirs.
+        let in_body = (st.text, st.dim, st.shadow);
+        let mut st = st;
+        if st.covered {
+            if let Some((bits, w, h, stride)) = dib_pixels(mem) {
+                let _ = GdiFlush();
+                let (x0, x1) = (l.ham.right.clamp(0, w), l.close.left.clamp(0, w));
+                let bar = (0..l.title_h.min(h)).flat_map(|y| (x0..x1).map(move |x| *bits.add((y * stride + x) as usize)));
+                let on = bounds_core::frame::average(bar);
+                BAR_TONE.with(|t| t.borrow_mut().insert(hwnd.0 as isize, on));
+                let (ink, dim, other) = ink_on(&st, on);
+                (st.text, st.dim) = (ink, dim);
+                // (A black shadow only helps light words.)
+                st.shadow = if other { !st.shadow } else { st.shadow };
+            }
+        }
         // The menu and close buttons have their own "keep" option.
         let btn = (w.hover_win || st.keep_buttons) && st.buttons;
         let ctl_c = if btn { st.text } else { st.dim };
         let kept = st.keep_buttons && st.buttons && !w.hover_win;
         if kept || (btn && st.border.is_some()) {
             // A backing behind the buttons, so they read over a picture.
-            let back = if kept { st.tab } else { st.band };
-            round_fill(mem, &l.ham, back, None, 6);
-            round_fill(mem, &l.close, back, None, 6);
+            let back = |r: &RECT| {
+                if st.covered {
+                    let out = l.s * 3 / 96;
+                    shade(mem, &RECT { left: r.left - out, top: r.top - out, right: r.right + out, bottom: r.bottom + out }, st.text, l.s * 6 / 96);
+                } else {
+                    round_fill(mem, r, if kept { st.tab } else { st.band }, None, 6);
+                }
+            };
+            // (The padlock stands next to the close button: one shade for both.)
+            let lock = if btn && leader.locked && st.covered { l.close.right - l.close.left } else { 0 };
+            back(&l.ham);
+            back(&RECT { left: l.close.left - lock, ..l.close });
             if explore {
-                round_fill(mem, &l.up, back, None, 6);
+                back(&l.up);
             }
         }
+        // What the pointer is on, or the lit tab: on a picture a touch of light, elsewhere a colour of the theme.
+        let light_up = |r: &RECT, c: COLORREF, radius: i32| {
+            if st.covered { glow(mem, r, st.text, if c == st.tab { 58 } else { 34 }, radius) } else { round_fill(mem, r, c, None, radius) }
+        };
         if btn {
             if w.hover == Hit::Ham {
-                round_fill(mem, &l.ham, st.tab, None, 6);
+                light_up(&l.ham, st.tab, 6);
             }
             glyph_ham(mem, &l.ham, ctl_c, l.s);
             if explore {
                 if w.hover == Hit::Up {
-                    round_fill(mem, &l.up, st.tab, None, 6);
+                    light_up(&l.up, st.tab, 6);
                 }
                 glyph_up(mem, &l.up, if w.nav.is_empty() { st.dim } else { st.text }, l.s);
             }
             if leader.locked {
                 let lr = RECT { left: l.close.left - (l.close.right - l.close.left), right: l.close.left, ..l.close };
-                icons::draw(mem, icons::LOCK, &lr, st.dim, 70);
+                icons::draw(mem, icons::LOCK, &lr, st.dim, if st.covered { 100 } else { 70 });
             }
             if w.hover == Hit::Close {
                 round_fill(mem, &l.close, rgb(0xc0, 0x3a, 0x34), None, 6);
@@ -388,6 +510,14 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             let n = mem_ids.len();
             let style = TAB_STYLE.load(Ordering::Relaxed);
             let sc = |v: i32| v * l.s / 96;
+            // What each name asks for: with room at its ends, or with little where there is not enough for all.
+            let names: Vec<i32> = mem_ids.iter().map(|mi| text_w(mem, &a.data[*mi].title) + 2 * SLACK * l.s / 96).collect();
+            let wants = |ends: i32| names.iter().map(|w| (w + 2 * ends).max(sc(36))).collect::<Vec<i32>>();
+            l.tabs = wants(if style == 1 { sc(8) } else { sc(12) });
+            if l.tabs.iter().sum::<i32>() > tabs_room(&l, n) {
+                l.tabs = wants(sc(5));
+            }
+            TAB_WANTS.with(|t| t.borrow_mut().insert(hwnd.0 as isize, l.tabs.clone()));
             // The lit tab slides to a newly chosen one.
             let now = TAB_NOW.with(|c| c.get());
             let now = if now == 0 { now_ms() } else { now };
@@ -419,10 +549,21 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 frame_clock::start(CTL.with(|c| c.get()), T_TABANIM);
             }
             let lit_rect = |tr: &RECT| RECT { left: hl_l, right: hl_r, ..*tr };
-            if style == 2 {
+            if st.covered {
+                // On a picture: one shade behind all of them.
+                let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
+                shade(mem, &RECT { left: first.left - sc(8), top: 0, right: last.right + sc(8), bottom: l.title_h }, st.text, sc(6));
+            } else if style == 2 {
                 // Segmented: one joined control, darker than the bar, with a thin edge.
                 let (first, last) = (tab_rect(&l, n, 0), tab_rect(&l, n, n - 1));
                 round_fill(mem, &RECT { left: first.left, top: first.top, right: last.right, bottom: first.bottom }, seg_back(&st), Some(st.rule), first.bottom - first.top);
+            }
+            if st.keep_hover && !st.covered && style != 2 {
+                // A backing behind every tab, so the names read over a picture (segmented ones have their own).
+                for i in 0..n {
+                    let tr = tab_rect(&l, n, i);
+                    if style == 1 { fill(mem, &tr, st.band) } else { round_fill(mem, &tr, st.band, None, tr.bottom - tr.top) }
+                }
             }
             // The lit tab goes first, so that every name stays readable while it slides past.
             let seg_inset = |r: RECT| RECT { left: r.left + sc(2), top: r.top + sc(2), right: r.right - sc(2), bottom: r.bottom - sc(2) };
@@ -430,7 +571,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             match style {
                 1 => {
                     // Flat: a square tab the full height of the bar, with an underline.
-                    fill(mem, &on, st.tab);
+                    light_up(&on, st.tab, 0);
                     let u = sc(2).max(2);
                     if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
                         fill(mem, &RECT { bottom: on.top + u, ..on }, st.sel_edge);
@@ -439,8 +580,8 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                     }
                 }
                 // Segmented: raised inside the control.
-                2 => round_fill(mem, &seg_inset(on), st.tab, None, seg_inset(on).bottom - seg_inset(on).top),
-                _ => round_fill(mem, &on, st.tab, None, on.bottom - on.top),
+                2 => light_up(&seg_inset(on), st.tab, seg_inset(on).bottom - seg_inset(on).top),
+                _ => light_up(&on, st.tab, on.bottom - on.top),
             }
             for (i, mi) in mem_ids.iter().enumerate() {
                 let td = &a.data[*mi];
@@ -450,32 +591,32 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 match style {
                     1 => {
                         if hovered && !active {
-                            fill(mem, &tr, st.rule);
+                            light_up(&tr, st.rule, 0);
                         }
                         if i > 0 {
-                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(6), right: tr.left + 1, bottom: tr.bottom - sc(6) }, st.rule);
+                            light_up(&RECT { left: tr.left, top: tr.top + sc(6), right: tr.left + 1, bottom: tr.bottom - sc(6) }, st.rule, 0);
                         }
                     }
                     2 => {
                         if hovered && !active {
                             let seg = seg_inset(tr);
-                            round_fill(mem, &seg, st.rule, None, seg.bottom - seg.top);
+                            light_up(&seg, st.rule, seg.bottom - seg.top);
                         }
                         let prev_active = i > 0 && a.data[mem_ids[i - 1]].id == w.active;
                         if i > 0 && !active && !prev_active {
-                            fill(mem, &RECT { left: tr.left, top: tr.top + sc(5), right: tr.left + 1, bottom: tr.bottom - sc(5) }, st.rule);
+                            light_up(&RECT { left: tr.left, top: tr.top + sc(5), right: tr.left + 1, bottom: tr.bottom - sc(5) }, st.rule, 0);
                         }
                     }
                     _ => {
                         if hovered && !active {
-                            round_fill(mem, &tr, st.rule, None, tr.bottom - tr.top);
+                            light_up(&tr, st.rule, tr.bottom - tr.top);
                         }
                     }
                 }
                 // Names sit a little in from the ends (more in a pill, whose ends curve away), centred on
                 // the whole bar so a short tab never cuts them off.
                 let room = ((tr.right - tr.left) - text_w(mem, &td.title)) / 2;
-                let inset = if style == 1 { sc(8) } else { room.clamp(sc(4), sc(12)) };
+                let inset = room.clamp(sc(4), if style == 1 { sc(8) } else { sc(12) });
                 // Segmented names are centred on a box a little short of the bar. Flat and rounded ones are
                 // placed by the height of their capital letters, in the middle of what the eye takes as the
                 // tab: the pill, or the room above a flat tab's underline (below it for a drop-down).
@@ -491,7 +632,11 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             }
         } else {
             // Title: [folder icon for portals] name [> subfolder > subfolder]. It uses all the room
-            // it has, centred, so a name is only shortened when it truly cannot fit.
+            // it has, centred, so a name is only shortened when it truly cannot fit. (The buttons' room is its
+            // room too while they are not there.)
+            if !btn && !kept {
+                (l.strip.left, l.strip.right) = (l.ham.left, l.close.right);
+            }
             let mut segs: Vec<String> = vec![d.title.clone()];
             if explore {
                 for p in &w.nav {
@@ -515,10 +660,12 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 }
             }
             let total = icon_part + widths.iter().sum::<i32>() + chev_total;
-            let mid = (l.strip.left + l.strip.right) / 2;
-            let mut x = (mid - total / 2).max(l.strip.left + 4);
+            let mut x = centred(&l, total + 8) + 4;
             let (ty0, ty1) = (l.title_h / 2 - l.s * 11 / 96, l.title_h / 2 + l.s * 11 / 96);
-            if st.keep_hover && w.edit.is_none() {
+            if st.covered && w.edit.is_none() {
+                let out = l.s * 10 / 96;
+                shade(mem, &RECT { left: x - out, top: 0, right: x + total + out, bottom: l.title_h }, st.text, l.s * 7 / 96);
+            } else if st.keep_hover && w.edit.is_none() {
                 // A backing behind the whole title.
                 round_fill(mem, &RECT { left: x - l.s * 4 / 96, top: ty0, right: (x + total + l.s * 4 / 96).min(l.strip.right), bottom: ty1 }, st.tab, None, 8);
             }
@@ -532,11 +679,13 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let sr = RECT { left: x, top: ty0, right: x + widths[i], bottom: ty1 };
                 let hovered = (w.hover == Hit::Title && i == 0) || w.hover == Hit::Seg(i);
                 if hovered && w.edit.is_none() {
-                    round_fill(mem, &sr, st.tab, None, 8);
+                    // (On a plate of that colour already: another one, so that it still lights up.)
+                    light_up(&sr, if st.keep_hover { st.rule } else { st.tab }, 8);
                 }
                 let editing = i == 0 && w.edit.is_some();
                 if !editing {
-                    let mut tr = RECT { left: sr.left + seg_pad, right: sr.right - seg_pad, ..sr };
+                    let slack = SLACK * l.s / 96;
+                    let mut tr = RECT { left: sr.left + seg_pad - slack, right: sr.right - seg_pad + slack, ..sr };
                     let last = i + 1 == segs.len();
                     text_at(mem, t, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, if last { st.text } else { st.dim }, st.shadow);
                 }
@@ -555,6 +704,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             SelectClipRgn(mem, None);
             let _ = DeleteObject(r.into());
         }
+        (st.text, st.dim, st.shadow) = in_body;
 
         if !rolled {
             let clip = CreateRectRgn(0, l.title_h, cr.right, cr.bottom);

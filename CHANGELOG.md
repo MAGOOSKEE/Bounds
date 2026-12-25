@@ -3,6 +3,20 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.4.1
+- New decorative theme: Flower Bush, the bush Bounds started with, drawn again.
+- Favourite themes: press the star on a theme to have it in its own group at the top of the library, and at the top of the Theme menu on the desktop.
+- Every theme has a short description. You can write one for your own themes.
+- Nine decorative themes now fill the whole title bar, as the bush does: Castle, Bookshelf, Campfire, Cat Nap, Coral Reef, Haunted, Hedge and Mossy Log too.
+- On those, names, tabs and buttons blend into the picture: a soft shade of the picture itself lies behind them, and the words are light or dark, whichever suits it.
+- The menu and close buttons keep clear of towers, bows, stamps and other pictures at the corners.
+- In the theme editor, a picture border can take the place of the title bar, and you can move the title bar's buttons in from the sides.
+- Tabs with short names leave their spare room to tabs with long ones, so fewer names are cut short.
+- Fixed: with any tab style but Rounded, hidden title bars came back after a restart.
+- Fixed: some names were cut short although there was room for them, mostly on narrow bounds.
+- Fixed: with Segmented tabs, the names of the other tabs could not be read on a light theme.
+- Garden, Cherry Blossom and Fairy Lights no longer leave a gap at the top corners of a bound.
+
 ## 0.4.0
 - Bounds is now free for all use, work included, and open source: its licence is the GNU General Public License 3.0.
 - Twenty-one decorative themes, in their own group: Castle, Cat Nap, Bookshelf, Cherry Blossom, Night City, Campfire, Notebook, Candy Cane and more. Garden and Burnout are redrawn.

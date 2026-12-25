@@ -606,15 +606,20 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             let st = app(|a| {
                 let wi = win_index(a, hwnd)?;
                 let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
-                Some(style_of(a, &leader.theme))
+                let st = style_of(a, &leader.theme);
+                let title = matches!(a.wins[wi].edit, Some((_, EditKind::Title(_))) | None);
+                Some(if title { title_box(hwnd, &st) } else { (st.text, st.tab) })
             })
-            .flatten()
-            .unwrap_or_else(|| style_from(&Theme::builtins()[0]));
+            .flatten();
+            let (words, back) = st.unwrap_or_else(|| {
+                let st = style_from(&Theme::builtins()[0]);
+                (st.text, st.tab)
+            });
             unsafe {
                 let dc = HDC(wp.0 as *mut c_void);
-                SetTextColor(dc, st.text);
-                SetBkColor(dc, st.tab);
-                static_brush(st.tab)
+                SetTextColor(dc, words);
+                SetBkColor(dc, back);
+                static_brush(back)
             }
         }
         m if m == WM_EDIT_COMMIT => {

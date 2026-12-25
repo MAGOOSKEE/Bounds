@@ -1,4 +1,5 @@
 author=Bounds
+description=White drawing lines on blue paper.
 radius=0
 shadow=1
 band_on_hover=0

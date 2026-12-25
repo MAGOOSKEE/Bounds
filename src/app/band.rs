@@ -423,7 +423,10 @@ pub(crate) fn apply_settings() {
     ROLL_MS.store(st.roll_ms, Ordering::Relaxed);
     DIAG.store(st.diagnostics, Ordering::Relaxed);
     HIDE_MODE.store(st.hide_mode, Ordering::Relaxed);
-    let looks_changed = TAB_STYLE.swap(st.tab_style, Ordering::Relaxed) != st.tab_style || TITLEBAR.swap(st.titlebar, Ordering::Relaxed) != st.titlebar;
+    // (Both are stored, always: joined with || the second would be left out whenever the first had changed.)
+    let tabs_changed = TAB_STYLE.swap(st.tab_style, Ordering::Relaxed) != st.tab_style;
+    let bars_changed = TITLEBAR.swap(st.titlebar, Ordering::Relaxed) != st.titlebar;
+    let looks_changed = tabs_changed || bars_changed;
     DBL_ROLL.store(st.dblclick_roll, Ordering::Relaxed);
     TAB_HOVER.store(st.tab_hover, Ordering::Relaxed);
     SNAP_CELLS.store(st.snap_cells, Ordering::Relaxed);

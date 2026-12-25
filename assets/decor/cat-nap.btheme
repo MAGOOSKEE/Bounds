@@ -1,4 +1,5 @@
 author=Bounds
+description=A ginger cat asleep on a cushion.
 radius=0
 shadow=1
 band_on_hover=0
@@ -20,8 +21,10 @@ tab=#2f575b
 alpha=232
 frame_image=cat-nap.png
 frame_slice=150,230,340,0
-frame_out=30,185,30,0
+frame_out=30,128,30,0
 frame_size=40
 frame_fill=1,1
 frame_lap=0,0
 frame_middle=0
+frame_bar=68
+buttons_in=0,28

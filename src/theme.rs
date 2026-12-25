@@ -10,6 +10,8 @@ pub struct Theme {
     pub id: String,
     pub name: String,
     pub author: String,
+    /// A line about it, shown in the library.
+    pub description: String,
     pub builtin: bool,
     /// Colours are 0xRRGGBB.
     pub body: u32,
@@ -69,6 +71,9 @@ pub struct Theme {
     pub top_side: i32,
     /// A border all the way round: one picture cut in nine (used instead of the decorative top).
     pub frame: Frame,
+    /// How far in from the left and right the menu and close buttons (and what is between them) stay, clear of
+    /// pictures that lie over the title bar's ends.
+    pub buttons_in: [i32; 2],
     /// Keep the look a bound has under the pointer (title bar, buttons, a backing behind the title),
     /// so they stay readable over pictures and decorative tops.
     pub keep_hover: bool,
@@ -89,12 +94,12 @@ pub struct Theme {
 impl Theme {
     fn base(id: &str, name: &str) -> Theme {
         Theme {
-            id: id.into(), name: name.into(), author: String::new(), builtin: false,
+            id: id.into(), name: name.into(), author: String::new(), description: String::new(), builtin: false,
             body: 0x15171b, band: 0x1f2229, rule: 0x2f343d, text: 0xeceef1, dim: 0x8a909b, sel: 0x1f3a63, sel_edge: 0x3b8cff, tab: 0x2f3540,
             alpha: 228, shadow: true, band_on_hover: false, radius: DEFAULT_RADIUS, outline: false, outline_color: 0x2f343d, outline_width: 1,
             gradient: false, body2: 0x0b0c0e, gradient_horizontal: false,
             title_font: String::new(), title_size: 0, title_bold: true, label_font: String::new(), label_size: 0,
-            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: DEFAULT_HEADER_H, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, frame: Frame::default(), keep_hover: false, keep_buttons: false, buttons: true,
+            title_italic: false, title_underline: false, label_bold: false, label_italic: false, label_underline: false, header_h: DEFAULT_HEADER_H, header_image: String::new(), header_fit: 0, header_opacity: 255, top_image: String::new(), top_flip: 0, top_image_alt: String::new(), top_height: 64, top_over: 32, top_mode: 0, top_cap: 0, top_cap_r: 0, top_side: 0, frame: Frame::default(), buttons_in: [0; 2], keep_hover: false, keep_buttons: false, buttons: true,
             image: String::new(), image_fit: 0, image_opacity: 255, opac: [255; 10],
         }
     }
@@ -146,6 +151,9 @@ impl Theme {
             t.header_h = DEFAULT_HEADER_H;
             t.radius = DEFAULT_RADIUS;
         }
+        for (t, about) in v.iter_mut().zip(ABOUT_PLAIN) {
+            t.description = about.into();
+        }
         // The decorative ones keep that bar and that face, with square corners behind their pictures.
         let pictures = decor_dir();
         v.extend(DECOR.iter().map(|(id, text)| {
@@ -156,6 +164,26 @@ impl Theme {
         v
     }
 }
+
+/// The longest description a theme can have, in characters.
+pub const MAX_DESCRIPTION: usize = 160;
+
+/// What the library says about the plain built-in themes, in their order. (The decorative ones carry theirs in
+/// their theme files.)
+const ABOUT_PLAIN: [&str; 12] = [
+    "Dark grey that lets a little of the wallpaper through.",
+    "Pale grey with dark text, for bright wallpapers.",
+    "Dark with a blue title bar. Nothing shows through.",
+    "Dark and very see-through.",
+    "Deep navy with a brighter blue title bar.",
+    "Almost black, with a hint of indigo.",
+    "Dark green with bright green highlights.",
+    "Plum and brick red with a warm yellow highlight.",
+    "Cream with brown text.",
+    "Clear dark glass inside a thin grey line.",
+    "Greys only.",
+    "Blue glass with a thin dark edge.",
+];
 
 /// The title face and size every built-in skin uses.
 pub const DEFAULT_TITLE_FONT: &str = "Segoe UI Variable Display Semibold";
@@ -305,9 +333,10 @@ pub const CATEGORIES: usize = 4;
 pub const BUILTIN_IDS: [&str; 11] = ["dark", "light", "solid", "glass", "blue", "midnight", "forest", "sunset", "paper", "outline", "mono"];
 
 /// The decorative themes, as theme files. Each has its picture next to it under the same name.
-const DECOR: [(&str, &str); 21] = [
+const DECOR: [(&str, &str); 22] = [
     ("garden", include_str!("../assets/decor/garden.btheme")),
     ("hedge", include_str!("../assets/decor/hedge.btheme")),
+    ("flower-bush", include_str!("../assets/decor/flower-bush.btheme")),
     ("burnout", include_str!("../assets/decor/burnout.btheme")),
     ("snowed-in", include_str!("../assets/decor/snowed-in.btheme")),
     ("cat-nap", include_str!("../assets/decor/cat-nap.btheme")),
@@ -337,9 +366,10 @@ fn decor_dir() -> PathBuf {
 /// Write the pictures of the decorative themes to `%APPDATA%\\Bounds\\decor`, where themes (and the copies
 /// people make of them) find them. Only the desktop part of Bounds calls this, so only it carries them.
 pub fn install_pictures() {
-    const PICTURES: [(&str, &[u8]); 21] = [
+    const PICTURES: [(&str, &[u8]); 22] = [
         ("garden.png", include_bytes!("../assets/decor/garden.png")),
         ("hedge.png", include_bytes!("../assets/decor/hedge.png")),
+        ("flower-bush.png", include_bytes!("../assets/decor/flower-bush.png")),
         ("burnout.png", include_bytes!("../assets/decor/burnout.png")),
         ("snowed-in.png", include_bytes!("../assets/decor/snowed-in.png")),
         ("cat-nap.png", include_bytes!("../assets/decor/cat-nap.png")),
@@ -421,6 +451,7 @@ impl Theme {
         ) + &format!("title_italic={}\ntitle_underline={}\nlabel_bold={}\nlabel_italic={}\nlabel_underline={}\nheader_h={}\nheader_image={}\nheader_fit={}\nheader_opacity={}\n", b(self.title_italic), b(self.title_underline), b(self.label_bold), b(self.label_italic), b(self.label_underline), self.header_h, one_line(&self.header_image), self.header_fit, self.header_opacity)
             + &format!("top_image={}\ntop_flip={}\ntop_image_alt={}\ntop_height={}\ntop_over={}\ntop_mode={}\ntop_cap={}\ntop_cap_r={}\ntop_side={}\nkeep_hover={}\nkeep_buttons={}\nbuttons={}\n", one_line(&self.top_image), self.top_flip, one_line(&self.top_image_alt), self.top_height, self.top_over, self.top_mode, self.top_cap, self.top_cap_r, self.top_side, b(self.keep_hover), b(self.keep_buttons), b(self.buttons))
             + &frame_text(&self.frame)
+            + &format!("description={}\nbuttons_in={},{}\n", one_line(&self.description), self.buttons_in[0], self.buttons_in[1])
             + &format!("opac={}\n", self.opac.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","))
     }
 
@@ -434,6 +465,7 @@ impl Theme {
             match k.trim() {
                 "name" => t.name = v.to_string(),
                 "author" => t.author = v.to_string(),
+                "description" => t.description = v.chars().take(MAX_DESCRIPTION).collect(),
                 "body" => t.body = c(t.body),
                 "band" => t.band = c(t.band),
                 "rule" => t.rule = c(t.rule),
@@ -492,6 +524,11 @@ impl Theme {
                     t.frame.lap = [l[0], l[1]];
                 }
                 "frame_middle" => t.frame.middle = n() != 0,
+                "frame_bar" => t.frame.bar = n().clamp(0, 2000),
+                "buttons_in" => {
+                    let l = four(v, 300);
+                    t.buttons_in = [l[0], l[1]];
+                }
                 "keep_hover" => t.keep_hover = n() != 0,
                 "keep_buttons" => t.keep_buttons = n() != 0,
                 "buttons" => t.buttons = n() != 0,
@@ -516,7 +553,7 @@ fn frame_text(f: &Frame) -> String {
         return String::new();
     }
     let four = |v: [i32; 4]| v.map(|n| n.to_string()).join(",");
-    format!("frame_image={}\nframe_slice={}\nframe_out={}\nframe_size={}\nframe_fill={},{}\nframe_lap={},{}\nframe_middle={}\n", one_line(&f.image), four(f.slice), four(f.out), f.size, f.across as i32, f.down as i32, f.lap[0], f.lap[1], f.middle as i32)
+    format!("frame_image={}\nframe_slice={}\nframe_out={}\nframe_size={}\nframe_fill={},{}\nframe_lap={},{}\nframe_middle={}\nframe_bar={}\n", one_line(&f.image), four(f.slice), four(f.out), f.size, f.across as i32, f.down as i32, f.lap[0], f.lap[1], f.middle as i32, f.bar)
 }
 
 /// Four numbers with commas between them: left, top, right, bottom.
@@ -538,6 +575,8 @@ pub struct Border {
     /// For a drop-down at the top of the screen: 0 upside down, 1 as it is, 2 `alt` hanging below.
     pub flip: u8,
     pub alt: String,
+    /// The theme's title bar height, for a picture that takes its place.
+    header: i32,
 }
 
 impl Border {
@@ -552,6 +591,7 @@ impl Border {
 
     /// The border ready to draw at a display scaling, from its picture's pixels.
     pub fn art(&self, src: &Pic, dpi: i32, dropdown: bool) -> Option<Art> {
+        let bar = |art: Art, k: f32, low: bool| art.with_bar((self.frame.bar as f32 * k).round() as i32, self.header * dpi / 96, low);
         let art = if self.top_height > 0 {
             let k = (self.top_height * dpi / 96).max(1) as f32 / src.h.max(1) as f32;
             let back = |v: i32| ((v * dpi / 96) as f32 / k).round() as i32;
@@ -562,12 +602,13 @@ impl Border {
             if dropdown && self.flip == 2 && !self.alt.is_empty() {
                 // A border's own picture is drawn the way it hangs: the same cuts, top and bottom swapped.
                 let swap = |v: [i32; 4]| [v[0], v[3], v[2], v[1]];
-                return Art::new(src, &Frame { slice: swap(self.frame.slice), out: swap(self.frame.out), ..self.frame.clone() }, k);
+                return Some(bar(Art::new(src, &Frame { slice: swap(self.frame.slice), out: swap(self.frame.out), ..self.frame.clone() }, k)?, k, true));
             }
-            Art::new(src, &self.frame, k)?
+            bar(Art::new(src, &self.frame, k)?, k, false)
         };
         Some(match (dropdown, self.flip) {
             (true, 2) if !self.alt.is_empty() => art.at_bottom(),
+            (true, 1) if art.has_bar() => art.bar_below(),
             (true, 1) | (false, _) => art,
             _ => art.upside_down(),
         })
@@ -579,17 +620,27 @@ impl Border {
         self.frame.out.map(|v| v * size / 100 * dpi / 96)
     }
 
+    /// Does the picture take the title bar's place?
+    pub fn covers_bar(&self) -> bool {
+        self.top_height == 0 && self.frame.bar > 0
+    }
+
+    /// How tall the part of the picture is that takes the title bar's place (0: none does).
+    pub fn bar_height(&self, dpi: i32) -> i32 {
+        if self.covers_bar() { self.header * dpi / 96 } else { 0 }
+    }
+
     /// Something that differs whenever the art would.
     pub fn key(&self, dpi: i32, dropdown: bool) -> String {
         let f = &self.frame;
-        format!("{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{dropdown}|{dpi}", self.picture(dropdown), f.slice, f.out, f.size, f.across, f.down, f.lap, f.middle, self.top_height, self.flip)
+        format!("{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{dropdown}|{dpi}", self.picture(dropdown), f.slice, f.out, f.size, f.across, f.down, f.lap, f.middle, f.bar, self.header, self.top_height, self.flip)
     }
 }
 
 impl Theme {
     pub fn border(&self) -> Option<Border> {
         if !self.frame.image.is_empty() {
-            return Some(Border { frame: self.frame.clone(), top_height: 0, flip: self.top_flip, alt: self.top_image_alt.clone() });
+            return Some(Border { frame: self.frame.clone(), top_height: 0, flip: self.top_flip, alt: self.top_image_alt.clone(), header: self.header_h });
         }
         if self.top_image.is_empty() && self.top_image_alt.is_empty() {
             return None;
@@ -597,7 +648,7 @@ impl Theme {
         let ends = if self.top_mode >= 2 { (self.top_cap, if self.top_cap_r > 0 { self.top_cap_r } else { self.top_cap }) } else { (0, 0) };
         let across = if matches!(self.top_mode, 1 | 3) { Fill::Repeat } else { Fill::Stretch };
         let frame = Frame { image: self.top_image.clone(), slice: [ends.0, 0, ends.1, 0], out: [self.top_side, self.top_over.min(self.top_height), self.top_side, 0], across, ..Default::default() };
-        Some(Border { frame, top_height: self.top_height, flip: self.top_flip, alt: self.top_image_alt.clone() })
+        Some(Border { frame, top_height: self.top_height, flip: self.top_flip, alt: self.top_image_alt.clone(), header: self.header_h })
     }
 }
 
@@ -797,10 +848,46 @@ mod tests {
     #[test]
     fn everything_the_border_editor_sets_is_kept() {
         let mut t = Theme::blank("mine");
-        t.frame = Frame { image: "a.png".into(), slice: [11, 22, 33, 44], out: [1, 2, 3, 4], size: 55, across: Fill::Fit, down: Fill::Repeat, lap: [5, 6], middle: true };
+        t.frame = Frame { image: "a.png".into(), slice: [11, 22, 33, 44], out: [1, 2, 3, 4], size: 55, across: Fill::Fit, down: Fill::Repeat, lap: [5, 6], middle: true, bar: 7 };
         (t.top_flip, t.top_image_alt) = (2, "b.png".into());
+        (t.description, t.buttons_in) = ("A line about it, with = and #".into(), [8, 9]);
         let back = Theme::parse("mine", &t.to_text());
+        assert_eq!((&back.description, back.buttons_in), (&t.description, [8, 9]));
         assert_eq!((&back.frame, back.top_flip, &back.top_image_alt), (&t.frame, 2, &t.top_image_alt));
+    }
+
+    #[test]
+    fn a_top_can_be_the_title_bar() {
+        let mut t = Theme::blank("mine");
+        // 20 rows above the bound, 10 rows for the title bar and 2 rows that lie on the body; no other sides.
+        t.frame = Frame { image: "a.png".into(), slice: [10, 32, 10, 0], out: [2, 20, 2, 0], size: 100, bar: 10, ..Default::default() };
+        t.top_flip = 1;
+        let src = Pic { px: (0..1200).map(|i| 0xFF000000 | (i as u32 / 30)).collect(), w: 30, h: 40 };
+        let b = t.border().unwrap();
+        assert!(b.covers_bar());
+        for dpi in [96, 144] {
+            let bar = t.header_h * dpi / 96;
+            let art = b.art(&src, dpi, false).unwrap();
+            // Whatever the picture's scale, its rows are exactly the title bar's height, also on a narrow bound.
+            for (w, narrow) in [(200, false), (14, true)] {
+                let (p, _, oy) = art.whole(w, 100);
+                let row = |y: i32| p.px[((oy + y) * p.w + p.w / 2) as usize];
+                // (Made smaller, neighbouring rows run into each other a little.)
+                assert!(row(0) & 255 == 20 && (29..=29 + narrow as u32).contains(&(row(bar - 1) & 255)), "{dpi} {narrow}");
+                assert!((30..32).contains(&(row(bar) & 255)));
+                assert!(narrow || row(bar + 4) == 0);
+            }
+            // The title bar hidden: the picture stays where it was, so all of it but its last rows is above the body.
+            let bare = b.art(&src, dpi, false).unwrap().above_body();
+            assert_eq!(bare.whole(200, 100).2, art.whole(200, 100).2 + bar);
+            // A drop-down: only that part, right way up, at the bottom, and nothing above.
+            let low = b.art(&src, dpi, true).unwrap();
+            let (p, _, oy) = low.whole(200, 100);
+            let at = |y: i32| p.px[(y * p.w + p.w / 2) as usize];
+            assert_eq!((oy, p.h, at(100 - bar) & 255, at(99) & 255, at(100 - bar - 1)), (0, 100, 20, 29, 0));
+        }
+        t.frame.bar = 0;
+        assert!(!t.border().unwrap().covers_bar());
     }
 
     #[test]
@@ -927,7 +1014,11 @@ mod tests {
             for i in 0..4 {
                 assert!(f.out[i] <= f.slice[i], "{}: side {i} sticks out further than it is wide", t.id);
             }
-            // Room for the title: the art along the top may hang over the sides of the bar, not fill it.
+            // On a top that is the title bar, either the text's or the body's colour is used: one light, one dark.
+            if t.border().unwrap().covers_bar() {
+                assert!((lum(t.text) > 128.0) != (lum(t.body) > 128.0), "{}: text and body are both light or both dark", t.id);
+            }
+            assert!(t.buttons_in.iter().all(|v| (0..=50).contains(v)), "{}", t.id);
             assert!(t.border().unwrap().overhang(96).iter().all(|v| (0..=110).contains(v)), "{}", t.id);
         }
     }
@@ -935,6 +1026,8 @@ mod tests {
     #[test]
     fn every_built_in_skin_uses_the_default_title_font() {
         for t in Theme::builtins() {
+            // Two short lines at most under its name in the library.
+            assert!((10..=60).contains(&t.description.chars().count()), "{}: {}", t.id, t.description);
             assert_eq!(t.title_font, DEFAULT_TITLE_FONT, "{}", t.id);
             assert_eq!(t.title_size, 12, "{}", t.id);
             assert!(!t.title_bold, "{}", t.id);

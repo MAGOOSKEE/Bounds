@@ -1,4 +1,5 @@
 author=Bounds
+description=Cork in a wooden frame, pinned at the corners.
 radius=0
 shadow=0
 band_on_hover=0
@@ -25,3 +26,4 @@ frame_size=40
 frame_fill=2,2
 frame_lap=0,0
 frame_middle=1
+buttons_in=11,11

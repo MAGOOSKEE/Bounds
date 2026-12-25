@@ -36,7 +36,8 @@ export struct ColorSlot {
 }
 
 export struct ThemeCard {
-    // Where it is filed (0 Built-In, 1 Custom, 2 Imported) and its place in that group.
+    // Where it is filed (0 Built-In, 1 Decorative, 2 Custom, 3 Imported, 4 Favourites) and its place in that
+    // group. A favourite has a second card, filed under Favourites.
     cat: int,
     slot: int,
     id: string,
@@ -72,6 +73,15 @@ export struct ThemeCard {
     label-underline: bool,
     // At least one bound uses it now.
     in-use: bool,
+    // The line about it: its description, or where it comes from.
+    about: string,
+    favourite: bool,
+    // The name lies on a plate.
+    plate: bool,
+    tab: color,
+    // Its colour, and whether what is behind it fades into the picture.
+    ink: color,
+    soft: bool,
 }
 
 export struct TutorialStep {
@@ -685,6 +695,13 @@ component Divider inherits Rectangle {
 
 // ---- theme editor pieces ----
 
+component SoftShade inherits Rectangle {
+    // Behind words on a picture: one colour, fading out at the ends (and a little at the top and bottom).
+    in property <color> tone;
+    private property <brush> fade: @linear-gradient(90deg, root.tone.with-alpha(0) 0%, root.tone.with-alpha(0.7) 18%, root.tone.with-alpha(0.7) 82%, root.tone.with-alpha(0) 100%);
+    for k in 2: Rectangle { y: k * 2px; height: parent.height - k * 4px; background: root.fade; }
+}
+
 // A mock bound drawn from the theme being edited, over a colourful backdrop so transparency shows.
 component ThemePreview inherits Rectangle {
     in property <[ColorSlot]> c;
@@ -720,6 +737,17 @@ component ThemePreview inherits Rectangle {
     in property <float> room-t;
     in property <float> room-r;
     in property <float> room-b;
+    // How far in the buttons are, and whether the picture is the title bar.
+    in property <float> in-l;
+    in property <float> in-r;
+    in property <bool> covered;
+    // The name lies on a plate.
+    in property <bool> plate;
+    // On a picture: what the desktop makes of the colours there.
+    in property <bool> soft;
+    in property <color> ink;
+    in property <color> ink-dim;
+    in property <color> shade;
     // Shown as a drop-down at the top of the screen: its title bar is at the bottom.
     in property <bool> drop;
     height: 300px;
@@ -734,6 +762,7 @@ component ThemePreview inherits Rectangle {
     private property <color> dim: root.c.length > 4 ? root.c[4].value.with-alpha(root.c[4].opacity / 255) : #8a909b;
     private property <color> sel: root.c.length > 5 ? root.c[5].value.with-alpha(root.c[5].opacity / 255) : #1f3a63;
     private property <color> sel-edge: root.c.length > 6 ? root.c[6].value.with-alpha(root.c[6].opacity / 255) : #3b8cff;
+    private property <color> tab: root.c.length > 7 ? root.c[7].value.with-alpha(root.c[7].opacity / 255) : #2f3540;
     private property <color> o-col: root.c.length > 8 ? root.c[8].value.with-alpha(root.c[8].opacity / 255) : #2f343d;
     private property <float> body-op: root.c.length > 0 ? root.c[0].opacity / 255 : 1;
     private property <length> corner: (root.radius / 2) * 1px;
@@ -761,7 +790,7 @@ component ThemePreview inherits Rectangle {
                 opacity: root.image-opacity / 255.0;
             }
             Rectangle { y: sample.bar-y; height: root.header-h * 1px; background: root.band-hover ? transparent : root.band; }
-            Rectangle { y: root.drop ? sample.bar-y : root.header-h * 1px - 1px; height: 1px; background: root.rule; visible: !root.band-hover; }
+            Rectangle { y: root.drop ? sample.bar-y : root.header-h * 1px - 1px; height: 1px; background: root.rule; visible: !root.band-hover && !root.covered; }
             if root.has-header-image: Image {
                 y: sample.bar-y;
                 width: parent.width;
@@ -772,15 +801,24 @@ component ThemePreview inherits Rectangle {
             }
         }
         if root.has-top: Image { x: root.pic-x - root.bound-x; y: 10px - root.bound-y; width: 360px; height: 280px; source: root.top-image; image-fit: ImageFit.fill; }
-        Image { x: 8px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/menu.svg"); colorize: root.dim; }
-        Image { x: parent.width - 24px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/close.svg"); colorize: root.dim; }
-        Text {
+        // Buttons: as on the desktop, nearer the edges on a bound too narrow for them, over a backing on a picture.
+        private property <float> in-both: root.in-l + root.in-r;
+        private property <float> in-fit: self.in-both > 0 ? min(1, max(0, self.width / 1px - 120) / self.in-both) : 1;
+        if root.has-top && !root.soft: Rectangle { x: 4px + root.in-l * sample.in-fit * 1px; y: sample.bar-y + 4px; width: 22px; height: root.header-h * 1px - 8px; border-radius: 3px; background: root.band; }
+        if root.has-top && !root.soft: Rectangle { x: parent.width - 26px - root.in-r * sample.in-fit * 1px; y: sample.bar-y + 4px; width: 22px; height: root.header-h * 1px - 8px; border-radius: 3px; background: root.band; }
+        if root.soft: SoftShade { x: root.in-l * sample.in-fit * 1px; y: sample.bar-y; width: 30px; height: root.header-h * 1px; tone: root.shade; }
+        if root.soft: SoftShade { x: parent.width - 30px - root.in-r * sample.in-fit * 1px; y: sample.bar-y; width: 30px; height: root.header-h * 1px; tone: root.shade; }
+        if root.soft: SoftShade { x: (parent.width - self.width) / 2; y: sample.bar-y; width: min(title-text.preferred-width + 40px, parent.width - 68px - sample.in-both * sample.in-fit * 1px); height: root.header-h * 1px; tone: root.shade; }
+        if (root.covered || root.plate) && !root.soft: Rectangle { x: (parent.width - self.width) / 2; y: sample.bar-y + (root.header-h * 1px - 22px) / 2; width: min(title-text.preferred-width + 20px, parent.width - 68px - sample.in-both * sample.in-fit * 1px); height: 22px; border-radius: 4px; background: root.tab; }
+        Image { x: 7px + root.in-l * sample.in-fit * 1px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/menu.svg"); colorize: root.soft ? root.ink-dim : root.dim; }
+        Image { x: parent.width - 23px - root.in-r * sample.in-fit * 1px; y: sample.bar-y + (root.header-h * 1px - 16px) / 2; width: 16px; height: 16px; source: @image-url("../assets/icons/close.svg"); colorize: root.soft ? root.ink-dim : root.dim; }
+        title-text := Text {
             y: sample.bar-y;
             width: parent.width;
             height: root.header-h * 1px;
             text: root.title;
             font-italic: root.title-italic;
-            color: root.txt;
+            color: root.soft ? root.ink : root.txt;
             font-family: root.title-font == "" ? "Segoe UI" : root.title-font;
             font-size: root.title-size > 0 ? root.title-size * 1px * 1.333 : 13px;
             font-weight: root.title-bold ? 700 : 400;
@@ -1225,8 +1263,9 @@ component ThemeTile inherits Rectangle {
     in property <bool> active;
     callback clicked;
     callback edit;
+    callback star;
     accessible-role: button;
-    accessible-label: root.t.name + (root.t.in-use ? ", in use" : "") + (root.active ? ", selected" : "");
+    accessible-label: root.t.name + (root.t.in-use ? ", in use" : "") + (root.active ? ", selected" : "") + ". " + root.t.about;
     accessible-action-default => { root.clicked(); }
     // Sizes in the preview are 60% of the real ones.
     private property <length> pic-x: (root.width - 24px - 211px) / 2;
@@ -1241,7 +1280,7 @@ component ThemeTile inherits Rectangle {
         x: 12px;
         y: 12px;
         width: parent.width - 24px;
-        height: parent.height - 62px;
+        height: parent.height - 78px;
         border-radius: 8px;
         clip: true;
         background: @linear-gradient(160deg, #0d1b3d 0%, #173a7a 60%, #3d6fd1 100%);
@@ -1258,6 +1297,8 @@ component ThemeTile inherits Rectangle {
             Rectangle { y: 0px; height: root.head; background: root.t.band; }
             // The part of the border that lies on the bound, under the title and icons.
             if root.t.has-top: Image { x: root.pic-x - root.bound-x; y: 8px - root.bound-y; width: 211px; height: 132px; source: root.t.top; image-fit: fill; }
+            if root.t.soft: SoftShade { x: (parent.width - self.width) / 2; y: 0px; width: 84px; height: root.head; tone: root.t.tab; }
+            if root.t.plate && !root.t.soft: Rectangle { x: (parent.width - self.width) / 2; y: 1px; width: 64px; height: root.head - 2px; border-radius: 3px; background: root.t.tab; }
             StyledLabel {
                 y: 0px;
                 width: parent.width;
@@ -1268,7 +1309,7 @@ component ThemeTile inherits Rectangle {
                 bold: root.t.title-bold;
                 italic: root.t.title-italic;
                 underline: root.t.title-underline;
-                ink: root.t.text;
+                ink: root.t.ink;
             }
             for name[k] in ["Documents", "Photos", "Games"]: Rectangle {
                 x: 6px + k * ((parent.width - 12px) / 3);
@@ -1296,16 +1337,44 @@ component ThemeTile inherits Rectangle {
     // (Beside the name, where it covers none of the preview.)
     if root.t.in-use: Rectangle {
         x: parent.width - self.width - 12px;
-        y: parent.height - 45px;
+        y: parent.height - 61px;
         width: 54px;
         height: 20px;
         border-radius: 10px;
         background: Theme.accent;
         Text { text: "In use"; color: Theme.accent-ink; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
     }
-    Text { x: 14px; y: parent.height - 44px; width: parent.width - (root.t.in-use ? 88px : 28px); text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-    Text { x: 14px; y: parent.height - 24px; width: parent.width - 28px; text: root.t.builtin ? "Built in" : (root.t.cat == 3 ? "Imported" : (root.t.author == "" ? "Yours" : root.t.author)); color: Theme.dim; font-size: 11px; overflow: elide; }
+    Text { x: 14px; y: parent.height - 60px; width: parent.width - (root.t.in-use ? 88px : 28px); text: root.t.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+    Text { x: 14px; y: parent.height - 40px; width: parent.width - 28px; height: 32px; text: root.t.about; color: Theme.dim; font-size: 11px; wrap: word-wrap; overflow: elide; }
     area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } double-clicked => { root.edit(); } }
+    // The star: always there on a favourite, on the others while the pointer is over the card (or it is selected).
+    Rectangle {
+        x: parent.width - self.width - 18px;
+        y: parent.height - 100px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        visible: root.t.favourite || root.active || area.has-hover || star-area.has-hover;
+        background: star-area.has-hover ? #0a0c10e6 : #0a0c10a6;
+        accessible-role: checkbox;
+        accessible-label: "Favourite: " + root.t.name;
+        accessible-checkable: true;
+        accessible-checked: root.t.favourite;
+        accessible-action-default => { root.star(); }
+        Path {
+            x: 6px;
+            y: 6px;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M 12 2.6 L 14.9 8.6 L 21.5 9.5 L 16.7 14.1 L 17.9 20.7 L 12 17.5 L 6.1 20.7 L 7.3 14.1 L 2.5 9.5 L 9.1 8.6 Z";
+            fill: root.t.favourite ? Theme.accent : transparent;
+            stroke: root.t.favourite ? Theme.accent : #ffffff;
+            stroke-width: 1.5px;
+        }
+        star-area := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.star(); } }
+    }
 }
 
 export component SettingsWindow inherits Window {
@@ -1375,6 +1444,7 @@ export component SettingsWindow inherits Window {
     in property <[Person]> contributors;
     callback credits-shown();
     callback theme-select(string);
+    callback theme-star(string);
     callback theme-new();
     callback theme-duplicate();
     callback theme-save();
@@ -1411,21 +1481,24 @@ export component SettingsWindow inherits Window {
     in property <string> toast;
     // Themes
     in property <[ThemeCard]> themes;
-    in property <[int]> cat-counts: [0, 0, 0, 0];
+    in property <[int]> cat-counts: [0, 0, 0, 0, 0];
+    in-out property <length> library-y;
     // Which theme groups are open (the dropdowns on the Personalization page).
     in-out property <bool> open0: true;
     in-out property <bool> open1: true;
     in-out property <bool> open2: true;
     in-out property <bool> open3: true;
-    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : (c == 2 ? root.open2 : root.open3)); }
-    pure function cat-h(c: int) -> length {
-        return 44px + (root.cat-open(c) ? (root.cat-counts[c] == 0 ? 36px : ceil(root.cat-counts[c] / 3) * 222px) : 0px);
+    in-out property <bool> open4: true;
+    pure function cat-open(c: int) -> bool { return c == 0 ? root.open0 : (c == 1 ? root.open1 : (c == 2 ? root.open2 : (c == 3 ? root.open3 : root.open4))); }
+    public pure function cat-h(c: int) -> length {
+        return 44px + (root.cat-open(c) ? (root.cat-counts[c] == 0 ? 36px : ceil(root.cat-counts[c] / 3) * 238px) : 0px);
     }
+    // Favourites (4) come first, then the others in order.
     pure function cat-y(c: int) -> length {
-        return 28px + (c > 0 ? root.cat-h(0) : 0px) + (c > 1 ? root.cat-h(1) : 0px) + (c > 2 ? root.cat-h(2) : 0px);
+        return 12px + (c < 4 ? root.cat-h(4) : 0px) + (c > 0 && c < 4 ? root.cat-h(0) : 0px) + (c > 1 && c < 4 ? root.cat-h(1) : 0px) + (c > 2 && c < 4 ? root.cat-h(2) : 0px);
     }
     function toggle-cat(c: int) {
-        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else if (c == 2) { root.open2 = !root.open2; } else { root.open3 = !root.open3; }
+        if (c == 0) { root.open0 = !root.open0; } else if (c == 1) { root.open1 = !root.open1; } else if (c == 2) { root.open2 = !root.open2; } else if (c == 3) { root.open3 = !root.open3; } else { root.open4 = !root.open4; }
     }
     in property <[string]> theme-names;
     in property <[string]> font-results;
@@ -1435,6 +1508,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> edit-builtin;
     in-out property <string> edit-name;
     in-out property <string> edit-author;
+    in-out property <string> edit-description;
     in-out property <[ColorSlot]> edit-colors;
     in-out property <float> edit-alpha: 228;
     in-out property <float> edit-radius: 12;
@@ -1470,6 +1544,11 @@ export component SettingsWindow inherits Window {
     in property <image> edit-top-preview;
     in property <bool> edit-top-has;
     in property <float> edit-room-l;
+    in-out property <bool> edit-soft;
+    in-out property <color> edit-bar-tone;
+    in property <color> edit-ink;
+    in property <color> edit-ink-dim;
+    in property <color> edit-shade;
     in property <float> edit-room-t;
     in property <float> edit-room-r;
     in property <float> edit-room-b;
@@ -1494,6 +1573,11 @@ export component SettingsWindow inherits Window {
     in-out property <float> edit-lap-across;
     in-out property <float> edit-lap-down;
     in-out property <bool> edit-frame-middle;
+    // Rows of the picture that take the title bar's place.
+    in-out property <float> edit-frame-bar;
+    // How far in the title bar's buttons stay.
+    in-out property <float> edit-in-l;
+    in-out property <float> edit-in-r;
     // The editor's sample bound: 0 as big as fits, 1 small, 2 tall, 3 rolled up, 4 a drop-down.
     in-out property <int> edit-shape;
     in-out property <float> edit-top-height: 64;
@@ -2290,7 +2374,8 @@ export component SettingsWindow inherits Window {
                 height: parent.height - 114px;
                 content-width: self.width;
                 content-height: root.cat-y(3) + root.cat-h(3) + 8px;
-                for name[c] in ["Built-In", "Decorative", "Custom", "Imported"]: Rectangle {
+                content-y <=> root.library-y;
+                for name[c] in ["Built-In", "Decorative", "Custom", "Imported", "Favourites"]: Rectangle {
                     x: 0px;
                     y: root.cat-y(c);
                     width: parent.width - 32px;
@@ -2319,7 +2404,7 @@ export component SettingsWindow inherits Window {
                     }
                     cat-head := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-cat(c); } }
                 }
-                for msg[c] in ["", "", "Themes you make (New theme, the Simple Theme Editor, Save as new) are kept here.", "Themes you bring in with Import are kept here."]: Text {
+                for msg[c] in ["", "", "Themes you make (New theme, the Simple Theme Editor, Save as new) are kept here.", "Themes you bring in with Import are kept here.", "Press the star on a theme to have it here as well."]: Text {
                     x: 32px;
                     y: root.cat-y(c) + 40px;
                     width: parent.width - 64px;
@@ -2333,13 +2418,14 @@ export component SettingsWindow inherits Window {
                 for t[i] in root.themes: ThemeTile {
                     visible: root.cat-open(t.cat);
                     x: mod(t.slot, 3) * ((parent.width - 32px) / 3);
-                    y: root.cat-y(t.cat) + 44px + floor(t.slot / 3) * 222px;
+                    y: root.cat-y(t.cat) + 44px + floor(t.slot / 3) * 238px;
                     width: (parent.width - 32px) / 3 - 12px;
-                    height: 210px;
+                    height: 226px;
                     t: t;
                     active: root.edit-id == t.id;
                     clicked => { root.theme-select(t.id); }
                     edit => { root.theme-select(t.id); root.page = 7; }
+                    star => { root.theme-star(t.id); }
                 }
             }
         }
@@ -2402,6 +2488,14 @@ export component SettingsWindow inherits Window {
                     room-t: root.edit-room-t;
                     room-r: root.edit-room-r;
                     room-b: root.edit-room-b;
+                    in-l: root.edit-in-l;
+                    in-r: root.edit-in-r;
+                    covered: root.edit-deco == 2 && root.edit-frame-bar > 0.5;
+                    plate: root.edit-keep-hover;
+                    soft: root.edit-soft;
+                    ink: root.edit-ink;
+                    ink-dim: root.edit-ink-dim;
+                    shade: root.edit-shade;
                 }
                 Card {
                     height: 84px;
@@ -2566,6 +2660,14 @@ export component SettingsWindow inherits Window {
                     room-t: root.edit-room-t;
                     room-r: root.edit-room-r;
                     room-b: root.edit-room-b;
+                    in-l: root.edit-in-l;
+                    in-r: root.edit-in-r;
+                    covered: root.edit-deco == 2 && root.edit-frame-bar > 0.5;
+                    plate: root.edit-keep-hover;
+                    soft: root.edit-soft;
+                    ink: root.edit-ink;
+                    ink-dim: root.edit-ink-dim;
+                    shade: root.edit-shade;
                     drop: root.edit-shape == 4;
                 }
                 HorizontalLayout {
@@ -2575,10 +2677,11 @@ export component SettingsWindow inherits Window {
                     for name[i] in ["Large", "Small", "Tall", "Rolled up", "Drop-down"]: Chip { text: name; active: root.edit-shape == i; clicked => { root.edit-shape = i; root.theme-edited(); } }
                 }
                 Card {
-                    height: 128px;
-                    Caption { x: 16px; y: 12px; text: "Name and author"; }
+                    height: 172px;
+                    Caption { x: 16px; y: 12px; text: "Name, author and description"; }
                     LineEdit { x: 16px; y: 34px; width: parent.width - 32px; height: 36px; text <=> root.edit-name; placeholder-text: "Theme name"; edited(t) => { root.theme-edited(); } }
                     LineEdit { x: 16px; y: 78px; width: parent.width - 32px; height: 36px; text <=> root.edit-author; placeholder-text: "Author (optional)"; edited(t) => { root.theme-edited(); } }
+                    LineEdit { x: 16px; y: 122px; width: parent.width - 32px; height: 36px; text <=> root.edit-description; placeholder-text: "Description (optional)"; edited(t) => { root.theme-edited(); } }
                 }
             }
             ScrollView {
@@ -2619,6 +2722,8 @@ export component SettingsWindow inherits Window {
                             ToggleRow { label: "Keep the title hover look on"; hint: "The title bar and a backing behind the title always show, so it reads over pictures."; checked <=> root.edit-keep-hover; toggled(v) => { root.theme-edited(); } }
                             ToggleRow { label: "Show the menu and close buttons"; hint: "Off hides them completely; right-click the title bar for the menu."; checked <=> root.edit-buttons; toggled(v) => { root.theme-edited(); } }
                             ToggleRow { label: "Keep the menu and close buttons showing"; hint: "Always show them, with a backing, instead of only under the pointer."; checked <=> root.edit-keep-buttons; toggled(v) => { root.theme-edited(); } }
+                            SliderRow { label: "Menu button in from the left"; minimum: 0; maximum: 80; value <=> root.edit-in-l; edited => { root.theme-edited(); } }
+                            SliderRow { label: "Close button in from the right"; minimum: 0; maximum: 80; value <=> root.edit-in-r; edited => { root.theme-edited(); } }
                             ToggleRow { label: "Title bar only on hover"; hint: "The bar fades in when the pointer is over the bound."; checked <=> root.edit-band-hover; toggled(v) => { root.theme-edited(); } }
                             ToggleRow { label: "Edge outline"; hint: "A line around the bound, in the Outline colour."; checked <=> root.edit-outline; toggled(v) => { root.theme-edited(); } }
                             SliderRow { label: "Outline width"; minimum: 1; maximum: 8; value <=> root.edit-outline-w; edited => { root.theme-edited(); } }
@@ -2806,6 +2911,8 @@ export component SettingsWindow inherits Window {
                             if root.edit-pic-w > 0: SliderRow { label: "Soft join, across"; minimum: 0; maximum: 80; value <=> root.edit-lap-across; edited => { root.theme-edited(); } }
                             if root.edit-pic-w > 0: SliderRow { label: "Soft join, down"; minimum: 0; maximum: 80; value <=> root.edit-lap-down; edited => { root.theme-edited(); } }
                             if root.edit-pic-w > 0: Text { text: "Slides the edges this far under the corners. Draw the corners fading out over the same distance and the join disappears."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
+                            if root.edit-pic-w > 0: SliderRow { label: "Title bar rows"; minimum: 0; maximum: max(1, root.edit-cut-t - root.edit-out-t); value <=> root.edit-frame-bar; edited => { root.theme-edited(); } }
+                            if root.edit-pic-w > 0: Text { text: "This many rows of the picture, from the bound's top edge down, become the title bar. A soft shade of the picture keeps the name readable. 0 leaves the title bar plain."; color: Theme.dim; font-size: 11px; wrap: word-wrap; }
                             if root.edit-pic-w > 0: HorizontalLayout {
                                 height: 30px;
                                 padding-top: 6px;

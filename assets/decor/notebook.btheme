@@ -1,4 +1,5 @@
 author=Bounds
+description=A ring-bound notepad.
 radius=0
 shadow=0
 band_on_hover=0

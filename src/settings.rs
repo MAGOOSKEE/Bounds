@@ -46,11 +46,28 @@ pub struct Settings {
     pub resolution_scale: u32,
     /// Which bound each kind of new desktop item goes into (see `sort`); empty: they stay loose.
     pub sort_rules: String,
+    /// The ids of the favourite themes, with commas between them.
+    pub favourites: String,
+}
+
+impl Settings {
+    pub fn is_favourite(&self, id: &str) -> bool {
+        !id.is_empty() && self.favourites.split(',').any(|f| f == id)
+    }
+
+    /// Make a theme a favourite, or no longer one.
+    pub fn set_favourite(&mut self, id: &str, on: bool) {
+        let mut ids: Vec<&str> = self.favourites.split(',').filter(|f| !f.is_empty() && *f != id).collect();
+        if on && !id.is_empty() && !id.contains([',', '\n', '\r']) {
+            ids.push(id);
+        }
+        self.favourites = ids.join(",");
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0, sort_rules: String::new() }
+        Settings { create_buttons: 1, autosave: true, max_autosaves: 14, auto_update: true, update_repo: String::new(), snap: true, reveal_hover: true, dblclick_hide: true, intro_shown: false, roll_ms: 400, diagnostics: false, hide_mode: 0, dblclick_roll: true, tab_hover: false, snap_cells: true, welcomed: false, seen_version: String::new(), native_icons: false, tab_style: 3, titlebar: 0, first_snapshot: false, menu_mode: 0, resolution_scale: 0, sort_rules: String::new(), favourites: String::new() }
     }
 }
 
@@ -95,6 +112,7 @@ pub fn load() -> Settings {
             "titlebar" => s.titlebar = v.parse::<u32>().unwrap_or(0).min(2),
             "menu_mode" => s.menu_mode = v.parse::<u32>().unwrap_or(0).min(2),
             "sort_rules" => s.sort_rules = v.to_string(),
+            "favourites" => s.favourites = v.to_string(),
             "resolution_scale" => s.resolution_scale = v.parse::<u32>().unwrap_or(0).min(1),
             _ => {}
         }
@@ -104,22 +122,23 @@ pub fn load() -> Settings {
 
 pub fn save(s: &Settings) {
     let t = format!(
-        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\n",
-        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules
+        "create_buttons={}\nautosave={}\nmax_autosaves={}\nauto_update={}\nupdate_repo={}\nsnap={}\nreveal_hover={}\ndblclick_hide={}\nintro_shown={}\nroll_ms={}\ndiagnostics={}\nhide_mode={}\ndblclick_roll={}\ntab_hover={}\nsnap_cells={}\nwelcomed={}\nseen_version={}\nnative_icons={}\ntab_style={}\ntitlebar={}\nfirst_snapshot={}\nmenu_mode={}\nresolution_scale={}\nsort_rules={}\nfavourites={}\n",
+        s.create_buttons, s.autosave as i32, s.max_autosaves, s.auto_update as i32, s.update_repo, s.snap as i32, s.reveal_hover as i32, s.dblclick_hide as i32, s.intro_shown as i32, s.roll_ms, s.diagnostics as i32, s.hide_mode, s.dblclick_roll as i32, s.tab_hover as i32, s.snap_cells as i32, s.welcomed as i32, s.seen_version, s.native_icons as i32, s.tab_style, s.titlebar, s.first_snapshot as i32, s.menu_mode, s.resolution_scale, s.sort_rules, s.favourites
     );
     let _ = std::fs::write(path(), t);
 }
 
-/// Load, change and save in one go.
 /// Every setting back to its usual value. What only records what has already happened (the
-/// welcome and tutorial shown, the version last seen, the first snapshot taken) is kept.
+/// welcome and tutorial shown, the version last seen, the first snapshot taken) is kept, and so are the
+/// favourite themes: they belong to the themes.
 pub fn reset() -> Settings {
     let old = load();
-    let s = Settings { intro_shown: old.intro_shown, welcomed: old.welcomed, seen_version: old.seen_version, first_snapshot: old.first_snapshot, ..Settings::default() };
+    let s = Settings { intro_shown: old.intro_shown, welcomed: old.welcomed, seen_version: old.seen_version, first_snapshot: old.first_snapshot, favourites: old.favourites, ..Settings::default() };
     save(&s);
     s
 }
 
+/// Load, change and save in one go.
 pub fn update(f: impl FnOnce(&mut Settings)) -> Settings {
     let mut s = load();
     f(&mut s);
@@ -130,6 +149,16 @@ pub fn update(f: impl FnOnce(&mut Settings)) -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn favourites_are_kept_once_each_and_in_order() {
+        let mut s = Settings::default();
+        for (id, on) in [("dark", true), ("castle", true), ("dark", true), ("hedge", true), ("castle", false), ("a,b", true), ("", true)] {
+            s.set_favourite(id, on);
+        }
+        assert_eq!(s.favourites, "dark,hedge");
+        assert!(s.is_favourite("hedge") && !s.is_favourite("castle") && !s.is_favourite("dar"));
+    }
 
     #[test]
     fn defaults_are_sensible() {

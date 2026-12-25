@@ -173,6 +173,15 @@ fn pixels(path: &str) -> Option<Pic> {
 struct Framed {
     image: slint::Image,
     room: [f32; 4],
+    /// The picture's average colour where it is the title bar.
+    bar: Option<u32>,
+}
+
+/// The colours of the name, of the buttons and of what is behind the name in a preview: as the desktop has them.
+fn title_colours(bar: Option<u32>, text: u32, dim: u32, body: u32, tab: u32) -> [slint::Color; 3] {
+    let Some(on) = bar else { return [text, dim, tab].map(to_color) };
+    let (ink, quiet, _) = bounds_core::frame::words_on(on, text, dim, body);
+    [ink, quiet, bounds_core::frame::shade_of(on, ink)].map(to_color)
 }
 
 /// The bound a preview shows its border round.
@@ -226,7 +235,13 @@ fn framed(border: &Border, sample: Sample, w: i32, h: i32, zoom: f32, scale: f32
         for (o, p) in buf.make_mut_slice().iter_mut().zip(&all.px) {
             *o = slint::Rgba8Pixel { r: (p >> 16) as u8, g: (p >> 8) as u8, b: *p as u8, a: (p >> 24) as u8 };
         }
-        Some(Framed { image: slint::Image::from_rgba8_premultiplied(buf), room })
+        let tall = border.bar_height(dpi).min(bh);
+        let bar = (tall > 0).then(|| {
+            let y0 = y + t + if sample.dropdown { bh - tall } else { 0 };
+            let across = x + l + bw / 5..x + l + bw * 4 / 5;
+            bounds_core::frame::average((y0..y0 + tall).flat_map(|r| across.clone().map(move |c| (r * full_w + c) as usize)).filter_map(|i| all.px.get(i).copied()))
+        });
+        Some(Framed { image: slint::Image::from_rgba8_premultiplied(buf), room, bar })
     };
     let done = make();
     DONE.with(|m| {
@@ -337,8 +352,31 @@ fn themes_in_use() -> std::collections::HashSet<String> {
     model::load().into_iter().map(|b| b.theme).collect()
 }
 
+/// Where a favourite's second card is filed: the group at the top of the library.
+const FAVOURITES: i32 = theme::CATEGORIES as i32;
+
+/// The line under a theme's name: its own description, or else where it comes from.
+fn theme_about(t: &Theme) -> String {
+    match () {
+        _ if !t.description.is_empty() => t.description.clone(),
+        _ if t.builtin => "Built in".into(),
+        _ if theme::category(t) == 3 => "Imported".into(),
+        _ if t.author.is_empty() => "Yours".into(),
+        _ => t.author.clone(),
+    }
+}
+
 fn theme_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
+    let mut cards = own_cards(all, scale);
+    let top: Vec<ThemeCard> = cards.iter().filter(|c| c.favourite).enumerate().map(|(i, c)| ThemeCard { cat: FAVOURITES, slot: i as i32, ..c.clone() }).collect();
+    cards.extend(top);
+    cards
+}
+
+/// Every theme's card in its own group.
+fn own_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
     let used = themes_in_use();
+    let st = settings::load();
     let mut seen = [0i32; theme::CATEGORIES];
     all.iter()
         .map(|t| {
@@ -349,7 +387,8 @@ fn theme_cards(all: &[Theme], scale: f32) -> Vec<ThemeCard> {
         })
         .map(|(t, cat, slot)| (t, cat, slot, t.border().and_then(|b| framed(&b, Sample::default(), 211, 132, 0.6, scale))))
         .map(|(t, cat, slot, top)| (t, cat, slot, top.as_ref().map(|f| f.room).unwrap_or_default(), top))
-        .map(|(t, cat, slot, room, top)| ThemeCard { cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), has_top: top.is_some(), top: top.map(|f| f.image).unwrap_or_default(), room_l: room[0], room_t: room[1], room_r: room[2], room_b: room[3], title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id) })
+        .map(|(t, cat, slot, room, top)| (t, cat, slot, room, title_colours(top.as_ref().and_then(|f| f.bar), t.text, t.dim, t.body, t.tab), top))
+        .map(|(t, cat, slot, room, [ink, _, shade], top)| ThemeCard { soft: top.as_ref().is_some_and(|f| f.bar.is_some()), ink, cat, slot, id: t.id.clone().into(), name: t.name.clone().into(), author: t.author.clone().into(), builtin: t.builtin, body: to_color(t.body), band: to_color(t.band), text: to_color(t.text), sel: to_color(t.sel), radius: t.radius, gradient: t.gradient, body2: to_color(t.body2), header: t.header_h, dim: to_color(t.dim), detail: theme_detail(t).into(), has_top: top.is_some(), top: top.map(|f| f.image).unwrap_or_default(), room_l: room[0], room_t: room[1], room_r: room[2], room_b: room[3], title_font: t.title_font.clone().into(), title_size: t.title_size, title_bold: t.title_bold, title_italic: t.title_italic, title_underline: t.title_underline, label_font: t.label_font.clone().into(), label_size: t.label_size, label_bold: t.label_bold, label_italic: t.label_italic, label_underline: t.label_underline, in_use: used.contains(&t.id), about: theme_about(t).into(), favourite: st.is_favourite(&t.id), plate: t.keep_hover || t.border().is_some_and(|b| b.covers_bar()), tab: shade })
         .collect()
 }
 
@@ -388,6 +427,9 @@ fn theme_to_ui(ui: &SettingsWindow, t: &Theme, _fonts: &[String]) {
     ui.set_edit_builtin(t.builtin);
     ui.set_edit_name(t.name.clone().into());
     ui.set_edit_author(t.author.clone().into());
+    ui.set_edit_description(t.description.clone().into());
+    ui.set_edit_in_l(t.buttons_in[0] as f32);
+    ui.set_edit_in_r(t.buttons_in[1] as f32);
     ui.set_edit_colors(ModelRc::from(Rc::new(VecModel::from(color_slots(t)))));
     ui.set_edit_alpha(t.alpha as f32);
     ui.set_edit_radius(t.radius as f32);
@@ -452,6 +494,7 @@ fn frame_to_ui(ui: &SettingsWindow, f: &Frame) {
     ui.set_edit_lap_across(f.lap[0] as f32);
     ui.set_edit_lap_down(f.lap[1] as f32);
     ui.set_edit_frame_middle(f.middle);
+    ui.set_edit_frame_bar(f.bar as f32);
 }
 
 /// The border as the editor's controls stand (none without a picture).
@@ -469,6 +512,7 @@ fn frame_from_ui(ui: &SettingsWindow) -> Frame {
         down: Fill::from_number(ui.get_edit_fill_down()),
         lap: [ui.get_edit_lap_across(), ui.get_edit_lap_down()].map(|v| v.round().max(0.0) as i32),
         middle: ui.get_edit_frame_middle(),
+        bar: ui.get_edit_frame_bar().round().max(0.0) as i32,
     }
 }
 
@@ -522,6 +566,7 @@ fn sample_of(shape: i32, header_h: i32) -> Sample {
 /// Lay the border out round the editor's sample bound, exactly as the desktop draws it.
 fn load_top_preview(ui: &SettingsWindow) {
     let mut t = Theme::blank("");
+    t.header_h = ui.get_edit_header_h().round().clamp(16.0, 90.0) as i32;
     border_from_ui(ui, &mut t);
     let sample = sample_of(ui.get_edit_shape(), ui.get_edit_header_h().round() as i32);
     let art = t.border().filter(|b| !b.picture(sample.dropdown).is_empty()).and_then(|b| framed(&b, sample, 360, 280, 1.0, ui.window().scale_factor()));
@@ -536,9 +581,23 @@ fn load_top_preview(ui: &SettingsWindow) {
     ui.set_edit_room_r(room[2]);
     ui.set_edit_room_b(room[3]);
     ui.set_edit_top_has(art.is_some());
+    let bar = art.as_ref().and_then(|f| f.bar);
+    ui.set_edit_soft(bar.is_some());
+    ui.set_edit_bar_tone(to_color(bar.unwrap_or(0)));
+    title_colours_to_ui(ui);
     if let Some(f) = art {
         ui.set_edit_top_preview(f.image);
     }
+}
+
+/// The preview's title bar colours, from the editor's colours and the picture that is there.
+fn title_colours_to_ui(ui: &SettingsWindow) {
+    let slots = ui.get_edit_colors();
+    let c = |i: usize| slots.row_data(i).map(|s| from_color(s.value)).unwrap_or(0);
+    let [ink, dim, shade] = title_colours(ui.get_edit_soft().then(|| from_color(ui.get_edit_bar_tone())), c(3), c(4), c(0), c(7));
+    ui.set_edit_ink(ink);
+    ui.set_edit_ink_dim(dim);
+    ui.set_edit_shade(shade);
 }
 
 fn load_header_preview(ui: &SettingsWindow) {
@@ -571,6 +630,8 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
         t.name = "Untitled theme".into();
     }
     t.author = ui.get_edit_author().trim().to_string();
+    t.description = ui.get_edit_description().trim().chars().take(theme::MAX_DESCRIPTION).collect();
+    t.buttons_in = [ui.get_edit_in_l(), ui.get_edit_in_r()].map(|v| v.round().clamp(0.0, 80.0) as i32);
     let slots = ui.get_edit_colors();
     for i in 0..SLOTS.len() {
         if let Some(s) = slots.row_data(i) {
@@ -1188,9 +1249,11 @@ fn main() {
                 if let Some(u) = weak.upgrade() {
                     let all = theme::load_all();
                     u.set_themes(ModelRc::from(Rc::new(VecModel::from(theme_cards(&all, u.window().scale_factor())))));
-                    let mut counts = [0i32; theme::CATEGORIES];
+                    let st = settings::load();
+                    let mut counts = [0i32; theme::CATEGORIES + 1];
                     for t in &all {
                         counts[theme::category(t)] += 1;
+                        counts[FAVOURITES as usize] += i32::from(st.is_favourite(&t.id));
                     }
                     u.set_cat_counts(ModelRc::from(Rc::new(VecModel::from(counts.to_vec()))));
                     u.set_theme_names(ModelRc::from(Rc::new(VecModel::from(all.iter().map(|t| SharedString::from(t.name.as_str())).collect::<Vec<_>>()))));
@@ -1198,12 +1261,14 @@ fn main() {
             }
         };
         refresh_library();
-        // The "In use" marks follow what the bounds really use (also when a theme is picked on the desktop).
+        // The "In use" marks follow what the bounds really use, and the stars what is a favourite (also when a theme
+        // is picked or starred on the desktop).
         {
-            let (refresh, last) = (refresh_library.clone(), Rc::new(RefCell::new(themes_in_use())));
+            let marks = || (themes_in_use(), settings::load().favourites);
+            let (refresh, last) = (refresh_library.clone(), Rc::new(RefCell::new(marks())));
             let timer = slint::Timer::default();
             timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1200), move || {
-                let now = themes_in_use();
+                let now = marks();
                 if now != *last.borrow() {
                     *last.borrow_mut() = now;
                     refresh();
@@ -1224,6 +1289,21 @@ fn main() {
             })
         };
         { let select = select.clone(); ui.on_theme_select(move |id| select(&id)); }
+        {
+            let (weak, refresh) = (ui.as_weak(), refresh_library.clone());
+            ui.on_theme_star(move |id| {
+                let Some(u) = weak.upgrade() else { return };
+                let rows = |u: &SettingsWindow| if u.get_open4() { (u.get_cat_counts().row_data(FAVOURITES as usize).unwrap_or(0) + 2) / 3 } else { 0 };
+                let before = u.invoke_cat_h(FAVOURITES);
+                let had = rows(&u);
+                settings::update(|s| s.set_favourite(&id, !s.is_favourite(&id)));
+                refresh();
+                // The favourites above grow or shrink by a row: the themes below stay under the pointer.
+                if rows(&u) != had && u.get_library_y() < -before {
+                    u.set_library_y(u.get_library_y() - (u.invoke_cat_h(FAVOURITES) - before));
+                }
+            });
+        }
         {
             let (weak, current, fonts, toast) = (ui.as_weak(), current.clone(), fonts.clone(), toast.clone());
             ui.on_theme_new(move || {
@@ -1318,6 +1398,7 @@ fn main() {
                     return;
                 }
                 theme::delete_user(&cur.id);
+                settings::update(|s| s.set_favourite(&cur.id, false));
                 refresh();
                 let first = Theme::builtins().remove(0);
                 theme_to_ui(&u, &first, &fonts);
@@ -1477,6 +1558,7 @@ fn main() {
                         slot.hex = hex_of(from_color(c)).into();
                         m.set_row_data(i as usize, slot);
                     }
+                    title_colours_to_ui(&u);
                 }
             });
         }
@@ -1494,6 +1576,7 @@ fn main() {
                         }
                         m.set_row_data(i as usize, slot);
                     }
+                    title_colours_to_ui(&u);
                 }
             });
         }
@@ -1591,6 +1674,14 @@ fn main() {
             let (weak, current, fonts, refresh, toast) = (ui.as_weak(), current.clone(), fonts.clone(), refresh_library.clone(), toast.clone());
             ui.on_reset_themes(move || {
                 let n = theme::reset_user_themes();
+                let left: Vec<String> = theme::load_all().into_iter().map(|t| t.id).collect();
+                settings::update(|s| {
+                    for id in s.favourites.split(',').map(str::to_string).collect::<Vec<_>>() {
+                        if !left.contains(&id) {
+                            s.set_favourite(&id, false);
+                        }
+                    }
+                });
                 refresh();
                 if let Some(u) = weak.upgrade() {
                     let first = Theme::builtins().remove(0);

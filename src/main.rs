@@ -124,6 +124,9 @@ struct Style {
     header_fit: u8,
     header_opacity: u8,
     border: Option<theme::Border>,
+    /// A picture lies over the whole title bar.
+    covered: bool,
+    buttons_in: [i32; 2],
     keep_hover: bool,
     keep_buttons: bool,
     buttons: bool,
@@ -168,6 +171,8 @@ fn style_from(t: &Theme) -> Style {
         header_fit: t.header_fit,
         header_opacity: t.header_opacity,
         border: t.border(),
+        covered: t.border().is_some_and(|b| b.covers_bar()),
+        buttons_in: t.buttons_in,
         keep_hover: t.keep_hover,
         keep_buttons: t.keep_buttons,
         buttons: t.buttons,
@@ -487,7 +492,10 @@ thread_local! {
 /// The colour of the segmented tab control's body: the bar's colour, darkened.
 fn seg_back(st: &Style) -> COLORREF {
     let c = st.band.0;
-    let k = |sh: u32| (((c >> sh) & 0xFF) * 12 / 25) as u8;
+    let bright = |c: u32| (c & 0xFF) * 3 + ((c >> 8) & 0xFF) * 6 + ((c >> 16) & 0xFF);
+    // Dark names stay readable only on a light one: a light theme's is just a little darker than its bar.
+    let of = if bright(st.text.0) < bright(c) { 22 } else { 12 };
+    let k = |sh: u32| (((c >> sh) & 0xFF) * of / 25) as u8;
     rgb(k(0), k(8), k(16))
 }
 static ROLL_MS: AtomicU32 = AtomicU32::new(400);
@@ -1422,6 +1430,7 @@ fn disp_y(hwnd: HWND, y: i32) -> i32 {
 
 struct Lay {
     s: i32,
+    w: i32,
     title_h: i32,
     pad: i32,
     ham: RECT,
@@ -1433,13 +1442,41 @@ struct Lay {
     icon: i32,
     grip: i32,
     sb: i32,
+    /// The width each tab's name asks for, as last drawn.
+    tabs: Vec<i32>,
 }
 
-thread_local! { static HEADER_H: RefCell<std::collections::HashMap<isize, i32>> = RefCell::new(std::collections::HashMap::new()); }
+/// What a bound's theme says about its title bar (at 100% scaling): its height, and how far in from the left and
+/// right the buttons stay.
+#[derive(Clone, Copy)]
+struct Head {
+    h: i32,
+    ends: [i32; 2],
+}
+
+impl Style {
+    fn head(&self) -> Head {
+        Head { h: self.header, ends: self.buttons_in }
+    }
+}
+
+// By window: the width each tab's name asks for. Drawing measures them; everything else (what is under the
+// pointer, where a dragged tab lands) then finds the tabs where they were drawn.
+thread_local! { static TAB_WANTS: RefCell<std::collections::HashMap<isize, Vec<i32>>> = RefCell::new(std::collections::HashMap::new()); }
+
+thread_local! { static HEADS: RefCell<std::collections::HashMap<isize, Head>> = RefCell::new(std::collections::HashMap::new()); }
 
 /// Title bar height (at 100% scaling) for a bound window.
 fn header96(hwnd: HWND) -> i32 {
-    HEADER_H.with(|h| h.borrow().get(&(hwnd.0 as isize)).copied()).unwrap_or(28)
+    HEADS.with(|h| h.borrow().get(&(hwnd.0 as isize)).map(|h| h.h)).unwrap_or(28)
+}
+
+/// How far in the title bar's buttons stay on a bound `w` wide. A narrow one has them nearer its edges, so that
+/// there is always room for a name between them.
+fn button_ends(ends: [i32; 2], w: i32, dpi: i32) -> [i32; 2] {
+    let ends = ends.map(|v| v.max(0) * dpi / 96);
+    let (both, room) = (ends[0] + ends[1], (w - 120 * dpi / 96).max(0));
+    if both <= room { ends } else { ends.map(|v| v * room / both) }
 }
 
 fn lay(hwnd: HWND, cr: &RECT, portal: bool, cell: (i32, i32), icon_px: i32) -> Lay {
@@ -1450,12 +1487,36 @@ fn lay(hwnd: HWND, cr: &RECT, portal: bool, cell: (i32, i32), icon_px: i32) -> L
     // The desktop's icon cell is in its own scaling; follow this monitor's.
     let nd = native::dpi().max(1);
     let cell = (cell.0 * dpi / nd, cell.1 * dpi / nd);
-    let ham = RECT { left: b, top: b, right: b + s(22), bottom: title_h - b };
-    let close = RECT { left: cr.right - b - s(22), top: b, right: cr.right - b, bottom: title_h - b };
+    let ends = HEADS.with(|h| h.borrow().get(&(hwnd.0 as isize)).map(|h| h.ends)).unwrap_or_default();
+    let [from, to] = button_ends(ends, cr.right, dpi);
+    let ham = RECT { left: from + b, top: b, right: from + b + s(22), bottom: title_h - b };
+    let close = RECT { left: cr.right - to - b - s(22), top: b, right: cr.right - to - b, bottom: title_h - b };
     let up = if portal { RECT { left: ham.right + s(2), top: b, right: ham.right + s(2) + s(22), bottom: title_h - b } } else { RECT::default() };
     let left = if portal { up.right } else { ham.right } + s(6);
     let strip = RECT { left, top: 0, right: close.left - s(6), bottom: title_h };
-    Lay { s: dpi, title_h, pad: s(6), ham, close, up, strip, cw: cell.0, ch: cell.1, icon: icon_px * dpi / 96, grip: s(6), sb: s(10) }
+    Lay { s: dpi, w: cr.right, title_h, pad: s(6), ham, close, up, strip, cw: cell.0, ch: cell.1, icon: icon_px * dpi / 96, grip: s(6), sb: s(10), tabs: TAB_WANTS.with(|t| t.borrow().get(&(hwnd.0 as isize)).cloned()).unwrap_or_default() }
+}
+
+/// Share `room` between tabs that ask for `wants`. All are as wide as each other, `cap` at most, while every name
+/// fits; otherwise the short names give up what they do not need, and the longest ones are cut only when even that
+/// is not enough.
+fn share_tabs(room: i32, cap: i32, wants: &[i32]) -> Vec<i32> {
+    let most = |fits: &dyn Fn(i32) -> bool| {
+        // The highest level up to `room` that still fits.
+        let (mut lo, mut hi) = (1, room.max(1));
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if fits(mid) { lo = mid } else { hi = mid - 1 }
+        }
+        lo
+    };
+    if wants.iter().sum::<i32>() <= room {
+        let level = most(&|l| wants.iter().map(|w| (*w).max(l)).sum::<i32>() <= room).min(cap);
+        wants.iter().map(|w| (*w).max(level)).collect()
+    } else {
+        let level = most(&|l| wants.iter().map(|w| (*w).min(l)).sum::<i32>() <= room);
+        wants.iter().map(|w| (*w).min(level).max(1)).collect()
+    }
 }
 
 fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
@@ -1524,24 +1585,42 @@ fn text_w(dc: HDC, t: &str) -> i32 {
     sz.cx
 }
 
+/// Where something `w` wide starts to be in the middle of the bound, or as near to it as the title bar's buttons let it.
+fn centred(l: &Lay, w: i32) -> i32 {
+    ((l.w - w) / 2).min(l.strip.right - w).max(l.strip.left)
+}
+
+/// The space between two tabs.
+fn tab_gap(l: &Lay) -> i32 {
+    if TAB_STYLE.load(Ordering::Relaxed) == 3 { l.s * 6 / 96 } else { 0 }
+}
+
+/// How much width `n` tabs have between them.
+fn tabs_room(l: &Lay, n: usize) -> i32 {
+    (l.strip.right - l.strip.left).max(1) - tab_gap(l) * (n.max(1) as i32 - 1)
+}
+
 /// Where a tab sits on the title bar. Every style shares this: the tabs are spread over the room
 /// between the menu and close buttons (up to a sensible width) and centred in it. Flat tabs fill
 /// the whole height; the others sit inside a small margin. Rounded tabs have gaps between them.
 fn tab_rect(l: &Lay, n: usize, i: usize) -> RECT {
     let sc = |v: i32| v * l.s / 96;
     let style = TAB_STYLE.load(Ordering::Relaxed);
-    let gap = if style == 3 { sc(6) } else { 0 };
+    let gap = tab_gap(l);
     let n_i = n.max(1) as i32;
-    let avail = (l.strip.right - l.strip.left).max(1);
-    let w = ((avail - gap * (n_i - 1)) / n_i).min(sc(170)).max(1);
-    let total = w * n_i + gap * (n_i - 1);
-    let left0 = l.strip.left + ((avail - total) / 2).max(0);
+    let room = tabs_room(l, n);
+    let widths = share_tabs(room, sc(170), if l.tabs.len() == n { &l.tabs } else { &[] });
+    // (Not drawn yet: all the same.)
+    let w = (room / n_i).min(sc(170)).max(1);
+    let width = |k: usize| widths.get(k).copied().unwrap_or(w);
+    let total = (0..n.max(1)).map(width).sum::<i32>() + gap * (n_i - 1);
+    let left0 = centred(l, total);
     // The pictured proportions of the settings page: tabs are about three quarters of the bar's height.
     // The pills (segmented, rounded) take nearly the whole bar, so their names sit comfortably inside.
     let m = (l.title_h / 20).max(1);
     let (top, bottom) = if style == 1 { (0, l.title_h - 1) } else { (m, l.title_h - m - 1) };
-    let x0 = left0 + i as i32 * (w + gap);
-    RECT { left: x0, top, right: x0 + w, bottom }
+    let x0 = left0 + (0..i).map(|k| width(k) + gap).sum::<i32>();
+    RECT { left: x0, top, right: x0 + width(i), bottom }
 }
 
 fn resize_zone(l: &Lay, cr: &RECT, rolled: bool, x: i32, y: i32) -> u8 {
@@ -1981,6 +2060,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_tabs_give_long_names_their_room() {
+        // Every name fits in an equal share: all the same, and never wider than the cap.
+        assert_eq!(share_tabs(300, 170, &[60, 40, 100]), [100, 100, 100]);
+        assert_eq!(share_tabs(900, 170, &[60, 40, 100]), [170, 170, 170]);
+        // One long name: the others keep an equal share of what is left.
+        assert_eq!(share_tabs(240, 170, &[120, 40, 50]), [120, 60, 60]);
+        assert_eq!(share_tabs(900, 170, &[250, 40, 50]), [250, 170, 170]);
+        // Too much for the bar: only the longest are cut, to the same length.
+        assert_eq!(share_tabs(200, 170, &[150, 40, 130]), [80, 40, 80]);
+        for room in 1..400 {
+            let w = share_tabs(room, 170, &[90, 30, 200, 61]);
+            assert!(w.iter().sum::<i32>() <= room.max(4) && w.iter().all(|v| *v > 0), "{room}: {w:?}");
+        }
+        assert!(share_tabs(100, 170, &[]).is_empty());
+    }
 
     /// A 256 x 256 icon picture with only a 20 x 20 glyph in the middle (what the shell hands over for an
     /// icon that only comes small), made into an icon.

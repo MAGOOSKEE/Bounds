@@ -49,7 +49,8 @@ thread_local! {
     static DECO: RefCell<HashMap<isize, Deco>> = RefCell::new(HashMap::new());
 }
 
-fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32) -> Option<(Rc<Art>, String)> {
+/// `bare`: the bound's title bar is hidden.
+fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32, bare: bool) -> Option<(Rc<Art>, String)> {
     let b = st.border.as_ref()?;
     let key = b.key(dpi, dropdown);
     let keep = |key: &str, make: &dyn Fn() -> Option<Art>| {
@@ -66,13 +67,18 @@ fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32) -> Option<(Rc<Art>, Str
             v
         })
     };
-    let art = keep(&key, &|| b.art(&layouts::load_pixels(std::path::Path::new(b.picture(dropdown)))?, dpi, dropdown))?;
-    if let std::borrow::Cow::Borrowed(_) = art.fitted(bw) {
-        return Some((art, key));
+    let mut key = key;
+    let mut art = keep(&key, &|| b.art(&layouts::load_pixels(std::path::Path::new(b.picture(dropdown)))?, dpi, dropdown))?;
+    if let std::borrow::Cow::Owned(_) = art.fitted(bw) {
+        key = format!("{key}|{bw}");
+        art = keep(&key, &|| Some(art.fitted(bw).into_owned()))?;
     }
-    let key = format!("{key}|{bw}");
-    let small = keep(&key, &|| Some(art.fitted(bw).into_owned()))?;
-    Some((small, key))
+    // A picture that is the title bar stays where it is while the bar is hidden: all of it above the bound.
+    if bare && art.has_bar() {
+        key = format!("{key}|bare");
+        art = keep(&key, &|| Some(Art::clone(&art).above_body()))?;
+    }
+    Some((art, key))
 }
 
 /// Draw the part of the border that lies on the bound. `top` rows at the top are not part of the bound
@@ -81,7 +87,7 @@ fn art_of(st: &Style, dpi: i32, dropdown: bool, bw: i32) -> Option<(Rc<Art>, Str
 pub(crate) fn draw_inside(hwnd: HWND, mem: HDC, st: &Style, cr: &RECT, top: i32, bar: i32, swapped: bool) {
     let (w, h) = (cr.right, cr.bottom - top);
     let key = hwnd.0 as isize;
-    let Some((art, akey)) = (if w > 0 && h > 0 { art_of(st, dpi_of(hwnd), is_flipped(hwnd), w) } else { None }) else {
+    let Some((art, akey)) = (if w > 0 && h > 0 { art_of(st, dpi_of(hwnd), is_flipped(hwnd), w, top > 0) } else { None }) else {
         forget_inside(key);
         return;
     };
@@ -187,7 +193,7 @@ pub(crate) fn deco_update(hwnd: HWND) {
     let top = shape_top(hwnd);
     let (bw, bh) = (rb.right - rb.left, rb.bottom - rb.top - top);
     let dpi = dpi_of(hwnd);
-    let made = st.as_ref().filter(|_| bw > 0 && bh > 0).and_then(|st| art_of(st, dpi, is_flipped(hwnd), bw));
+    let made = st.as_ref().filter(|_| bw > 0 && bh > 0).and_then(|st| art_of(st, dpi, is_flipped(hwnd), bw, top > 0));
     let bar = head_px(hwnd);
     // (Windows is given the width of the whole corner circle: see `round_corners`.)
     let corner = (st.as_ref().map(|st| st.radius).unwrap_or(0) * dpi / 96 + 1) / 2;

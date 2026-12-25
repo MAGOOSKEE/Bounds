@@ -41,6 +41,9 @@ pub struct Frame {
     pub lap: [i32; 2],
     /// Cover the inside of the bound with the middle of the picture, repeated (ruled paper, a grid).
     pub middle: bool,
+    /// This many rows of the picture, from the bound's top edge down, are the title bar: they are made exactly
+    /// as tall as it is, whatever its height. 0: the picture leaves the title bar alone.
+    pub bar: i32,
 }
 
 impl Frame {
@@ -306,6 +309,10 @@ pub struct Art {
     across: Fill,
     down: Fill,
     middle: Option<Pic>,
+    /// Height of the part that is the title bar, 0 for none. It lies next to the part outside the bound: along
+    /// the top, or along the bottom when `bar_low` is set.
+    bar: i32,
+    bar_low: bool,
 }
 
 /// A piece of a border and where its top left corner goes, counted from the bound's.
@@ -350,7 +357,76 @@ impl Art {
             across: f.across,
             down: f.down,
             middle: (f.middle && mh > 0).then(|| src.part(sl, st, mw, mh, tw, th)),
+            bar: 0,
+            bar_low: false,
         })
+    }
+
+    /// Make `rows` of the border, next to the part outside the bound, exactly `bar` tall: they are its title bar.
+    /// `low`: they are along the bottom.
+    pub fn with_bar(mut self, rows: i32, bar: i32, low: bool) -> Art {
+        let side = if low { BOTTOM } else { TOP };
+        let have = rows.min(self.cut[side] - self.out[side]);
+        if have <= 0 || bar <= 0 {
+            return self;
+        }
+        if have != bar {
+            let h = self.cut[side];
+            let at = if low { h - self.out[BOTTOM] - have } else { self.out[TOP] };
+            let sized = |p: &Pic| {
+                if p.is_empty() {
+                    return Pic::default();
+                }
+                let mut o = Pic::blank(p.w, h + bar - have);
+                o.lay(&p.part(0, 0, p.w, at, p.w, at), 0, 0);
+                o.lay(&p.part(0, at, p.w, have, p.w, bar), 0, at);
+                o.lay(&p.part(0, at + have, p.w, h - at - have, p.w, h - at - have), 0, at + bar);
+                o
+            };
+            let (a, b) = if low { (2, 3) } else { (0, 1) };
+            self.corner[a] = sized(&self.corner[a]);
+            self.corner[b] = sized(&self.corner[b]);
+            self.edge[side] = sized(&self.edge[side]);
+            self.cut[side] += bar - have;
+        }
+        (self.bar, self.bar_low) = (bar, low);
+        self
+    }
+
+    /// Does part of it take the title bar's place?
+    pub fn has_bar(&self) -> bool {
+        self.bar > 0
+    }
+
+    /// For a bound whose title bar is hidden: that part of the picture stays where it is, above the body.
+    pub fn above_body(mut self) -> Art {
+        if !self.bar_low {
+            self.out[TOP] += std::mem::take(&mut self.bar);
+        }
+        self
+    }
+
+    /// For a drop-down, whose title is at the bottom: the title bar's part of the top goes there, the right way
+    /// up, and what stood on it is left out. A border that goes all the way round keeps its corners.
+    pub fn bar_below(mut self) -> Art {
+        let (bar, top, below) = (self.bar, self.out[TOP], self.out[BOTTOM]);
+        let on = self.cut[BOTTOM] - below;
+        let round = self.cut[BOTTOM] > 0;
+        let made = |high: &Pic, low: &Pic| {
+            let mut p = Pic::blank(high.w.max(low.w), bar + below);
+            p.lay(&high.part(0, top, high.w, bar, high.w, bar), 0, 0);
+            p.lay(low, 0, bar - on);
+            p
+        };
+        let [c0, c1, c2, c3] = &self.corner;
+        self.corner = if round { [Pic::default(), Pic::default(), made(c0, c2), made(c1, c3)] } else { Default::default() };
+        self.edge[BOTTOM] = made(&self.edge[TOP], &self.edge[BOTTOM]);
+        self.edge[TOP] = Pic::default();
+        self.cut[TOP] = 0;
+        self.out[TOP] = 0;
+        self.cut[BOTTOM] = bar + below;
+        self.bar_low = true;
+        self
     }
 
     /// The same border upside down: what was along the top hangs from the bottom.
@@ -364,6 +440,7 @@ impl Art {
             cut: swap(self.cut),
             out: swap(self.out),
             middle: self.middle.as_ref().map(|m| m.upside_down()),
+            bar_low: !self.bar_low,
             ..self.clone()
         }
     }
@@ -389,7 +466,7 @@ impl Art {
         let edge = self.edge.each_ref().map(small);
         let len = |v: i32| if v > 0 { ((v as f32 * s).round() as i32).max(1) } else { 0 };
         let wide = |v: i32| if v > 0 { ((v as f32 * s) as i32).max(1) } else { 0 };
-        std::borrow::Cow::Owned(Art {
+        let small = Art {
             corner,
             edge,
             cut: [wide(self.cut[LEFT]), len(self.cut[TOP]), wide(self.cut[RIGHT]), len(self.cut[BOTTOM])],
@@ -398,7 +475,11 @@ impl Art {
             across: self.across,
             down: self.down,
             middle: self.middle.clone(),
-        })
+            bar: 0,
+            bar_low: false,
+        };
+        // (The title bar does not get smaller with it.)
+        std::borrow::Cow::Owned(small.with_bar(len(self.bar), self.bar, self.bar_low))
     }
 
     /// The whole top (or bottom) of the border for a bound `bw` wide.
@@ -569,6 +650,81 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     })
 }
 
+/// A soft shade for words that lie on a picture, made of the picture itself: `px` (opaque, `w` x `h`) smoothed, and
+/// as dark as light words need or as light as dark ones do. The colours stay the picture's own.
+pub fn shaded(px: &[u32], w: i32, h: i32, blur: i32, light_words: bool) -> Vec<u32> {
+    let (wu, hu) = (w.max(0) as usize, h.max(0) as usize);
+    if wu == 0 || hu == 0 || px.len() < wu * hu {
+        return vec![];
+    }
+    let mut c: Vec<[f32; 3]> = px[..wu * hu].iter().map(|p| [16, 8, 0].map(|s| ((p >> s) & 0xFF) as f32)).collect();
+    // Two rounds of averaging, along the rows and down the columns.
+    let b = blur.max(0) as usize;
+    for round in 0..4 {
+        let (len, lines, step, line) = if round % 2 == 0 { (wu, hu, 1, wu) } else { (hu, wu, wu, 1) };
+        for l in 0..lines {
+            let old: Vec<[f32; 3]> = (0..len).map(|i| c[l * line + i * step]).collect();
+            for i in 0..len {
+                let part = &old[i.saturating_sub(b)..(i + b + 1).min(len)];
+                c[l * line + i * step] = [0, 1, 2].map(|k| part.iter().map(|p| p[k]).sum::<f32>() / part.len() as f32);
+            }
+        }
+    }
+    c.iter()
+        .zip(px)
+        .map(|(c, p)| {
+            // A little of its grain stays, so it does not look like a patch.
+            let v = [0, 1, 2].map(|k| c[k] * 0.85 + ((p >> (16 - 8 * k as u32)) & 0xFF) as f32 * 0.15);
+            let bright = v[0] * 0.299 + v[1] * 0.587 + v[2] * 0.114;
+            let v = if light_words {
+                let f = (SHADE_DARK / bright.max(1.0)).min(0.85);
+                v.map(|x| x * f)
+            } else {
+                let f = ((255.0 - SHADE_LIGHT) / (255.0 - bright).max(1.0)).min(0.85);
+                v.map(|x| 255.0 - (255.0 - x) * f)
+            };
+            let [r, g, b] = v.map(|x| x.round().clamp(0.0, 255.0) as u32);
+            0xFF00_0000 | (r << 16) | (g << 8) | b
+        })
+        .collect()
+}
+
+/// The average colour of some pixels, as 0xRRGGBB.
+pub fn average(px: impl Iterator<Item = u32>) -> u32 {
+    let (mut s, mut n) = ([0u64; 3], 0u64);
+    for p in px {
+        for (k, v) in s.iter_mut().enumerate() {
+            *v += ((p >> (16 - 8 * k as u32)) & 0xFF) as u64;
+        }
+        n += 1;
+    }
+    s.iter().fold(0, |c, v| (c << 8) | (v / n.max(1)) as u32)
+}
+
+fn bright(c: u32) -> f32 {
+    ((c >> 16) & 0xFF) as f32 * 0.299 + ((c >> 8) & 0xFF) as f32 * 0.587 + (c & 0xFF) as f32 * 0.114
+}
+
+/// The colours for words, and for quieter ones, on a picture of about the colour `on`: the theme's `text` and `dim`,
+/// or its `body` where that needs less of a shade behind it. (All 0xRRGGBB.) And whether it is the body's.
+pub fn words_on(on: u32, text: u32, dim: u32, body: u32) -> (u32, u32, bool) {
+    let needs = |c: u32| if bright(c) > 128.0 { bright(on) - SHADE_DARK } else { SHADE_LIGHT - bright(on) }.max(0.0);
+    if needs(body) >= needs(text) {
+        return (text, dim, false);
+    }
+    let quiet = [16, 8, 0].iter().fold(0, |c, s| (c << 8) | (((body >> s) & 0xFF) * 4 + ((on >> s) & 0xFF)) / 5);
+    (body, quiet, true)
+}
+
+/// The colour of a shade under `words` on a picture of about the colour `on`, where one colour has to do.
+pub fn shade_of(on: u32, words: u32) -> u32 {
+    shaded(&[on], 1, 1, 0, bright(words) > 128.0)[0] & 0x00FF_FFFF
+}
+
+/// How bright a shade is at most under light words, and at least under dark ones (0..255).
+const SHADE_DARK: f32 = 70.0;
+const SHADE_LIGHT: f32 = 196.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,6 +743,37 @@ mod tests {
             }
         }
         (p, Frame { image: "x".into(), slice: [10; 4], out: [6; 4], size: 100, ..Default::default() })
+    }
+
+    #[test]
+    fn a_shade_is_the_picture_made_readable() {
+        let pic: Vec<u32> = (0..40 * 20).map(|i| if i % 7 == 0 { 0xFFF0F0F0 } else { 0xFF3C9A3C }).collect();
+        for light in [true, false] {
+            let s = shaded(&pic, 40, 20, 8, light);
+            assert_eq!(s.len(), pic.len());
+            for p in &s {
+                let b = bright(*p);
+                assert!(if light { b < SHADE_DARK + 25.0 } else { b > SHADE_LIGHT - 25.0 }, "{light}: {b}");
+                // Still green.
+                assert!((p >> 8) & 0xFF > (p >> 16) & 0xFF && (p >> 8) & 0xFF > p & 0xFF);
+            }
+        }
+        assert!(shaded(&pic, 0, 20, 8, true).is_empty() && shaded(&pic[..5], 40, 20, 8, true).is_empty());
+    }
+
+    #[test]
+    fn words_on_a_picture_take_the_tone_that_stands_out() {
+        let (cream, grey, slate) = (0xF6F3EA, 0xBDB8AA, 0x24262C);
+        // Pale stone: the dark one, with a quieter one a little towards the stone.
+        let (ink, dim, other) = words_on(0xC8B99B, cream, grey, slate);
+        assert!(ink == slate && other && bright(dim) > bright(slate) && bright(dim) < 100.0);
+        // Dark wood: the theme's own.
+        assert_eq!(words_on(0x5A3A20, cream, grey, slate), (cream, grey, false));
+        // A light theme on leaves: light words.
+        assert_eq!(words_on(0x46822C, 0x1F3319, 0x5B7350, 0xF1F5E6).0, 0xF1F5E6);
+        assert!(bright(shade_of(0x46822C, 0xF1F5E6)) <= SHADE_DARK + 1.0 && bright(shade_of(0xC8B99B, slate)) >= SHADE_LIGHT - 1.0);
+        assert_eq!(average([0xFF102030, 0xFF304050].into_iter()), 0x203040);
+        assert_eq!(average(std::iter::empty()), 0);
     }
 
     #[test]

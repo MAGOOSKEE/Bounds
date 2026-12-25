@@ -65,6 +65,18 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         let Ok(styles) = CreatePopupMenu() else { return };
         // The decorative themes have a menu of their own, after the plain built-in ones.
         let decor = CreatePopupMenu().ok();
+        // The favourites come first, all in one menu; each keeps its usual place too.
+        let st = settings::load();
+        if themes.iter().any(|(tid, ..)| st.is_favourite(tid)) {
+            if let Ok(m) = CreatePopupMenu() {
+                for (i, (tid, name, _)) in themes.iter().enumerate().take(200).filter(|(_, (tid, ..))| st.is_favourite(tid)) {
+                    let n = wide(name);
+                    add(m, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id);
+                }
+                let _ = AppendMenuW(styles, MF_POPUP, m.0 as usize, w!("Favourites"));
+                let _ = AppendMenuW(styles, MF_SEPARATOR, 0, PCWSTR::null());
+            }
+        }
         for (i, (tid, name, decorative)) in themes.iter().enumerate().take(200) {
             let n = wide(name);
             match decor {
@@ -76,6 +88,11 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                 }
                 _ => add(styles, 200 + i, PCWSTR(n.as_ptr()), *tid == theme_id),
             }
+        }
+        // The bound's own theme, unless it has gone from the library.
+        if themes.iter().any(|(tid, ..)| *tid == theme_id) {
+            let _ = AppendMenuW(styles, MF_SEPARATOR, 0, PCWSTR::null());
+            add(styles, 10, w!("Keep this theme in Favourites"), st.is_favourite(&theme_id));
         }
         add(menu, 1, w!("Rename bound"), false);
         if tabs.len() > 1 {
@@ -160,6 +177,9 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             }
             6 => new_tab(hwnd),
             7 => delete_bound(id),
+            10 => {
+                settings::update(|s| s.set_favourite(&theme_id, !s.is_favourite(&theme_id)));
+            }
             9 => {
                 if let Some(i) = tabs.iter().position(|t| t.0 == id) {
                     tear_off(hwnd, i);

@@ -1,4 +1,5 @@
 author=Bounds
+description=A clipped hedge all the way round, with a topiary rabbit.
 radius=0
 shadow=0
 band_on_hover=0
@@ -20,8 +21,9 @@ tab=#cfdfb6
 alpha=240
 frame_image=hedge.png
 frame_slice=190,238,175,58
-frame_out=38,192,38,35
+frame_out=38,130,38,35
 frame_size=40
 frame_fill=1,1
 frame_lap=22,15
 frame_middle=0
+frame_bar=68
