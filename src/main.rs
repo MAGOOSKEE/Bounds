@@ -2118,7 +2118,8 @@ fn main() {
         // The layout for the monitors that are here now: the one remembered for them, or the nearest
         // remembered one carried over. (Never a reset to the corner: that destroyed layouts when the
         // monitors were still being set up.)
-        let (mut data, how) = layout_for(&mons, model::load());
+        let from = layouts::header_mons(&model::load_text().unwrap_or_default());
+        let (mut data, how) = layout_for(&mons, &from, model::load());
         log(&format!("start: monitors {} -> bounds layout {how}", layouts::geom_key(&mons)));
         let next_id = data.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         keep_on_monitors(&mut data, &mons);

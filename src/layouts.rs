@@ -194,6 +194,8 @@ pub fn with_header(mons: &[Mon], bounds: &[BoundData], derived: bool) -> String 
     if derived {
         s.push_str("derived=1\n");
     }
+    // (Its bounds are the ones every set-up has. Up to 0.4.1 each had its own: see `bring_along`.)
+    s.push_str("shared=1\n");
     s + &model::to_text(bounds)
 }
 
@@ -208,16 +210,14 @@ pub fn write_config(mons: &[Mon], bounds: &[BoundData], derived: bool) {
 /// The layout remembered for exactly this monitor set-up. (Files an older version kept, named by Windows'
 /// device names, are not used: they were often left half-way through a display change, and the bounds
 /// file the older version wrote last is the better starting point.)
-pub fn read_config(mons: &[Mon]) -> Option<Vec<BoundData>> {
-    read_config_flagged(mons).map(|(b, _)| b)
+pub fn config_for(mons: &[Mon]) -> Option<Config> {
+    let c = parse_config(&std::fs::read_to_string(config_path_for(&geom_key(mons))).ok()?);
+    (!degenerate(&c.bounds)).then_some(c)
 }
 
-/// The same, with whether the layout was only worked out from another set-up (and not placed by the person).
-pub fn read_config_flagged(mons: &[Mon]) -> Option<(Vec<BoundData>, bool)> {
-    let t = std::fs::read_to_string(config_path_for(&geom_key(mons))).ok()?;
-    let b = model::parse(&t);
-    let derived = t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1");
-    (!degenerate(&b)).then_some((b, derived))
+fn parse_config(t: &str) -> Config {
+    let says = |what: &str| t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == what);
+    Config { mons: header_mons(t), bounds: model::parse(t), derived: says("derived=1"), shared: says("shared=1") }
 }
 
 /// Where the loose desktop icons were for this monitor set-up: Windows shuffles them when monitors
@@ -243,11 +243,14 @@ pub fn write_icons(mons: &[Mon], icons: &[(String, i32, i32)]) {
     let _ = std::fs::write(config_path_for(&geom_key(mons)).with_extension("icons"), text);
 }
 
-/// A remembered layout: its monitors, its bounds, and whether it was only worked out from another's.
+/// A remembered layout: its monitors and its bounds.
 pub struct Config {
     pub mons: Vec<Mon>,
     pub bounds: Vec<BoundData>,
+    /// Only worked out from another set-up's, and not placed by the person.
     pub derived: bool,
+    /// Saved since every set-up has the same bounds (0.5.0). Before that, each had its own.
+    pub shared: bool,
 }
 
 /// Every remembered layout together with the monitors it was made for.
@@ -256,11 +259,9 @@ pub fn configs() -> Vec<Config> {
     if let Ok(rd) = std::fs::read_dir(data_dir().join("configs")) {
         for e in rd.flatten() {
             if let Ok(t) = std::fs::read_to_string(e.path()) {
-                let mons = header_mons(&t);
-                let bounds = model::parse(&t);
-                if !mons.is_empty() && !degenerate(&bounds) {
-                    let derived = t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1");
-                    out.push(Config { mons, bounds, derived });
+                let c = parse_config(&t);
+                if !c.mons.is_empty() && !degenerate(&c.bounds) {
+                    out.push(c);
                 }
             }
         }
@@ -326,6 +327,121 @@ pub fn closest_config(now: &[Mon], also: Option<Config>) -> Option<(Vec<Mon>, Ve
     // Layouts somebody actually placed are the better starting point; derived ones only if nothing else is left.
     let pool: Vec<&Config> = if usable.iter().any(|c| !c.derived) { usable.iter().filter(|c| !c.derived).collect() } else { usable.iter().collect() };
     pool.into_iter().min_by(|x, y| set_distance(&x.mons, now).total_cmp(&set_distance(&y.mons, now))).map(|c| (c.mons.clone(), c.bounds.clone()))
+}
+
+// ---------------------------------------------------------------- the same bounds on every set-up
+
+fn group_of(d: &BoundData) -> u32 {
+    if d.tab == 0 { d.id } else { d.tab }
+}
+
+/// The bounds as they are now, in the places `places` has for them. Which bounds there are, their names, looks and
+/// contents are the same on every monitor set-up; where each one is, how large, and whether it is rolled up belongs
+/// to the set-up. `here` is the same bounds carried over to that set-up's monitors: one it has no place for (made
+/// somewhere else since) goes there, or to the nearest spot that is free. Nothing else moves by a pixel.
+pub fn at_places(here: &[BoundData], places: &[BoundData], mons: &[Mon], deco: Deco) -> Vec<BoundData> {
+    let mut out = here.to_vec();
+    let mut groups: Vec<u32> = vec![];
+    for g in out.iter().map(group_of) {
+        if !groups.contains(&g) {
+            groups.push(g);
+        }
+    }
+    let (mut taken, mut new) = (vec![], vec![]);
+    for &g in &groups {
+        // (A tab group is one place: its first bound's, or that of the first one that has any.)
+        let mut ids: Vec<&BoundData> = out.iter().filter(|d| group_of(d) == g).collect();
+        ids.sort_by_key(|d| d.id != g);
+        let known = ids.iter().find_map(|d| places.iter().find(|p| p.id == d.id && p.widget == d.widget && p.portal.is_empty() == d.portal.is_empty() && !lost(p) && !taken.contains(&group_of(p))));
+        let Some(p) = known else {
+            new.push(g);
+            continue;
+        };
+        taken.push(group_of(p));
+        for d in out.iter_mut().filter(|d| group_of(d) == g) {
+            (d.x, d.y, d.w, d.h, d.dpi, d.cell_w, d.cell_h, d.rolled, d.keep_open) = (p.x, p.y, p.w, p.h, p.dpi, p.cell_w, p.cell_h, p.rolled, p.keep_open);
+        }
+    }
+    while !new.is_empty() {
+        let g = new.remove(0);
+        if let Some((x, y)) = free_spot(&out, g, &new, mons, deco) {
+            for d in out.iter_mut().filter(|d| group_of(d) == g) {
+                (d.x, d.y) = (x, y);
+            }
+        }
+    }
+    out
+}
+
+/// The place nearest to where the bound (or tab group) `g` is that covers no other bound. `not_yet`: groups that have
+/// no place of their own yet, and do not count.
+fn free_spot(bounds: &[BoundData], g: u32, not_yet: &[u32], mons: &[Mon], deco: Deco) -> Option<(i32, i32)> {
+    const GAP: i32 = 8;
+    let origin = virtual_origin(mons);
+    let d = bounds.iter().find(|d| d.id == g).or(bounds.iter().find(|d| group_of(d) == g))?;
+    let (cx, cy) = (d.x + origin.0 + d.w / 2, d.y + origin.1 + 20);
+    let wk = mons.iter().find(|m| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom).or(mons.first())?.work;
+    // What a bound at this place covers, its decoration included.
+    let covers = |d: &BoundData, x: i32, y: i32| {
+        let (side, over, bar) = deco(d);
+        (x - side, y - over, x + d.w + side, y + shown_h(d, bar))
+    };
+    let others: Vec<(i32, i32, i32, i32)> = bounds.iter().filter(|o| group_of(o) != g && !not_yet.contains(&group_of(o))).map(|o| covers(o, o.x, o.y)).collect();
+    let (side, over, bar) = deco(d);
+    let tall = shown_h(d, bar);
+    // The nearest free place is where it is, or right beside, above or below another bound.
+    let (mut xs, mut ys) = (vec![d.x], vec![d.y]);
+    for o in &others {
+        xs.extend([o.2 + GAP + side, o.0 - GAP - side - d.w]);
+        ys.extend([o.3 + GAP + over, o.1 - GAP - tall]);
+    }
+    let fits = |x: i32, y: i32| x + origin.0 >= wk.left && x + d.w + origin.0 <= wk.right && y + origin.1 >= wk.top + over.min(0) && y + tall + origin.1 <= wk.bottom;
+    let free = |x: i32, y: i32| {
+        let r = covers(d, x, y);
+        !others.iter().any(|o| r.0 < o.2 && o.0 < r.2 && r.1 < o.3 && o.1 < r.3)
+    };
+    if free(d.x, d.y) {
+        return None;
+    }
+    let far = |x: i32, y: i32| ((x - d.x) as i64).pow(2) + ((y - d.y) as i64).pow(2);
+    xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x, y))).filter(|&(x, y)| fits(x, y) && free(x, y)).min_by_key(|&(x, y)| far(x, y))
+}
+
+/// Up to 0.4.1 every monitor set-up had bounds of its own, so one that was made while a second monitor was plugged in
+/// was only there with that monitor. The first time such a set-up comes back, the bounds that only it has (`old`) join
+/// the ones there are now, so that none is lost. One whose folder, widget or icons are in a bound already stays away.
+pub fn bring_along(now: &mut Vec<BoundData>, old: &mut [BoundData]) {
+    let mut next = now.iter().chain(old.iter()).map(|b| b.id).max().unwrap_or(0) + 1;
+    let mut joined: Vec<BoundData> = vec![];
+    let mut renamed: Vec<(u32, u32)> = vec![];
+    for o in old.iter_mut() {
+        let twin = now.iter().find(|n| n.id == o.id);
+        let same = twin.is_some_and(|n| {
+            n.widget == o.widget && n.portal.is_empty() == o.portal.is_empty() && (n.title == o.title || !o.widget.is_empty() || !o.portal.is_empty() || n.items.iter().any(|i| o.items.contains(i)))
+        });
+        if same {
+            continue;
+        }
+        let had = !o.items.is_empty();
+        let left: Vec<String> = o.items.iter().filter(|i| !now.iter().any(|n| n.items.contains(i))).cloned().collect();
+        let elsewhere = (had && left.is_empty()) || now.iter().any(|n| (!o.portal.is_empty() && n.portal.eq_ignore_ascii_case(&o.portal)) || (!o.widget.is_empty() && n.widget == o.widget));
+        if twin.is_some() {
+            // (Another bound has its number now.)
+            renamed.push((o.id, next));
+            o.id = next;
+            next += 1;
+        }
+        if !elsewhere {
+            joined.push(BoundData { items: left, ..o.clone() });
+        }
+    }
+    for b in old.iter_mut().chain(joined.iter_mut()) {
+        if let Some((_, to)) = renamed.iter().find(|(from, _)| *from == b.tab) {
+            b.tab = *to;
+        }
+    }
+    now.extend(joined);
+    model::regroup(now);
 }
 
 // ---------------------------------------------------------------- files
@@ -1010,6 +1126,73 @@ mod fit_tests {
         let mid = [mon(2560, 1440)];
         let want = [mon(2560, 1400)];
         assert!(set_distance(&mid, &want) < set_distance(&big, &want));
+    }
+
+    fn named(id: u32, title: &str, x: i32, y: i32) -> BoundData {
+        BoundData { id, title: title.into(), theme: "dark".into(), ..bound(x, y, 300, 200, false) }
+    }
+
+    #[test]
+    fn another_set_up_has_the_same_bounds_in_its_own_places() {
+        let two = [mon_at("a", 0, 2560, 1440, true), mon_at("b", 2560, 2560, 1440, false)];
+        // At the desk: Work on the second monitor, Home on the first, Old in the middle.
+        let desk = vec![named(1, "Work", 3000, 500), BoundData { rolled: true, ..named(2, "Home", 100, 100) }, named(3, "Old", 1000, 700)];
+        // On the way since: Work has a new name and look, Old is gone, and there is a new one.
+        let mut now = vec![named(1, "Office", 40, 40), named(2, "Home", 400, 40), named(4, "Trip", 1500, 100)];
+        now[0].theme = "forest".into();
+        now[0].items = vec!["a file".into()];
+        let back = at_places(&now, &desk, &two, &bar34);
+        let brief: Vec<(&str, &str, i32, i32, bool)> = back.iter().map(|b| (b.title.as_str(), b.theme.as_str(), b.x, b.y, b.rolled)).collect();
+        assert_eq!(brief, [("Office", "forest", 3000, 500, false), ("Home", "dark", 100, 100, true), ("Trip", "dark", 1500, 100, false)]);
+        assert_eq!(back[0].items, ["a file"]);
+    }
+
+    #[test]
+    fn a_new_bound_goes_to_the_nearest_free_spot() {
+        let one = [mon(1920, 1080)];
+        // The new one was made where this set-up has another bound: it goes beside it, and that one stays.
+        let places = vec![named(1, "Here", 500, 400), named(2, "Under", 500, 610)];
+        let now = vec![named(1, "Here", 0, 0), named(2, "Under", 0, 300), named(3, "New", 520, 410)];
+        let b = at_places(&now, &places, &one, &bar34);
+        assert_eq!(((b[0].x, b[0].y), (b[1].x, b[1].y)), ((500, 400), (500, 610)));
+        assert_eq!((b[2].x, b[2].y), (520, 192), "above, with a gap of 8");
+        // Two new ones do not land on each other either.
+        let b = at_places(&[now[0].clone(), now[2].clone(), named(4, "Newer", 520, 410)], &places[..1], &one, &bar34);
+        let hit = |a: &BoundData, b: &BoundData| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        assert!(!hit(&b[0], &b[1]) && !hit(&b[0], &b[2]) && !hit(&b[1], &b[2]));
+    }
+
+    #[test]
+    fn tab_groups_are_as_they_are_now_on_every_set_up() {
+        let one = [mon(1920, 1080)];
+        let tab = |b: BoundData, tab| BoundData { tab, ..b };
+        // There, 1 and 2 were tabs of one bound and 3 was alone. Now 2 stands alone and 3 is a tab of 1.
+        let places = vec![named(1, "a", 100, 100), tab(named(2, "b", 100, 100), 1), named(3, "c", 900, 500)];
+        let now = vec![named(1, "a", 10, 10), named(2, "b", 600, 10), tab(named(3, "c", 10, 10), 1)];
+        let b = at_places(&now, &places, &one, &bar34);
+        assert_eq!(((b[0].x, b[0].y), (b[2].x, b[2].y), b[2].tab), ((100, 100), (100, 100), 1));
+        assert_eq!((b[1].x, b[1].y), (600, 10), "its place went to the first: it is where it was carried over to");
+    }
+
+    #[test]
+    fn bounds_only_an_old_set_up_has_come_along_once() {
+        let with = |b: BoundData, items: &[&str]| BoundData { items: items.iter().map(|i| i.to_string()).collect(), ..b };
+        let mut now = vec![with(named(1, "Work", 0, 0), &["x", "y"]), with(named(3, "Docs", 400, 0), &["d"]), BoundData { portal: "C:\\Pictures".into(), ..named(4, "Pictures", 800, 0) }];
+        let mut old = vec![
+            with(named(1, "Work", 5, 5), &["x"]),
+            with(named(3, "Games", 9, 9), &["g", "x"]),
+            with(BoundData { tab: 3, ..named(5, "More games", 9, 9) }, &["h"]),
+            BoundData { portal: "c:\\pictures".into(), ..named(6, "Photos", 7, 7) },
+            with(named(7, "Only y", 8, 8), &["y"]),
+        ];
+        bring_along(&mut now, &mut old);
+        let brief: Vec<(u32, &str, u32, usize)> = now.iter().map(|b| (b.id, b.title.as_str(), b.tab, b.items.len())).collect();
+        // Games had the number Docs has: it gets another one, with its tab, and leaves the icon Work has by now.
+        assert_eq!(brief, [(1, "Work", 0, 2), (3, "Docs", 0, 1), (4, "Pictures", 0, 0), (8, "Games", 0, 1), (5, "More games", 8, 1)]);
+        assert_eq!((old[1].id, old[2].tab), (8, 8), "its place is found by the new number");
+        // A file saved from now on says that this is done.
+        let c = parse_config(&with_header(&[mon(1920, 1080)], &now, false));
+        assert!(c.shared && !c.derived && c.bounds.len() == 5);
     }
 
     #[test]

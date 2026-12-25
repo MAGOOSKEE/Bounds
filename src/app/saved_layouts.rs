@@ -295,10 +295,10 @@ pub(crate) fn deco_of() -> impl Fn(&BoundData) -> (i32, i32, i32) {
     }
 }
 
-/// The bounds for a monitor set-up: the layout remembered for exactly it; else the remembered one
-/// for the most similar set-up, carried over (and the bounds file's own, if it says what it was for).
-pub(crate) fn layout_for(mons: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
-    let (mut d, how) = layout_for_raw(mons, current);
+/// The bounds `current` on a monitor set-up: in the places remembered for exactly it; else in those of the most
+/// similar set-up, carried over. `from`: the monitors they are placed for now (empty if nobody knows).
+pub(crate) fn layout_for(mons: &[layouts::Mon], from: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
+    let (mut d, how) = layout_for_raw(mons, from, current);
     let older = layouts::list().into_iter().filter_map(|m| layouts::read(&m.id)).map(|mut l| {
         layouts::remap(&mut l.bounds, &l.meta, mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
         l.bounds
@@ -339,23 +339,46 @@ pub(crate) fn adapt_to_icon_cell(data: &mut [BoundData], mons: &[layouts::Mon]) 
     }
 }
 
-pub(crate) fn layout_for_raw(mons: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
-    if let Some((d, derived)) = layouts::read_config_flagged(mons) {
-        // (A layout that was only ever worked out from another set-up stays marked so until the person changes it.)
+fn layout_for_raw(mons: &[layouts::Mon], from: &[layouts::Mon], mut current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
+    let uniform = RES_UNIFORM.load(Ordering::Relaxed);
+    let deco = deco_of();
+    // (A layout that was only ever worked out from another set-up stays marked so until the person changes it.)
+    let done = |d: Vec<BoundData>, derived: bool, how| {
         DERIVED_BASE.with(|b| *b.borrow_mut() = derived.then(|| layout_fingerprint(&d)));
-        return (d, "remembered for these monitors");
+        (d, how)
+    };
+    let carried = |bounds: &[BoundData], to: &[layouts::Mon]| {
+        let mut d = bounds.to_vec();
+        layouts::fit(&mut d, from, layouts::virtual_origin(from), to, uniform, &deco);
+        d
+    };
+    // No bounds file, or one that was damaged: then a remembered layout is all there is to go by.
+    let nothing = current.is_empty() && from.is_empty();
+    let remembered = layouts::config_for(mons);
+    if layouts::same_geometry(from, mons) && !layouts::degenerate(&current) {
+        let derived = remembered.is_some_and(|c| c.derived);
+        return done(current, derived, "as saved for these monitors");
     }
-    let text = model::load_text().unwrap_or_default();
-    let header = layouts::header_mons(&text);
-    let also = (!header.is_empty()).then(|| layouts::Config { mons: header, bounds: current.clone(), derived: text.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1") });
-    if let Some((om, mut od)) = layouts::closest_config(mons, also) {
-        layouts::fit(&mut od, &om, layouts::virtual_origin(&om), mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
-        keep_on_monitors(&mut od, mons);
-        DERIVED_BASE.with(|b| *b.borrow_mut() = Some(layout_fingerprint(&od)));
-        return (od, "carried over from a similar set-up");
+    if let Some(mut c) = remembered {
+        if nothing {
+            return done(c.bounds, c.derived, "remembered for these monitors (there was no bounds file)");
+        }
+        if !c.shared {
+            layouts::bring_along(&mut current, &mut c.bounds);
+        }
+        return done(layouts::at_places(&carried(&current, mons), &c.bounds, mons, &deco), c.derived, "remembered for these monitors");
     }
-    DERIVED_BASE.with(|b| *b.borrow_mut() = None);
-    (current, "as saved")
+    let also = (!from.is_empty()).then(|| {
+        let text = model::load_text().unwrap_or_default();
+        layouts::Config { mons: from.to_vec(), bounds: current.clone(), derived: text.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == "derived=1"), shared: true }
+    });
+    if let Some((om, od)) = layouts::closest_config(mons, also) {
+        let mut d = if nothing { od } else { layouts::at_places(&carried(&current, &om), &od, &om, &deco) };
+        layouts::fit(&mut d, &om, layouts::virtual_origin(&om), mons, uniform, &deco);
+        keep_on_monitors(&mut d, mons);
+        return done(d, true, "carried over from a similar set-up");
+    }
+    done(current, false, "as saved")
 }
 
 pub(crate) fn on_display_change() {
@@ -392,7 +415,7 @@ pub(crate) fn on_display_change_inner() {
     }
     // (The rescaling above may have changed the data: go on from what it was.)
     app(|a| a.data = before.clone());
-    let (mut data, how) = layout_for(&mons, before);
+    let (mut data, how) = layout_for(&mons, &old_mons, before);
     keep_on_monitors(&mut data, &mons);
     log(&format!("display change -> {key}: {how}"));
     // (A layout worked out from another set-up stays "derived" only if it is left as it was: note it as it is now.)

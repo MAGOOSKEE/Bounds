@@ -39,6 +39,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 ### Website
 - A new look, in light and dark, with a small desktop to try Bounds on, and a search in the wiki.
 ### Fixed
+- When a screen was connected or removed, bounds went back to how they were the last time that set of screens was in use: new ones were gone, removed ones were back, and names, looks and icons had changed back. Every set of screens has the same bounds now, each in its own place.
 - When Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two, and a bound that was lost that way gets its place back.
 - After that, bounds were no longer see-through.
 - On screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.

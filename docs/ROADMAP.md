@@ -57,6 +57,9 @@ Done:
 - A folder link has an order of its own: by name, the newest first, by type or the largest first. The icons of a bound can be
   sorted the same ways, once. Names are in Explorer's order, with "Part 2" before "Part 10".
 
+- The bounds, their names, looks and contents are the same on every set of screens; only their places and sizes belong to
+  one. (Up to 0.4.1 each set had bounds of its own. The first time an old set comes back, bounds only it has join the others.)
+
 Later:
 - Other languages, when there is someone who needs one and can proofread it.
 
@@ -68,15 +71,11 @@ Not tried yet:
 ## Proposals
 Ideas from what people ask for in tools like this one, the most wanted first. None is decided yet.
 
-1. **Bounds in front of your windows.** A shortcut brings all bounds up over whatever is open, slightly darkened behind
-   them; open something or press Esc and they are gone again. By far the most common wish, and the reason many people
-   do not use their desktop. Ctrl+Alt+B already goes to the bounds, but it has to put the windows away first.
-2. **Find anything on the desktop.** Start typing with a bound chosen and see the matches of all bounds and folder links,
+1. **Find anything on the desktop.** Start typing with a bound chosen and see the matches of all bounds and folder links,
    not only those of this one.
-3. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
-4. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
-5. **More rules for sorting.** By words in the name and by age ("screenshots older than a week"), next to the type.
-6. **More widgets.** What is playing now, with pause and next; the next appointments from a calendar's private link; a
+2. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
+3. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
+4. **More rules for sorting.** By words in the name and by age ("screenshots older than a week"), next to the type.
+5. **More widgets.** What is playing now, with pause and next; the next appointments from a calendar's private link; a
    picture or a slideshow of a folder; the battery.
-7. **Icons in one colour.** All icons of a bound in the colour of its theme.
-8. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.
+6. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.
