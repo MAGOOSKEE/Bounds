@@ -494,6 +494,30 @@ pub(crate) fn hover_clear_poll() {
     }
 }
 
+static HOVER_ON: AtomicBool = AtomicBool::new(false);
+
+/// Look at where the pointer is, several times a second, for as long as a bound is pointed at or stands open.
+pub(crate) fn hover_watch() {
+    if !HOVER_ON.swap(true, Ordering::Relaxed) {
+        unsafe { SetTimer(Some(CTL.with(|c| c.get())), T_HOVER, 70, None) };
+    }
+}
+
+pub(crate) fn hover_tick() {
+    hover_poll();
+    // With nothing to look after it stops, so that Bounds does not wake the processor all day. The next
+    // movement of the mouse over a bound starts it again.
+    let busy = MODAL.with(|m| m.get()) > 0
+        || DEMO_CURSOR.lock().map(|d| d.is_some()).unwrap_or(false)
+        || app(|a| a.wins.iter().any(|w| w.hover_win || w.no_reveal || w.reveal != 0.0 || w.reveal_to != 0.0 || w.drag.is_some())).unwrap_or(true);
+    if !busy {
+        HOVER_ON.store(false, Ordering::Relaxed);
+        unsafe {
+            let _ = KillTimer(Some(CTL.with(|c| c.get())), T_HOVER);
+        }
+    }
+}
+
 pub(crate) fn hover_poll() {
     hover_clear_poll();
     if QH_HIDDEN.load(Ordering::Relaxed) || MODAL.with(|m| m.get()) > 0 {

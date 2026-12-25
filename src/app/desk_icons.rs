@@ -701,6 +701,7 @@ pub(crate) fn reveal_set(hwnd: HWND, target: f32) {
     })
     .flatten();
     if go.is_some() {
+        hover_watch();
         unsafe {
             if target > 0.0 {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

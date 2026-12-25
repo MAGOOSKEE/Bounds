@@ -30,6 +30,7 @@ them after an update. Keep each item to one plain sentence.
 - Use your bounds without a mouse: Ctrl+Alt+B shows the desktop and goes to them, Tab goes to the next one, and a line shows where you are.
 - With the keyboard: Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.
 - The list of widgets in the Create menu shows as many as fit on the screen, and More leads to the rest.
+- Bounds is on your desktop sooner after an update or when you open it, and does even less while nothing happens.
 - If Bounds ever crashes, it starts again by itself.
 - The settings open in the middle of the screen you are working on, and always fit on it.
 - Fixed: when Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two. A bound that was lost that way gets its place back, too.

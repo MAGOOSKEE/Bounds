@@ -89,6 +89,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             LRESULT(1)
         }
         WM_MOUSEMOVE => {
+            hover_watch();
             let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             // Track leave so hover controls hide again.

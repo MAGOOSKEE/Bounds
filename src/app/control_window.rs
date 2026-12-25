@@ -328,7 +328,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_HOVER => {
-            hover_poll();
+            hover_tick();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_RAISE => {

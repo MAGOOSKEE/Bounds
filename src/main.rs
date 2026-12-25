@@ -669,14 +669,17 @@ fn probe_host(parent: HWND) -> Probe {
 fn wait_for_desktop() {
     use std::time::{Duration, Instant};
     let start = Instant::now();
-    let uptime_s = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
-    // Right after the computer started everything is still arriving; later it is only a short pause.
-    let settle = if uptime_s < 600 { Duration::from_millis(2000) } else { Duration::from_millis(300) };
+    let mut settle = Duration::from_secs(2);
+    let mut age = 0;
     let mut last: (String, i32) = (String::new(), -1);
     let mut since = Instant::now();
     loop {
         let ready = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()).is_ok() } && native::listview().is_some();
         if ready {
+            // Just after signing in everything is still arriving. When Explorer has been there for a while (Bounds
+            // was updated, or opened by hand) two looks that agree are enough.
+            age = age_of(native::listview().unwrap_or_default());
+            settle = Duration::from_millis(if age < 300 { 2000 } else { 40 });
             let state = (layouts::signature(&layouts::monitors()), native::item_count());
             if state != last {
                 last = state;
@@ -690,9 +693,9 @@ fn wait_for_desktop() {
         if start.elapsed() > Duration::from_secs(180) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(if settle.as_millis() > 100 { Duration::from_millis(250) } else { settle });
     }
-    log(&format!("desktop ready after {} ms (uptime {} s): {} icons, {}", start.elapsed().as_millis(), uptime_s, last.1, last.0));
+    log(&format!("desktop ready after {} ms (Explorer is {age} s old): {} icons, {}", start.elapsed().as_millis(), last.1, last.0));
 }
 
 fn pick_host(progman: HWND) -> HWND {
@@ -1845,9 +1848,15 @@ fn system_fonts(dpi: u32) -> (HFONT, HFONT) {
 /// How long the Bounds that is already running has been up (0 if that cannot be told).
 fn running_seconds() -> u64 {
     unsafe {
-        let Ok(ctl) = FindWindowW(w!("BoundsCtl"), PCWSTR::null()) else { return 0 };
+        FindWindowW(w!("BoundsCtl"), PCWSTR::null()).map_or(0, |ctl| age_of(ctl))
+    }
+}
+
+/// How many seconds ago the program that this window belongs to was started (0 if it cannot be told).
+fn age_of(hwnd: HWND) -> u64 {
+    unsafe {
         let mut pid = 0u32;
-        GetWindowThreadProcessId(ctl, Some(&mut pid));
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
         let (mut made, mut ended, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
         let ok = GetProcessTimes(process, &mut made, &mut ended, &mut kernel, &mut user).is_ok();
@@ -2060,7 +2069,7 @@ fn main() {
             TAB_ANIM_LEN.store(ms, Ordering::Relaxed);
         }
         TEST_INPUT.store(std::env::var_os("BOUNDS_TEST").is_some(), Ordering::Relaxed);
-        SetTimer(Some(ctl), T_HOVER, 70, None);
+        hover_watch();
         SetTimer(Some(ctl), T_FIRSTRUN, 2500, None);
         SetTimer(Some(ctl), T_GUARD, 500, None);
         start_mouse_watcher();

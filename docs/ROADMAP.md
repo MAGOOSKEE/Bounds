@@ -50,9 +50,10 @@ Done:
 - The memory the graphics driver holds on to is given back after a burst of drawing (84 to 57 MB in a trial on a real card).
 
 - Bounds without a mouse: Ctrl+Alt+B from anywhere (with Shift where AltGr+B types a character), Tab, Ctrl+Tab, the menu key, typing a name, Backspace, Page Up and Down in a calendar, and a line round the bound that has the keyboard. A screen reader is told which bound it is.
+- Speed, measured in a virtual machine: the bounds show 0.14 s after the start (it was 0.6 s; just after signing in it still waits for the desktop to be complete). At rest Bounds uses 0.9 million processor cycles a second (it was 5.8), because it no longer looks for the pointer all the time. The settings open in under half a second.
 
 Next, in this order:
-- Speed, and more tests.
+- More tests.
 - Translations (waits for an answer: which languages, and who checks them).
 
 Not tried yet:
