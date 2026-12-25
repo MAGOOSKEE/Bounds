@@ -152,6 +152,37 @@ pub fn degenerate(bounds: &[BoundData]) -> bool {
     bounds.len() >= 2 && bounds.iter().all(|b| (b.x, b.y) == (bounds[0].x, bounds[0].y))
 }
 
+/// A bound that was saved after its window was gone: in the corner, and no larger than the smallest window there is
+/// (80 x 56, which is what the next start makes of it). Up to 0.4.1 that happened when Explorer stopped.
+fn lost(b: &BoundData) -> bool {
+    let dpi = if b.dpi > 0 { b.dpi } else { 96 };
+    (b.x, b.y) == (0, 0) && b.w * 96 / dpi <= 80 && (b.rolled || b.h * 96 / dpi <= 60)
+}
+
+/// Give lost bounds their place and size back from an older layout (`older`: the newest first), or put them at `free`
+/// if none knows them. How many there were.
+pub fn mend(bounds: &mut [BoundData], older: impl Iterator<Item = Vec<BoundData>>, free: (i32, i32)) -> usize {
+    let n = bounds.iter().filter(|b| lost(b)).count();
+    if n == 0 {
+        return 0;
+    }
+    for old in older {
+        for b in bounds.iter_mut().filter(|b| lost(b)) {
+            if let Some(o) = old.iter().find(|o| o.id == b.id && o.widget == b.widget && !lost(o)) {
+                (b.x, b.y, b.w, b.h, b.dpi, b.cell_w, b.cell_h) = (o.x, o.y, o.w, o.h, o.dpi, o.cell_w, o.cell_h);
+            }
+        }
+        if !bounds.iter().any(lost) {
+            return n;
+        }
+    }
+    for (i, b) in bounds.iter_mut().filter(|b| lost(b)).enumerate() {
+        let step = 30 * i as i32;
+        (b.x, b.y, b.w, b.h, b.dpi) = (free.0 + step, free.1 + step, 300, 220, 96);
+    }
+    n
+}
+
 /// The text of a bounds file with the monitor set-up it belongs to at the top. `derived`: the layout
 /// was worked out from another set-up's and has not been touched since (a poorer starting point).
 pub fn with_header(mons: &[Mon], bounds: &[BoundData], derived: bool) -> String {
@@ -1204,6 +1235,36 @@ mod fit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What 0.4.1 saved when Explorer stopped is put right; everything else is left alone.
+    #[test]
+    fn lost_bounds_get_their_place_back() {
+        let gone = |id| BoundData { x: 0, y: 0, w: 63, h: 54, dpi: 96, ..BoundData::new(id, "Work", 0, 0) };
+        let place = |b: &BoundData| (b.x, b.y, b.w, b.h);
+        let good = BoundData { w: 500, h: 260, dpi: 96, ..BoundData::new(1, "Work", 900, 80) };
+
+        // The newest layout was saved after it happened; the one before that knows the place.
+        let mut now = [gone(1)];
+        assert_eq!(mend(&mut now, [vec![gone(1)], vec![good.clone()]].into_iter(), (60, 60)), 1);
+        assert_eq!(place(&now[0]), (900, 80, 500, 260));
+
+        // Rolled up, only its width gives it away. The file can also say zero for all four.
+        let mut now = [BoundData { h: 301, rolled: true, ..gone(1) }, BoundData { w: 0, h: 0, ..gone(2) }];
+        assert_eq!(mend(&mut now, std::iter::once(vec![good.clone()]), (60, 60)), 2);
+        assert_eq!(place(&now[0]), (900, 80, 500, 260));
+        assert_eq!(place(&now[1]), (60, 60, 300, 220));
+
+        // After another start of 0.4.1 it has the smallest size a window can have.
+        let mut now = [BoundData { w: 80, h: 56, ..gone(1) }];
+        assert_eq!(mend(&mut now, std::iter::once(vec![good.clone()]), (60, 60)), 1);
+        assert_eq!(place(&now[0]), (900, 80, 500, 260));
+
+        // A real bound in the corner, a small one elsewhere: not touched.
+        let mut now = [BoundData { x: 0, y: 0, ..good.clone() }, BoundData { x: 400, y: 0, ..gone(2) }];
+        let before: Vec<_> = now.iter().map(place).collect();
+        assert_eq!(mend(&mut now, std::iter::once(vec![good]), (60, 60)), 0);
+        assert_eq!(now.iter().map(place).collect::<Vec<_>>(), before);
+    }
 
     /// A layout comes back at the size it was saved at, on a display at any scaling.
     #[test]

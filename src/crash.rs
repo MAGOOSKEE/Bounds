@@ -36,3 +36,31 @@ pub fn last_note() -> Option<String> {
 pub fn clear_note() {
     let _ = std::fs::remove_file(data_dir().join("crash.txt"));
 }
+
+/// Should Bounds be started again after it ended with this exit code? Only after a crash: Windows' own error codes
+/// begin at 0xC0000000, while closing it or ending it in Task Manager gives a small number. And only if it had been
+/// running for a while, so one that crashes as it starts is not started over and over.
+pub fn start_again(code: u32, ran: std::time::Duration) -> bool {
+    const CTRL_C: u32 = 0xC000_013A;
+    const SIGNING_OUT: u32 = 0xC000_0142;
+    code >= 0xC000_0000 && code != CTRL_C && code != SIGNING_OUT && ran.as_secs() >= 120
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn starts_again_only_after_a_crash() {
+        let long = Duration::from_secs(600);
+        for crash in [0xC000_0005, 0xC000_0409, 0xC000_00FD] {
+            assert!(start_again(crash, long));
+            assert!(!start_again(crash, Duration::from_secs(5)));
+        }
+        // Closed, ended in Task Manager, a debugger, Ctrl+C, signing out.
+        for ended in [0, 1, 0x4001_0004, 0xC000_013A, 0xC000_0142] {
+            assert!(!start_again(ended, long));
+        }
+    }
+}

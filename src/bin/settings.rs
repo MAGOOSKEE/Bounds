@@ -14,13 +14,14 @@ use bounds_core::theme::{self, Border, Theme};
 use bounds_core::{credits, find, integration, ipc, layouts, link, look, model, reel::Reel, settings, setup, sort, store, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW};
+use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, EnumFontFamiliesExW, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, TEXTMETRICW};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, EnumThreadWindows, FindWindowW, IsWindowVisible, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, EnumThreadWindows, FindWindowW, GetCursorPos, IsWindowVisible, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
 use windows::Win32::UI::Shell::ShellExecuteW;
 
 slint::include_modules!();
@@ -1002,6 +1003,41 @@ impl Paint {
     }
 }
 
+/// How large the settings open where there is room (as in settings.slint).
+const SIZE: (f32, f32) = (1100.0, 760.0);
+
+/// Where a window of this size (without its frame, at 100%) goes on a screen: in the middle of the part the taskbar
+/// leaves free, and no larger than it. Left, top, width and height without the frame, in the screen's pixels.
+fn middle_of(free: (i32, i32, i32, i32), scale: f32, size: (f32, f32)) -> (i32, i32, u32, u32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let (frame_w, frame_h) = (px(16.0), px(39.0));
+    let (left, top, right, bottom) = free;
+    let w = (px(size.0) + frame_w).min(right - left);
+    let h = (px(size.1) + frame_h).min(bottom - top);
+    (left + (right - left - w) / 2, top + (bottom - top - h) / 2, (w - frame_w).max(1) as u32, (h - frame_h).max(1) as u32)
+}
+
+/// Before it is shown: put a window in the middle of the screen the pointer is on.
+fn place_on_screen(w: &slint::Window, size: (f32, f32)) {
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut dpi, mut dpi_y) = (96u32, 96u32);
+    unsafe {
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let screen = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
+        if !GetMonitorInfoW(screen, &mut mi).as_bool() {
+            return;
+        }
+        let _ = GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+    }
+    let free = (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
+    let scale = dpi as f32 / 96.0;
+    let (x, y, width, height) = middle_of(free, scale, size);
+    w.set_position(slint::PhysicalPosition::new(x, y));
+    // (Not in pixels: Windows makes the window for the first screen, and scales it when it gets to this one.)
+    w.set_size(slint::LogicalSize::new(width as f32 / scale, height as f32 / scale));
+}
+
 /// The visible windows of this thread.
 fn own_windows() -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, out: LPARAM) -> windows::core::BOOL {
@@ -1604,6 +1640,9 @@ fn main() {
                             18 => u.invoke_store_shown(),
                             _ => {}
                         }
+                        if hidden {
+                            place_on_screen(u.window(), SIZE);
+                        }
                         let _ = u.show();
                     }
                     return;
@@ -1617,6 +1656,7 @@ fn main() {
                     u.invoke_show_imported();
                 }
                 if hidden {
+                    place_on_screen(u.window(), SIZE);
                     let _ = u.show();
                 }
             };
@@ -2226,6 +2266,7 @@ fn main() {
             if let (Some(p), Some(u)) = (page, uw.upgrade()) {
                 u.set_tutorial_step(0);
                 u.set_page(p);
+                place_on_screen(u.window(), SIZE);
                 let _ = u.show();
                 shown.apply();
             }
@@ -2235,6 +2276,7 @@ fn main() {
         let o = open.clone();
         w.on_later(move || o(None));
         w.on_configure(move || open(Some(12)));
+        place_on_screen(w.window(), (460.0, 456.0));
         if let Err(e) = w.show() {
             cannot_start("Showing the window", e);
         }
@@ -2244,11 +2286,29 @@ fn main() {
         }
         return;
     }
+    place_on_screen(ui.window(), SIZE);
     if let Err(e) = ui.show() {
         cannot_start("Showing the window", e);
     }
     paint.apply();
     if let Err(e) = slint::run_event_loop() {
         cannot_start("Running the window", e);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_opens_inside_the_screen() {
+        // A large screen: its own size, in the middle.
+        assert_eq!(middle_of((0, 0, 2560, 1392), 1.0, SIZE), (722, 296, 1100, 760));
+        // Laptops, one with the taskbar on the left, and a second screen to the left of the first.
+        for (free, scale) in [((0, 0, 1366, 728), 1.0), ((0, 0, 1920, 1008), 1.5), ((72, 0, 1920, 1080), 1.25), ((-1600, 40, 0, 1128), 1.5)] {
+            let (x, y, w, h) = middle_of(free, scale, SIZE);
+            let (right, bottom) = (x + w as i32 + (16.0 * scale).round() as i32, y + h as i32 + (39.0 * scale).round() as i32);
+            assert!(x >= free.0 && y >= free.1 && right <= free.2 && bottom <= free.3, "{x},{y} {w}x{h} in {free:?}");
+        }
     }
 }

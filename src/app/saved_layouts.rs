@@ -299,6 +299,16 @@ pub(crate) fn deco_of() -> impl Fn(&BoundData) -> (i32, i32, i32) {
 /// for the most similar set-up, carried over (and the bounds file's own, if it says what it was for).
 pub(crate) fn layout_for(mons: &[layouts::Mon], current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
     let (mut d, how) = layout_for_raw(mons, current);
+    let older = layouts::list().into_iter().filter_map(|m| layouts::read(&m.id)).map(|mut l| {
+        layouts::remap(&mut l.bounds, &l.meta, mons, RES_UNIFORM.load(Ordering::Relaxed), &deco_of());
+        l.bounds
+    });
+    let (ox, oy) = layouts::virtual_origin(mons);
+    let corner = mons.iter().find(|m| m.primary).or(mons.first()).map(|m| (m.rect.left + 60 - ox, m.rect.top + 60 - oy)).unwrap_or((60, 60));
+    let mended = layouts::mend(&mut d, older, corner);
+    if mended > 0 {
+        log(&format!("{mended} bounds had been saved without a place: put back from an older layout"));
+    }
     adapt_to_icon_cell(&mut d, mons);
     (d, how)
 }

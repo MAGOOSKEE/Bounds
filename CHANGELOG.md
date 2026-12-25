@@ -28,7 +28,9 @@ them after an update. Keep each item to one plain sentence.
 - Bounds gives back the memory its drawing needed for a moment: about a third less with many bounds.
 - The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
 - The list of widgets in the Create menu shows as many as fit on the screen, and More leads to the rest.
-- Fixed: when Explorer stopped or was restarted, every bound lost its place and size. They now come back where they were within a second or two.
+- If Bounds ever crashes, it starts again by itself.
+- The settings open in the middle of the screen you are working on, and always fit on it.
+- Fixed: when Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two. A bound that was lost that way gets its place back, too.
 - Fixed: after that, bounds were no longer see-through.
 - Fixed: on screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.
 - Fixed: on a second screen with other scaling, the menus and hints of Bounds were too small or too large.

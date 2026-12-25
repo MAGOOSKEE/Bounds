@@ -1936,12 +1936,20 @@ fn main() {
         }
         return;
     }
-    // Watchdog: waits for the main process to die, then puts every icon back.
+    // Watchdog: waits for the main process to die, then puts every icon back. After a crash it starts Bounds again.
     if let Some(pid) = args_value("--watchdog").and_then(|p| p.parse::<u32>().ok()) {
         unsafe {
-            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let since = std::time::Instant::now();
                 WaitForSingleObject(h, INFINITE);
                 native::restore_all();
+                let mut code = 0u32;
+                if GetExitCodeProcess(h, &mut code).is_ok() && bounds_core::crash::start_again(code, since.elapsed()) {
+                    log(&format!("Bounds crashed ({code:#010x}): starting it again"));
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg("--restart").spawn();
+                    }
+                }
             }
         }
         return;
