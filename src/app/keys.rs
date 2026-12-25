@@ -336,7 +336,7 @@ pub(crate) fn select(hwnd: HWND, i: usize) {
         let wi = win_index(a, hwnd)?;
         let l = lay(hwnd, &cr, false, cell, a.icon_px);
         let w = &mut a.wins[wi];
-        let (row, visible) = (i as i32 / cols_of(&l, &cr), ((cr.bottom - l.title_h - l.pad) / l.ch).max(1));
+        let (row, visible) = (i as i32 / cols_of(&l, &cr), rows_shown(&l, &cr));
         w.scroll = w.scroll.clamp((row - visible + 1).max(0), row).min(max_scroll(&l, &cr, w.items.len()));
         (w.sel, w.anchor) = (vec![i], Some(i));
         Some(())

@@ -60,6 +60,7 @@ pub(crate) fn bound_command(id: u32, rest: &[&str]) {
                     "theme" => d.theme = value.to_string(),
                     "locked" => d.locked = *value == "1",
                     "explore" => d.explore = *value == "1",
+                    "order" => d.order = bounds_core::order::Order::from_file(value),
                     _ => {}
                 }
                 let group = if d.tab == 0 { d.id } else { d.tab };

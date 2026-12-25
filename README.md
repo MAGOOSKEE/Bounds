@@ -67,11 +67,11 @@
   </tr>
   <tr>
     <td><img src="assets/demos/portal.gif" alt="A folder link opening folders in place."></td>
-    <td><img src="assets/demos/snap.gif" alt="A bound snapping next to another, keeping the gap."></td>
+    <td><img src="assets/demos/order.gif" alt="A Downloads folder with small previews of its pictures, sorted by name, by newest first, by type and by largest first."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Folder links</b>: any folder, right on the desktop</sub></td>
-    <td align="center"><sub><b>Snapping</b>: lines up and keeps your gap</sub></td>
+    <td align="center"><sub><b>Previews and order</b>: by name, newest first, by type or by size</sub></td>
   </tr>
   <tr>
     <td><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide everything on it and to bring it back."></td>
@@ -115,11 +115,11 @@
   </tr>
   <tr>
     <td><img src="assets/demos/resize.gif" alt="Resizing a bound by a corner and a side, with its size in icon cells beside the pointer."></td>
-    <td><img src="docs/images/simple-editor.png" alt="The Simple Theme Editor: swatches, hue, saturation, brightness and opacity sliders, and a live preview."></td>
+    <td><img src="assets/demos/snap.gif" alt="A bound snapping next to another, keeping the gap."></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Resize in cells</b>: any size, snapping to whole cells, shown as you drag</sub></td>
-    <td align="center"><sub><b>Simple Theme Editor</b>: one colour makes the whole look</sub></td>
+    <td align="center"><sub><b>Snapping</b>: lines up and keeps your gap</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/images/themes-night.webp" alt="Six bounds in the Castle, Campfire, Night City, Fairy Lights, Blueprint and Candy Cane themes." width="100%"></td>
@@ -178,6 +178,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 <summary><b>Folder links</b></summary>
 
 - Show any folder on the desktop, and explore its folders in place with a clickable path.
+- Small previews of pictures, films and PDFs, and an order for each folder link: name, newest first, type or size.
 - Drag files out to move them, or delete them to the Recycle Bin.
 
 </details>

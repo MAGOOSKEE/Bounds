@@ -618,6 +618,7 @@ def make_files(root):
         "Documents/Photos": ["Beach.jpg", "Mountains.jpg", "Birthday.jpg", "Garden.png"],
         "Documents/Music": ["Playlist.m3u", "Live set.mp3"],
         "Documents/Work": ["Report.pdf", "Slides.pptx"],
+        "Downloads": ["Mountains.jpg", "Forest.jpg", "Trip plan.pdf", "City.jpg", "Notes.txt", "Beach.jpg", "Morning.mp3", "Sunset.jpg"],
         "Games": ["Racing.url", "Puzzle.url", "Space.url", "Chess.url", "Cards.url"],
         "Music": ["Album one.mp3", "Album two.mp3", "Podcast.mp3"],
         "Videos": ["Holiday.mp4", "Concert.mp4"],
@@ -812,7 +813,7 @@ def items(*names):
 def pop_row(d, h, k):
     """The middle of row k in the little Create menu, or in the list beside it."""
     l, t, _, _ = window_rect(h)
-    return (l + 70, t + int(1 + d.s(2) + d.s(24) * (k + 0.5)))
+    return (l + 70, t + int(1 + d.s(4) + d.s(30) * (k + 0.5)))
 
 
 def draw_a_bound(d, a, b, still=None):
@@ -1041,6 +1042,19 @@ def scene_portal(exe):
     d.glide(*up, 0.7)
     d.click(*up, hold_after=0.8)
     d.glide(r + 90, b + 40, 0.7)
+    return d
+
+
+def scene_order(exe):
+    """A folder of pictures and papers with previews, sorted one way after the other."""
+    d = Demo(exe, "order", bound(1, "Downloads", 240, 140, *cells(5, 2), "Downloads", theme="glass"))
+    d.start()
+    d.hold(0.4)  # (The previews come a moment after the icons.)
+    d.label = "Sort by: Name"
+    d.hold(1.6)
+    for order, label in (("newest", "Newest first"), ("type", "Type"), ("largest", "Largest first")):
+        d.change(f"bound\t1\tset\torder\t{order}", "Sort by: " + label)
+        d.hold(1.6)
     return d
 
 
@@ -1482,7 +1496,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
-          "widgets": scene_widgets,
+          "widgets": scene_widgets, "order": scene_order,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,

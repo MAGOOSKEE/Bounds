@@ -17,6 +17,8 @@ export struct BoundRow {
     locked: bool,
     bar: int,
     explore: bool,
+    // how a folder link is sorted, as a number in `orders`
+    order: int,
 }
 
 export struct SortRow {
@@ -38,9 +40,15 @@ export struct TutorialStep {
     hint: string,
 }
 
+export struct NewsLine {
+    text: string,
+    // the name of the notes below it
+    head: bool,
+}
+
 export struct Release {
     version: string,
-    items: [string],
+    items: [NewsLine],
 }
 
 export struct LayoutRow {
@@ -187,6 +195,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> ask-name;
     // Your bounds
     in property <[BoundRow]> bounds;
+    in property <[BoundRow]> folder-links;
+    in property <[string]> orders;
     // Updates / about
     in property <string> version;
     in-out property <bool> auto-update: true;
@@ -393,6 +403,7 @@ export component SettingsWindow inherits Window {
     callback bound-lock(int, bool);
     callback bound-bar(int, int);
     callback bound-explore(int, bool);
+    callback bound-order(int, int);
     callback bound-delete(int);
     // Type sorting: where new desktop items go. Index 0 of the targets leaves them on the desktop.
     in property <[string]> sort-targets;
@@ -742,10 +753,14 @@ export component SettingsWindow inherits Window {
                             padding: 16px;
                             padding-top: 14px;
                             spacing: 9px;
-                            for line in rel.items: HorizontalLayout {
-                                spacing: 12px;
-                                Rectangle { width: 4px; Rectangle { y: 7px; width: 4px; height: 4px; border-radius: 2px; background: Look.faint; } }
-                                Words { text: line; horizontal-stretch: 1; }
+                            for line[i] in rel.items: VerticalLayout {
+                                padding-top: line.head && i > 0 ? 10px : 0px;
+                                if line.head: Text { text: line.text; color: Look.text; font-size: 14px; font-weight: 600; }
+                                if !line.head: HorizontalLayout {
+                                    spacing: 12px;
+                                    Rectangle { width: 4px; Rectangle { y: 7px; width: 4px; height: 4px; border-radius: 2px; background: Look.faint; } }
+                                    Words { text: line.text; horizontal-stretch: 1; }
+                                }
                             }
                         }
                     }
@@ -769,6 +784,36 @@ export component SettingsWindow inherits Window {
                                 { lead: "Move files out", rest: "Drag them onto the desktop. Bounds asks first." },
                                 { lead: "Delete files", rest: "Select them and press Delete. They go to the Recycle Bin after you say yes." },
                             ];
+                        }
+                    }
+                    if root.folder-links.length > 0: Group {
+                        Strip {
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                Text { text: "Your folder links"; color: Look.text; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { width: 150px; text: "Sort by"; color: Look.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                Text { width: 150px; text: "Open folders"; color: Look.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                            }
+                        }
+                        for f[n] in root.folder-links: Rectangle {
+                            height: 60px;
+                            if n > 0: Rectangle { y: 0px; height: 1px; background: Look.rule; }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: f.title; color: Look.text; font-size: 14px; font-weight: 500; overflow: elide; }
+                                    Text { text: f.detail; color: Look.dim; font-size: 12px; overflow: elide; }
+                                }
+                                VerticalLayout { alignment: center; Pick { width: 150px; label: "Sort " + f.title + " by"; model: root.orders; current-index: f.order; picked(i) => { root.bound-order(f.id, i); } } }
+                                VerticalLayout { alignment: center; Pick { width: 150px; label: "Where folders in " + f.title + " open"; model: ["In Explorer", "In this bound"]; current-index: f.explore ? 1 : 0; picked(i) => { root.bound-explore(f.id, i == 1); } } }
+                            }
                         }
                     }
                 }

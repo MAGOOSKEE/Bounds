@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bounds_core::frame::{Fill, Frame, Pic};
+use bounds_core::order::ORDERS;
 use bounds_core::scale::scaled;
 use bounds_core::theme::{self, Border, Theme};
 use bounds_core::{credits, find, integration, ipc, layouts, link, look, model, reel::Reel, settings, setup, sort, store, update};
@@ -45,7 +46,7 @@ fn bound_rows() -> Vec<BoundRow> {
             if d.tab != 0 {
                 detail.push_str("  ·  in a tab group");
             }
-            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { 1 } else { i32::from(!d.widget.is_empty()) * 2 }, detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, bar: d.bar as i32, explore: d.explore }
+            BoundRow { id: d.id as i32, title: d.title.clone().into(), kind: if portal { 1 } else { i32::from(!d.widget.is_empty()) * 2 }, detail: detail.into(), theme_index: themes.iter().position(|t| t.id == d.theme).unwrap_or(0) as i32, locked: d.locked, bar: d.bar as i32, explore: d.explore, order: ORDERS.iter().position(|o| o.0 == d.order).unwrap_or(0) as i32 }
         })
         .collect()
 }
@@ -809,7 +810,8 @@ const DROPDOWN: Demo = ("At the top of the screen", reel!("dropdown"));
 const TABS: Demo = ("Stacking bounds", reel!("tabs"));
 const TAB_STYLES: Demo = ("Tab styles", reel!("tab-styles"));
 const TITLEBAR: Demo = ("Title bars", reel!("titlebar"));
-const PORTAL: Demo = ("Folder links", reel!("portal"));
+const PORTAL: Demo = ("Opening folders", reel!("portal"));
+const ORDER: Demo = ("Previews and order", reel!("order"));
 const SNAP: Demo = ("Lining up", reel!("snap"));
 const LAYOUTS: Demo = ("Bringing a layout back", reel!("layouts"));
 const SORT: Demo = ("Sorting", reel!("sort"));
@@ -843,7 +845,7 @@ fn demos_for(page: i32, step: i32) -> &'static [Demo] {
     match page {
         0 => &[WELCOME],
         2 => &[SNAP, RESIZE, LAYOUTS],
-        8 => &[PORTAL],
+        8 => &[PORTAL, ORDER],
         9 => &[HIDE],
         10 => &[ROLLUP, DOCK, DROPDOWN],
         11 => &[TABS, TAB_STYLES],
@@ -857,15 +859,18 @@ fn demos_for(page: i32, step: i32) -> &'static [Demo] {
 /// The notes in CHANGELOG.md, newest first: (version, items).
 fn releases() -> Vec<Release> {
     let mut out: Vec<Release> = vec![];
-    let mut cur: Option<(String, Vec<SharedString>)> = None;
+    let mut cur: Option<(String, Vec<NewsLine>)> = None;
     for line in include_str!("../../CHANGELOG.md").lines() {
         if let Some(v) = line.strip_prefix("## ") {
             if let Some((ver, items)) = cur.take() {
                 out.push(Release { version: ver.into(), items: ModelRc::from(Rc::new(VecModel::from(items))) });
             }
             cur = Some((v.trim().to_string(), vec![]));
-        } else if let (Some(item), Some((_, items))) = (line.strip_prefix("- "), cur.as_mut()) {
-            items.push(item.trim().into());
+        } else if let Some((_, items)) = cur.as_mut() {
+            let head = line.strip_prefix("### ");
+            if let Some(text) = head.or(line.strip_prefix("- ")) {
+                items.push(NewsLine { text: text.trim().into(), head: head.is_some() });
+            }
         }
     }
     if let Some((ver, items)) = cur {
@@ -1151,6 +1156,9 @@ fn main() {
     let bounds_model = Rc::new(VecModel::from(bound_rows()));
     let layouts_model = Rc::new(VecModel::from(layout_rows()));
     ui.set_bounds(ModelRc::from(bounds_model.clone()));
+    // (Follows the list above by itself.)
+    ui.set_folder_links(ModelRc::new(slint::FilterModel::new(bounds_model.clone(), |r: &BoundRow| r.kind == 1)));
+    ui.set_orders(ModelRc::from(Rc::new(VecModel::from(ORDERS.iter().map(|o| SharedString::from(o.2)).collect::<Vec<_>>()))));
     ui.set_layouts(ModelRc::from(layouts_model.clone()));
 
     // A short message at the bottom.
@@ -1274,6 +1282,7 @@ fn main() {
     });
     ui.on_bound_lock(|id, v| { ipc::send(&format!("bound\t{id}\tset\tlocked\t{}", v as i32)); });
     ui.on_bound_bar(|id, i| { ipc::send(&format!("bound\t{id}\tset\tbar\t{}", i.clamp(0, 3))); });
+    ui.on_bound_order(|id, i| { ipc::send(&format!("bound\t{id}\tset\torder\t{}", ORDERS[i.clamp(0, ORDERS.len() as i32 - 1) as usize].1)); });
     ui.on_bound_explore(|id, v| { ipc::send(&format!("bound\t{id}\tset\texplore\t{}", v as i32)); });
     {
         let need = need_app.clone();

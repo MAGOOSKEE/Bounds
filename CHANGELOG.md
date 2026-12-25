@@ -1,48 +1,52 @@
 # What's new
 
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
-them after an update. Keep each item to one plain sentence.
+them after an update. Keep each item to one plain sentence, and give a long list headings (###).
 
 ## 0.5.0
-- The settings window is new from top to bottom: clearer pages, larger writing, and less to read before you get to work.
-- It has a light and a dark look. It follows Windows, or choose one under Settings, Light or dark.
-- Find a setting: type what you are looking for in the box at the top left, or press Ctrl+F.
-- Every button, list and slider can be used with the keyboard, and shows where you are. Ctrl+Tab goes to the next tab.
-- Themes are shown on your own wallpaper, with as much of it showing through as on the desktop.
-- The recordings in the settings are sharp in every window size.
-- Bounds asks before it removes a bound, a layout or a theme.
-- Animations are off in the settings when they are off in Windows.
-- Store: more widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
-- Nine new widgets in it: A saying a day, Daylight, Focus timer, Habits, Headlines, Moon, Network, The year and World clock.
-- Five new decorative themes in it: Desert, Little Train, Moon Base, Picket Fence and Theatre.
-- The weather, PC, countdown, water, to-do and graphics card widgets are drawn anew.
-- “Add to Bounds” buttons in the website's store. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.
-- You can send in your own widgets and themes for the store. Each one is looked at first.
-- A theme file can no longer point to a picture on another computer.
-- Widgets have icons. The system widget shows one for the processor, the memory and the disk.
-- Look through the calendar: the arrows beside the month's name, or the mouse wheel, go to another month. Click the name to come back.
-- A script can draw 67 icons with one line. The wiki shows all of them.
-- A script can fill shapes, ask for the time in another time zone, and see how busy the network is.
-- The menus on the desktop show the colours of every theme, and an icon for each kind of widget.
-- Icons are sharp at every display scaling.
-- Bounds gives back the memory its drawing needed for a moment: about a third less with many bounds.
-- The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
+### On your desktop
 - Pictures, films and PDFs show a small preview instead of a plain icon, as they do in Explorer.
 - A folder link can show the newest files first, or sort by type or size: right-click its title bar and choose Sort by.
 - Names are sorted as in Explorer, with “Part 2” before “Part 10”.
 - Use your bounds without a mouse: Ctrl+Alt+B shows the desktop and goes to them, Tab goes to the next one, and a line shows where you are.
-- With the keyboard: Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.
-- The list of widgets in the Create menu shows as many as fit on the screen, and More leads to the rest.
-- Bounds is on your desktop sooner after an update or when you open it, and does even less while nothing happens.
+- With the keyboard, Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.
+- The menus show the colours of every theme and an icon for each kind of widget. The list of widgets shows as many as fit, and More leads to the rest.
+- Icons are sharp at every display scaling.
+### Store
+- More widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
+- Nine new widgets: A saying a day, Daylight, Focus timer, Habits, Headlines, Moon, Network, The year and World clock.
+- Five new decorative themes: Desert, Little Train, Moon Base, Picket Fence and Theatre.
+- “Add to Bounds” buttons on the website. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.
+- You can send in your own widgets and themes. Each one is looked at first.
+### Widgets
+- The weather, PC, countdown, water, to-do and graphics card widgets are drawn anew, and the system widget has icons.
+- Look through the calendar: the arrows beside the month's name, or the mouse wheel, go to another month. Click the name to come back.
+- A script can draw 67 icons, fill shapes, ask for the time in another time zone, and see how busy the network is.
+### Settings
+- The window is new from top to bottom: clearer pages, larger writing, and less to read before you get to work.
+- It has a light and a dark look. It follows Windows, or choose one under Settings, Light or dark.
+- Find a setting: type what you are looking for in the box at the top left, or press Ctrl+F.
+- Everything can be used with the keyboard, and shows where you are. Ctrl+Tab goes to the next tab.
+- Themes are shown on your own wallpaper, with as much of it showing through as on the desktop.
+- Bounds asks before it removes a bound, a layout or a theme.
+- The recordings are sharp in every window size, and animations are off when they are off in Windows.
+- The window opens in the middle of the screen you are working on, and always fits on it.
+### Speed and safety
+- Bounds is on your desktop sooner, and does even less while nothing happens.
+- It gives back the memory its drawing needed for a moment: about a third less with many bounds.
 - If Bounds ever crashes, it starts again by itself.
-- The settings open in the middle of the screen you are working on, and always fit on it.
-- Fixed: when Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two. A bound that was lost that way gets its place back, too.
-- Fixed: after that, bounds were no longer see-through.
-- Fixed: on screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.
-- Fixed: on a second screen with other scaling, the menus and hints of Bounds were too small or too large.
-- Fixed: two widgets that show how busy the processor is got in each other's way.
-- Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
-- Fixed: opening the settings while the welcome window was still open showed an empty window.
+- A theme file can no longer point to a picture on another computer.
+### Website
+- A new look, in light and dark, with a small desktop to try Bounds on, and a search in the wiki.
+### Fixed
+- When Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two, and a bound that was lost that way gets its place back.
+- After that, bounds were no longer see-through.
+- On screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.
+- On a second screen with other scaling, the menus and hints of Bounds were too small or too large.
+- Two widgets that show how busy the processor is got in each other's way.
+- The Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
+- Opening the settings while the welcome window was still open showed an empty window.
+- A bound showed a scroll bar although all its icons fitted, when it was a few pixels short of a whole row.
 
 ## 0.4.1
 - Widgets: a clock, a calendar, notes, and how busy your PC is. Draw an area on the desktop and choose Create Widget Here.

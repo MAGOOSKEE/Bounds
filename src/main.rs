@@ -1645,10 +1645,14 @@ fn item_rect(l: &Lay, cr: &RECT, scroll: i32, i: usize) -> RECT {
     RECT { left: x, top: y, right: x + l.cw, bottom: y + l.ch }
 }
 
+/// How many whole rows of icons show. (A row counts if it is a few pixels short: there is always some space below a name.)
+fn rows_shown(l: &Lay, cr: &RECT) -> i32 {
+    ((cr.bottom - l.title_h) / l.ch.max(1)).max(1)
+}
+
 fn max_scroll(l: &Lay, cr: &RECT, n: usize) -> i32 {
     let rows = n.div_ceil(cols_of(l, cr) as usize) as i32;
-    let visible = ((cr.bottom - l.title_h - l.pad) / l.ch).max(1);
-    (rows - visible).max(0)
+    (rows - rows_shown(l, cr)).max(0)
 }
 
 /// The scrollbar (track, thumb, max scroll) when the items do not all fit.
