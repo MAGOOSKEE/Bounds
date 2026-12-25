@@ -1,4 +1,5 @@
 -- name: Water
+-- icon: drop
 -- by: Bounds
 -- about: Counts your glasses of water. Click a drop to fill it. Every day starts at 0.
 -- size: 260 x 150

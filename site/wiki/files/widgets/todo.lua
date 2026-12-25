@@ -1,4 +1,5 @@
 -- name: To do
+-- icon: check
 -- by: Bounds
 -- about: Shows todo.txt from the widgets folder. Click a line to cross it out.
 -- size: 280 x 220

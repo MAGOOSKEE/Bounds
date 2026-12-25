@@ -68,6 +68,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::*;
+use windows::Win32::System::Power::RegisterSuspendResumeNotification;
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::*;
@@ -491,6 +492,7 @@ const WM_EDIT_CANCEL: u32 = WM_APP + 11;
 const T_RELOAD: usize = 1;
 const T_ANIM: usize = 77;
 const T_TABANIM: usize = 21;
+const T_TRIM: usize = 24;
 /// How long the lit tab takes to slide to the one you chose (a test can stretch it with BOUNDS_TAB_ANIM_MS).
 static TAB_ANIM_LEN: AtomicU64 = AtomicU64::new(170);
 thread_local! {
@@ -2056,6 +2058,8 @@ fn main() {
         });
         reload_all();
         widgets::wake();
+        // (PCs that stay half awake while they sleep tell only those that ask when they are back.)
+        let _ = RegisterSuspendResumeNotification(HANDLE(ctl.0), DEVICE_NOTIFY_WINDOW_HANDLE);
 
         // Daily autosave: a first check shortly after start, then every hour.
         SetTimer(Some(ctl), T_AUTOSAVE_FIRST, 20_000, None);

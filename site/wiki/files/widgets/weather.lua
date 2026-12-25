@@ -1,4 +1,5 @@
 -- name: Weather
+-- icon: sun_cloud
 -- by: Bounds
 -- about: Now and the next three days. Put your place in the script. Data from Open-Meteo (CC BY 4.0).
 -- size: 290 x 180

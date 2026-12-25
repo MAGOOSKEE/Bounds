@@ -1,4 +1,5 @@
 -- name: This PC
+-- icon: processor
 -- by: Bounds
 -- about: Processor, memory and battery, or the disk on a PC without a battery.
 -- size: 280 x 150

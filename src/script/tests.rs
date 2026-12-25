@@ -12,8 +12,20 @@ impl World for Pc {
     fn now(&mut self) -> Moment {
         Moment { year: 2026, month: 12, day: 25, hour: 17, minute: 21, second: 30 }
     }
-    fn time_text(&mut self) -> String {
-        "5:21 PM".into()
+    fn now_in(&mut self, zone: &str) -> Option<Moment> {
+        let hour = match zone {
+            "UTC" => 6,
+            z if z.ends_with("Time") => 23,
+            _ => return None,
+        };
+        Some(Moment { hour, ..self.now() })
+    }
+    fn time_text(&mut self, at: Option<(i64, i64)>) -> String {
+        let (h, m) = at.unwrap_or((17, 21));
+        format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+    }
+    fn network(&mut self) -> (f64, f64) {
+        (1234.5, 56.7)
     }
     fn date_text(&mut self, format: &str, day: (i64, i64, i64)) -> String {
         // About as long as the real thing, for the test that looks whether texts fit.
@@ -284,6 +296,27 @@ fn json_becomes_a_table() {
     assert_eq!(prints("print(json(nil))"), "nil  There is no text to read");
 }
 
+const NEWS: &str = "<rss><channel><title>News</title><item><title><![CDATA[Bees &amp; honey]]></title><link>https://www.bbc.com/news/1</link></item><item ><title>It&#8217;s raining</title></item></channel></rss>";
+
+#[test]
+fn more_to_draw_and_to_know() {
+    let r = run("function draw() shape({ 0, 0, 40, 0, 20, 30.5 }, { color = 'red' }) shape({}) shape({ 1, 2 }) end");
+    assert!(matches!(&r.shapes[..], [Shape::Area { corners, .. }] if corners[..] == [(0.0, 0.0), (40.0, 0.0), (20.0, 30.5)]), "{:?}", r.shapes);
+    for bad in ["shape({ 1, 2, 3 })", "shape({ 1, 2, 3, 4, 5, 'x' })", "shape({ 1, 2, 3, 4, 5, {} })", "shape({ 1, 2, 3, 4, 5, 1/0 })"] {
+        assert!(fails(&format!("function draw() {bad} end")).contains("corners of a shape"), "{bad}");
+    }
+    assert!(fails("local t = {} for i = 1, 1002 do t[i] = i end function draw() shape(t) end").contains("500 corners"));
+    assert!(fails("function draw() shape(5) end").contains("shape({ x1"));
+    assert_eq!(prints("print(now('UTC').hour, now('Nowhere'), time_text(now('Tokyo Standard Time')), time_text({ hour = 0 }), time_text())"), "6  nil  11:21 PM  12:00 AM  5:21 PM");
+    let r = run("function draw() text('a long line of words', 0, 0, { size = 10, cut = 50 }) text('short', 0, 0, { size = 10, cut = 50 }) text('a long line of words', 0, 0, { size = 10, fit = 50 }) end");
+    let told: Vec<(String, bool)> = r.shapes.iter().map(|s| match s { Shape::Text { s, size, .. } => (s.clone(), s.chars().count() as f32 * size * 0.55 <= 50.01), _ => panic!() }).collect();
+    assert_eq!(told, [("a long l\u{2026}".into(), true), ("short".into(), true), ("a long line of words".into(), true)]);
+    assert_eq!(prints("print(table.concat(wrap('one two  three\\nfour', 60, { size = 10 }), '/'), #wrap('', 50))"), "one two/three four  0");
+    assert!(fails("time_text('5')").contains("a time from now()"));
+    assert_eq!(prints("local n = network() print(n.down, n.up)"), "1234.5  56.7");
+    assert_eq!((Header::parse("-- icon: sun").0.icon, Header::parse("-- icon: unicorn")), ("sun", (Header::default(), None)));
+}
+
 /// Every widget in the wiki, and the one a new script begins as, runs: allowed and refused, small and large, with
 /// answers and without. None of them writes outside its bound.
 #[test]
@@ -293,7 +326,7 @@ fn the_widgets_of_the_wiki_run() {
     assert!(all.len() >= 6);
     all.push(("first.lua".into(), include_str!("first.lua").into()));
     let weather = r#"{"current":{"temperature_2m":7.6,"weather_code":61},"daily":{"weather_code":[61,3,0,95],"temperature_2m_max":[9.1,8.0,6.5,-1.2],"temperature_2m_min":[4.0,3.1,0.4,-6.0]}}"#;
-    let answers: [&[(&str, &str)]; 3] = [&[], &[("open-meteo", weather), ("todo.txt", "x Bread\r\nCall Mum\r\nWater the plants\r\n"), ("nvidia-smi", "46, 12, [N/A]")], &[("open-meteo", "<html>"), ("todo.txt", ""), ("nvidia-smi", "failed")]];
+    let answers: [&[(&str, &str)]; 3] = [&[], &[("open-meteo", weather), ("todo.txt", "x Bread\r\nCall Mum\r\nWater the plants\r\n"), ("nvidia-smi", "46, 12, [N/A]"), ("rss", NEWS)], &[("open-meteo", "<html>"), ("todo.txt", ""), ("nvidia-smi", "failed"), ("rss", "<rss></rss>")]];
     for (name, text) in &all {
         let head = Header::parse(text).0;
         for (w, h) in [(head.size.0 as f32 - 24.0, head.size.1 as f32 - 40.0), (150.0, 70.0), (700.0, 500.0), (40.0, 20.0)] {

@@ -163,6 +163,11 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             autosave_if_due();
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == T_TRIM => {
+            unsafe { let _ = KillTimer(Some(hwnd), T_TRIM); }
+            comp::trim();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == T_AUTOSAVE => {
             autosave_if_due();
             LRESULT(0)

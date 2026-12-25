@@ -6,6 +6,7 @@
 <p>Comment lines before the first line of code:</p>
 <table class="keys">
 <tr><td><code>-- name: Weather</code></td><td>The name in the list and on the title bar. Without it, the name of the file.</td></tr>
+<tr><td><code>-- icon: sun</code></td><td>Its picture in the list, one of the <a href="#icons">icons below</a>.</td></tr>
 <tr><td><code>-- size: 260 x 150</code></td><td>The size of a new one that was not drawn, title bar included.</td></tr>
 <tr><td><code>-- every: 10 minutes</code></td><td>How often it is drawn again: a number with <code>seconds</code>, <code>minutes</code>, <code>hours</code> or <code>days</code>, or <code>never</code>. Usually 1 minute. It goes by the clock, so every minute means when the minute changes.</td></tr>
 <tr><td><code>-- needs: internet api.example.com</code></td><td>Something the user has to allow, one line for each. See <a href="make-widgets.html#needs">when it needs more</a>.</td></tr>
@@ -24,14 +25,16 @@
 <p>Places and sizes are in pixels at 100% scaling. Bounds makes them larger on a screen with more. What stands in <code>{ }</code> can be left out.</p>
 <table class="keys">
 <tr><td><code>width</code>, <code>height</code></td><td>The room there is, without the title bar.</td></tr>
-<tr><td><code>text(words, x, y, { size, bold, color, align, middle, fit })</code></td><td>One line of text. Its top is at <code>y</code>, or with <code>middle = true</code> its middle. <code>align</code> is <code>"left"</code>, <code>"center"</code> or <code>"right"</code> of <code>x</code>. <code>size</code> is usually 14. With <code>fit = 100</code> it is made smaller until it is no wider than 100. Gives back its width.</td></tr>
+<tr><td><code>text(words, x, y, { size, bold, color, align, middle, fit, cut })</code></td><td>One line of text. Its top is at <code>y</code>, or with <code>middle = true</code> its middle. <code>align</code> is <code>"left"</code>, <code>"center"</code> or <code>"right"</code> of <code>x</code>. <code>size</code> is usually 14. With <code>fit = 100</code> it is made smaller until it is no wider than 100, with <code>cut = 100</code> its end is left out instead. Gives back its width.</td></tr>
 <tr><td><code>text_width(words, { size, bold })</code></td><td>How wide a text would be.</td></tr>
+<tr><td><code>wrap(words, room, { size, bold })</code></td><td>Breaks a long text into lines no wider than <code>room</code>, and gives a table of them. Needs Bounds 0.5.0 or newer.</td></tr>
 <tr><td><code>rect(x, y, w, h, { color, round, edge })</code></td><td>A box. <code>round</code> is the radius of its corners, <code>edge</code> the colour of a thin line round it.</td></tr>
 <tr><td><code>circle(x, y, radius, { color, edge })</code></td><td>A filled circle with its middle at <code>x</code>, <code>y</code>.</td></tr>
 <tr><td><code>ring(x, y, radius, { color, thick, from, to })</code></td><td>A ring, or part of one: <code>from</code> and <code>to</code> are percent of the way round, clockwise from the top. <code>thick</code> is usually 6.</td></tr>
 <tr><td><code>line(x1, y1, x2, y2, { color, thick })</code></td><td>A line with round ends.</td></tr>
 <tr><td><code>bar(x, y, w, h, percent, { color, back })</code></td><td>A bar that is filled so far.</td></tr>
 <tr><td><code>icon(name, x, y, size, { color, second, align, middle })</code></td><td>One of the <a href="#icons">icons below</a>, with its top left corner at <code>x</code>, <code>y</code>. <code>size</code> is usually 24. Some have parts that can take a <code>second</code> colour. <code>align</code> and <code>middle</code> work as they do for text. Needs Bounds 0.5.0 or newer.</td></tr>
+<tr><td><code>shape({ x1, y1, x2, y2, x3, y3 }, { color })</code></td><td>Fills what lies within a line from corner to corner and back to the first. Up to 500 corners, so a curve can be made of many short lines. Needs Bounds 0.5.0 or newer.</td></tr>
 <tr><td><code>paper()</code></td><td>For themes with ruled paper: how far down the first line is that has room for text above it, and how far apart the lines are. <code>nil</code> in other themes.</td></tr>
 </table>
 <p>Colours are <code>"text"</code>, <code>"dim"</code>, <code>"accent"</code> and <code>"back"</code> from the theme, plain names (<code>"white"</code>, <code>"black"</code>, <code>"red"</code>, <code>"orange"</code>, <code>"yellow"</code>, <code>"green"</code>, <code>"blue"</code>, <code>"purple"</code>, <code>"pink"</code>), or a code such as <code>"#FF8800"</code>. You can write <code>colour</code> too.</p>
@@ -42,8 +45,8 @@
 
 <h2>Date and time</h2>
 <table class="keys">
-<tr><td><code>now()</code></td><td>A table with <code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>weekday</code> (1 is Monday) and <code>yearday</code>.</td></tr>
-<tr><td><code>time_text()</code></td><td>The time as Windows shows it, such as <code>5:21 PM</code>.</td></tr>
+<tr><td><code>now()</code></td><td>A table with <code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>weekday</code> (1 is Monday) and <code>yearday</code>. <code>now("Tokyo Standard Time")</code> is the time in another place, <code>now("UTC")</code> that of Greenwich without summer time, and <code>nil</code> if Windows has no zone of that name. The command <code>tzutil /l</code> lists them. (Zones need Bounds 0.5.0 or newer.)</td></tr>
+<tr><td><code>time_text(time)</code></td><td>The time as Windows shows it, such as <code>5:21 PM</code>. Without <code>time</code>, now. It can come from <code>now</code>, or be <code>{ hour = 17, minute = 21 }</code>.</td></tr>
 <tr><td><code>date_text(form, day)</code></td><td>A date in the user's language. <code>"dddd, d MMMM"</code> gives <code>Friday, 25 December</code>. <code>day</code> is a number from <code>days</code>; without it, today.</td></tr>
 <tr><td><code>days(year, month, day)</code></td><td>A number for that day, to count with. <code>days()</code> is today, <code>days() + 1</code> tomorrow.</td></tr>
 <tr><td><code>seconds()</code></td><td>Seconds since 1970 by the clock on the wall, to measure how long something takes.</td></tr>
@@ -58,6 +61,7 @@
 <tr><td><code>battery</code>, <code>charging</code></td><td>Percent, and whether it is plugged in. <code>battery</code> is <code>nil</code> on a PC without one.</td></tr>
 <tr><td><code>uptime</code></td><td>Hours since Windows started.</td></tr>
 </table>
+<p><code>network()</code> gives a table with <code>down</code> and <code>up</code>: how much comes in and goes out, in KB a second. The first time both are 0. Needs Bounds 0.5.0 or newer.</p>
 
 <h2>Remembering</h2>
 <table class="keys">

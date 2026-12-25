@@ -34,6 +34,50 @@ pub fn named(name: &str) -> Option<&'static [u8]> {
 /// How many lines each row of pixels is looked at in.
 const FINE: usize = 8;
 
+/// From the top of an edge to its foot, and 1 if it was drawn that way (-1: upwards).
+type Edge = (f32, f32, f32, f32, i32);
+
+fn edge(a: (f32, f32), b: (f32, f32)) -> Option<Edge> {
+    match a.1.partial_cmp(&b.1)? {
+        std::cmp::Ordering::Less => Some((a.0, a.1, b.0, b.1, 1)),
+        std::cmp::Ordering::Greater => Some((b.0, b.1, a.0, a.1, -1)),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// How much of each pixel, `w` in a row and `h` rows of them, lies within the edges.
+fn within(edges: &[Edge], even_odd: bool, w: usize, h: usize) -> Vec<f32> {
+    let mut part = vec![0f32; w * h];
+    let mut cross: Vec<(f32, i32)> = vec![];
+    for line in 0..h * FINE {
+        let y = (line as f32 + 0.5) / FINE as f32;
+        cross.clear();
+        cross.extend(edges.iter().filter(|e| e.1 <= y && y < e.3).map(|e| (e.0 + (y - e.1) / (e.3 - e.1) * (e.2 - e.0), e.4)));
+        cross.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let row = &mut part[line / FINE * w..][..w];
+        let mut turns = 0;
+        for p in cross.windows(2) {
+            turns += p[0].1;
+            if if even_odd { turns & 1 == 0 } else { turns == 0 } {
+                continue;
+            }
+            let (from, to) = (p[0].0.max(0.0), p[1].0.min(w as f32));
+            let mut x = from as usize;
+            while (x as f32) < to {
+                row[x] += (to.min(x as f32 + 1.0) - from.max(x as f32)) / FINE as f32;
+                x += 1;
+            }
+        }
+    }
+    part
+}
+
+/// The same for a shape from corner to corner, and back to the first.
+pub fn cover_shape(corners: &[(f32, f32)], w: usize, h: usize) -> Vec<f32> {
+    let edges: Vec<Edge> = (0..corners.len()).filter_map(|i| edge(corners[i], corners[(i + 1) % corners.len()])).collect();
+    within(&edges, false, w, h)
+}
+
 /// How much of each pixel of a square `side` pixels wide an icon covers: the parts in its first colour, and those in
 /// its second.
 pub fn cover(icon: &[u8], side: usize) -> [Vec<f32>; 2] {
@@ -44,44 +88,15 @@ pub fn cover(icon: &[u8], side: usize) -> [Vec<f32>; 2] {
     while at + 2 <= icon.len() {
         let (how, lines) = (icon[at], icon[at + 1]);
         at += 2;
-        // From the top of each edge to its foot, and whether it was drawn that way.
-        let mut edges: Vec<(f32, f32, f32, f32, i32)> = vec![];
+        let mut edges: Vec<Edge> = vec![];
         for _ in 0..lines {
             let n = word(at) as usize;
             at += 2;
             let corner = |i: usize| (word(at + i % n * 4) as f32 * k, word(at + i % n * 4 + 2) as f32 * k);
-            for i in 0..n {
-                let (a, b) = (corner(i), corner(i + 1));
-                if a.1 < b.1 {
-                    edges.push((a.0, a.1, b.0, b.1, 1));
-                } else if a.1 > b.1 {
-                    edges.push((b.0, b.1, a.0, a.1, -1));
-                }
-            }
+            edges.extend((0..n).filter_map(|i| edge(corner(i), corner(i + 1))));
             at += n * 4;
         }
-        let mut part = vec![0f32; side * side];
-        let mut cross: Vec<(f32, i32)> = vec![];
-        for line in 0..side * FINE {
-            let y = (line as f32 + 0.5) / FINE as f32;
-            cross.clear();
-            cross.extend(edges.iter().filter(|e| e.1 <= y && y < e.3).map(|e| (e.0 + (y - e.1) / (e.3 - e.1) * (e.2 - e.0), e.4)));
-            cross.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let row = &mut part[line / FINE * side..][..side];
-            let mut turns = 0;
-            for p in cross.windows(2) {
-                turns += p[0].1;
-                if if how & 2 != 0 { turns & 1 == 0 } else { turns == 0 } {
-                    continue;
-                }
-                let (from, to) = (p[0].0.max(0.0), p[1].0.min(side as f32));
-                let mut x = from as usize;
-                while (x as f32) < to {
-                    row[x] += (to.min(x as f32 + 1.0) - from.max(x as f32)) / FINE as f32;
-                    x += 1;
-                }
-            }
-        }
+        let part = within(&edges, how & 2 != 0, side, side);
         for (o, p) in out[(how & 1) as usize].iter_mut().zip(part) {
             *o = 1.0 - (1.0 - *o) * (1.0 - p.min(1.0));
         }

@@ -13,7 +13,8 @@ use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWA
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
+use windows::Win32::UI::WindowsAndMessaging::SetTimer;
 
 struct Comp {
     dev: IDCompositionDevice,
@@ -44,6 +45,8 @@ thread_local! {
     static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     /// Strengths set before a window's visual exists (a bound that is about to fade in).
     static EARLY: RefCell<HashMap<isize, f32>> = RefCell::new(HashMap::new());
+    /// Bytes drawn since the driver last gave its memory back.
+    static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The device has to be made again (the last try did not work, or a test asked for it).
     static REBUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -86,6 +89,22 @@ pub fn lost() -> bool {
         let Some(Some(c)) = c.as_ref() else { return false };
         unsafe { c.d3d.GetDeviceRemovedReason().is_err() || !c.dev.CheckDeviceState().is_ok_and(|ok| ok.as_bool()) }
     })
+}
+
+/// Bytes drawn that make it worth asking the driver for its memory back.
+const MUCH: usize = 8 * 1024 * 1024;
+
+/// Give back what the graphics driver keeps for drawing: tens of MB after the start, or after the look of
+/// many bounds changed. It takes that again when it needs it (this and the next picture take half a
+/// millisecond each). Asked for by `upload`, a little later.
+pub fn trim() {
+    DRAWN.with(|d| d.set(0));
+    with(|c| unsafe {
+        c.ctx.ClearState();
+        c.ctx.Flush();
+        c.d3d.cast::<IDXGIDevice3>().ok()?.Trim();
+        Some(())
+    });
 }
 
 /// Test aid: behave as if the device had gone.
@@ -232,6 +251,15 @@ unsafe fn upload(c: &Comp, s: &IDCompositionSurface, px: &[u32], w: i32, h: i32)
         let bx = D3D11_BOX { left: off.x as u32, top: off.y as u32, front: 0, right: (off.x + w) as u32, bottom: (off.y + h) as u32, back: 1 };
         c.ctx.UpdateSubresource(&tex, 0, Some(&bx), px.as_ptr() as *const _, (w * 4) as u32, 0);
         let _ = s.EndDraw();
+        let was = DRAWN.with(|d| d.replace(d.get().saturating_add(px.len() * 4)));
+        if was < MUCH && was + px.len() * 4 >= MUCH {
+            let ctl = crate::CTL.with(|c| c.get());
+            if !ctl.0.is_null() {
+                SetTimer(Some(ctl), crate::T_TRIM, 5000, None);
+            } else {
+                DRAWN.with(|d| d.set(was));
+            }
+        }
         Some(())
     }
 }

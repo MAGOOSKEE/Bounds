@@ -36,14 +36,17 @@ Done:
 - The Create menu closes when something else is clicked, and with Esc.
 - Icons in the widgets, for scripts too. A calendar to leaf through.
 - The desktop menus, the website and the store page in the same style.
+- Sixteen widgets and thirteen themes in the store. Scripts can fill shapes, know time zones and the network, and cut or
+  wrap long text.
+- The clock and the calendar follow a changed clock at once, and are woken on PCs that only half sleep.
+- The memory the graphics driver holds on to is given back after a burst of drawing (84 to 57 MB in a trial on a real card).
 
 Next, in this order:
-- Loose ends: waking from sleep, a changed clock.
-- Translations.
-- More widgets and themes for the store.
-- Speed, memory, several monitors, Explorer restarts, crash recovery and more tests.
+- Several monitors with different scaling, Explorer restarts, crash recovery, speed, and more tests.
+- Translations (waits for an answer: which languages, and who checks them).
 
 Not tried yet:
+- A PC that really goes to sleep.
 - The graphics card widget with a real card.
 - The look on an ARM64 PC.
 

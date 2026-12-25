@@ -1,4 +1,5 @@
 -- name: Countdown
+-- icon: hourglass
 -- by: Bounds
 -- about: Days until a date. Set the title, the date and an icon at the top of the script.
 -- size: 260 x 164

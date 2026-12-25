@@ -1,4 +1,5 @@
 -- name: My widget
+-- icon: star
 -- size: 260 x 150
 -- every: 1 minute
 

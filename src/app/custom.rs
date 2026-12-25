@@ -10,7 +10,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::Win32::Globalization::{MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows::Win32::System::SystemInformation::{GetSystemTime, GetTickCount64};
+use windows::Win32::System::Time::{GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime, DYNAMIC_TIME_ZONE_INFORMATION, TIME_ZONE_INFORMATION};
 
 /// Something a widget waited for has come.
 pub(crate) const WM_WIDGET_DATA: u32 = WM_APP + 64;
@@ -83,6 +85,9 @@ thread_local! {
     static RUNS: RefCell<HashMap<String, Run>> = RefCell::new(HashMap::new());
     static GOT: RefCell<HashMap<(u8, String), Got>> = RefCell::new(HashMap::new());
     static LAST_CPU: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    static LAST_NUMBERS: Cell<Option<(Instant, widgets::Numbers)>> = const { Cell::new(None) };
+    /// When the network was last looked at, how many bytes had come in and gone out by then, and how fast (KB a second).
+    static LAST_NETWORK: Cell<Option<Network>> = const { Cell::new(None) };
     /// A question is on the screen: one at a time.
     static ASKING: Cell<bool> = const { Cell::new(false) };
 }
@@ -121,13 +126,51 @@ fn font(look: &Look, size: f32, bold: bool) -> HFONT {
     custom_font(HFONT(look.base as *mut c_void), &look.family, (size * look.s as f32 / 96.0).round().max(3.0) as i32, bold, false, false, 72, "widget")
 }
 
+type Network = (Option<Instant>, (u64, u64), (f64, f64));
+
+/// How many bytes have come in and gone out since Windows started, through all the real connections.
+fn network_bytes() -> (u64, u64) {
+    let mut sum = (0, 0);
+    unsafe {
+        let mut table = std::ptr::null_mut::<MIB_IF_TABLE2>();
+        if GetIfTable2(&mut table).is_ok() && !table.is_null() {
+            for row in std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) {
+                // (The first bit is a real piece of hardware, the second a filter that counts another one's again.)
+                if row.InterfaceAndOperStatusFlags._bitfield & 3 == 1 {
+                    sum = (sum.0 + row.InOctets, sum.1 + row.OutOctets);
+                }
+            }
+            FreeMibTable(table as *const c_void);
+        }
+    }
+    sum
+}
+
 impl World for Pc<'_> {
     fn now(&mut self) -> Moment {
         moment(&widgets::now())
     }
 
-    fn time_text(&mut self) -> String {
-        widgets::time_text(&widgets::now())
+    fn now_in(&mut self, zone: &str) -> Option<Moment> {
+        // Windows' rules for that zone and this year, found by its name in English (such as "Tokyo Standard Time").
+        let mut name = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        let letters: Vec<u16> = zone.encode_utf16().collect();
+        if letters.is_empty() || letters.len() >= name.TimeZoneKeyName.len() || zone.contains(['\\', '\0']) {
+            return None;
+        }
+        name.TimeZoneKeyName[..letters.len()].copy_from_slice(&letters);
+        let (mut rules, mut there) = (TIME_ZONE_INFORMATION::default(), SYSTEMTIME::default());
+        unsafe {
+            let now = GetSystemTime();
+            GetTimeZoneInformationForYear(now.wYear, Some(&name), &mut rules).ok()?;
+            SystemTimeToTzSpecificLocalTime(Some(&rules), &now, &mut there).ok()?;
+        }
+        Some(moment(&there))
+    }
+
+    fn time_text(&mut self, at: Option<(i64, i64)>) -> String {
+        let now = widgets::now();
+        widgets::time_text(&at.map_or(now, |(h, m)| SYSTEMTIME { wHour: h as u16, wMinute: m as u16, ..now }))
     }
 
     fn date_text(&mut self, format: &str, day: (i64, i64, i64)) -> String {
@@ -141,7 +184,12 @@ impl World for Pc<'_> {
     }
 
     fn system(&mut self) -> Vec<Value> {
-        let n = LAST_CPU.with(widgets::measure);
+        // (Asked for twice in a moment, by two widgets, it is the same: how busy the processor is needs some time to tell.)
+        let old = LAST_NUMBERS.with(|l| l.get().filter(|(at, _)| at.elapsed() < Duration::from_millis(600)));
+        let n = old.map_or_else(|| LAST_CPU.with(widgets::measure), |o| o.1);
+        if old.is_none() {
+            LAST_NUMBERS.with(|l| l.set(Some((Instant::now(), n))));
+        }
         let mut p = SYSTEM_POWER_STATUS::default();
         let battery = unsafe { GetSystemPowerStatus(&mut p) }.is_ok() && p.BatteryLifePercent <= 100 && p.BatteryFlag & 128 == 0;
         let tenth = |x: f64| Value::Num((x * 10.0).round() / 10.0);
@@ -157,6 +205,19 @@ impl World for Pc<'_> {
             Value::Bool(p.ACLineStatus == 1),
             tenth(unsafe { GetTickCount64() } as f64 / 3_600_000.0),
         ]
+    }
+
+    fn network(&mut self) -> (f64, f64) {
+        let (at, bytes, speed) = LAST_NETWORK.with(|l| l.get()).unwrap_or((None, (0, 0), (0.0, 0.0)));
+        let gone = at.map_or(0.0, |t: Instant| t.elapsed().as_secs_f64());
+        if at.is_some() && gone < 0.6 {
+            return speed;
+        }
+        let new = network_bytes();
+        let a_second = |new: u64, old: u64| if at.is_some() { (new.saturating_sub(old) as f64 / gone / 100.0).round() / 10.0 } else { 0.0 };
+        let speed = (a_second(new.0, bytes.0), a_second(new.1, bytes.1));
+        LAST_NETWORK.with(|l| l.set(Some((Some(Instant::now()), new, speed))));
+        speed
     }
 
     fn width(&mut self, text: &str, size: f32, bold: bool) -> f32 {
@@ -611,6 +672,20 @@ fn shape(p: &widgets::Pen, area: &RECT, what: &Shape) {
             let (a, b, thick) = (at(*x1, *y1), at(*x2, *y2), thick * k);
             let m = thick / 2.0 + 1.0;
             shade(p.dc, (a.0.min(b.0) - m, a.1.min(b.1) - m, a.0.max(b.0) + m, a.1.max(b.1) + m), color(p.st, *c), |x, y| line_cover(x, y, a, b, thick));
+        }
+        Shape::Area { corners, color: c } => {
+            let corners: Vec<(f32, f32)> = corners.iter().map(|c| at(c.0, c.1)).collect();
+            // (No more of it than the widget can show.)
+            let side = |f: fn(&(f32, f32)) -> f32, from: i32, to: i32| {
+                let low = corners.iter().map(f).fold(f32::MAX, f32::min).max(from as f32).floor();
+                (low, corners.iter().map(f).fold(f32::MIN, f32::max).min(to as f32).ceil() - low)
+            };
+            let ((x, w), (y, h)) = (side(|c| c.0, area.left - p.s, area.right + p.s), side(|c| c.1, area.top - p.s, area.bottom + p.s));
+            if w >= 1.0 && h >= 1.0 {
+                let moved: Vec<(f32, f32)> = corners.iter().map(|c| (c.0 - x, c.1 - y)).collect();
+                let part = icons::cover_shape(&moved, w as usize, h as usize);
+                shade(p.dc, (x, y, x + w, y + h), color(p.st, *c), |px, py| part[(py - y) as usize * w as usize + (px - x) as usize]);
+            }
         }
         Shape::Icon { name, x, y, size, color: c, second } => {
             let ((x, y), side) = (at(*x, *y), ((size * k).round() as i32).max(1));

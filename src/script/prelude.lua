@@ -2,7 +2,7 @@
 -- checks what it is given, and does nothing the user has not allowed. Described in the wiki, on widget-reference.html.
 local host = ...
 local type, pairs, tostring, tonumber, error, pcall, select = type, pairs, tostring, tonumber, error, pcall, select
-local find, sub, concat, utf8char = string.find, string.sub, table.concat, utf8.char
+local find, sub, concat, utf8char, gmatch = string.find, string.sub, table.concat, utf8.char, string.gmatch
 
 -- The options at the end of a call, with a clear word about a misspelt one. `known` has every option's name.
 local function options(o, known)
@@ -18,12 +18,13 @@ local function names(...)
   for i = 1, select("#", ...) do t[select(i, ...)] = false end
   return t
 end
-local TEXT = names("size", "bold", "color", "colour", "align", "middle", "fit")
+local TEXT = names("size", "bold", "color", "colour", "align", "middle", "fit", "cut")
 local SHAPE = names("color", "colour", "round", "edge")
 local LINE = names("color", "colour", "thick")
 local RING = names("color", "colour", "thick", "from", "to")
 local BAR = names("color", "colour", "back")
 local ICON = names("color", "colour", "second", "align", "middle")
+local FILL = names("color", "colour")
 local EVERY = names("every")
 local function color(o) return o.color or o.colour or nil end
 
@@ -32,13 +33,27 @@ width, height = 0, 0
 -- Drawing.
 function text(s, x, y, o)
   o = options(o, TEXT)
-  local w = host("text", tostring(s), x, y, o.size or nil, o.bold or nil, color(o), o.align or nil, o.middle or nil, o.fit or nil)
+  local w = host("text", tostring(s), x, y, o.size or nil, o.bold or nil, color(o), o.align or nil, o.middle or nil, o.fit or nil, o.cut or nil)
   return w
 end
 function text_width(s, o)
   o = options(o, TEXT)
   local w = host("text_width", tostring(s), o.size or nil, o.bold or nil)
   return w
+end
+-- Long words in lines that are no wider than `room`.
+function wrap(s, room, o)
+  local lines, line = {}, nil
+  for word in gmatch(tostring(s), "[^ \n]+") do
+    local longer = line and line .. " " .. word or word
+    if line and text_width(longer, o) > room then
+      lines[#lines + 1], line = line, word
+    else
+      line = longer
+    end
+  end
+  lines[#lines + 1] = line
+  return lines
 end
 function rect(x, y, w, h, o)
   o = options(o, SHAPE)
@@ -67,6 +82,12 @@ function icon(name, x, y, size, o)
   end
   host("icon", tostring(name), x, y, size, color(o), o.second or nil)
 end
+function shape(corners, o)
+  o = options(o, FILL)
+  if type(corners) ~= "table" then error("shape is written shape({ x1, y1, x2, y2, x3, y3 })", 0) end
+  local ok, places = pcall(concat, corners, " ")
+  host("shape", ok and places or "?", color(o))
+end
 function bar(x, y, w, h, percent, o)
   o = options(o, BAR)
   host("bar", x, y, w, h, percent, color(o), o.back or nil)
@@ -79,10 +100,10 @@ function paper()
 end
 
 -- What is known.
-function now()
+function now(zone)
   local t = {}
-  t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday, t.yearday = host("now")
-  return t
+  t.year, t.month, t.day, t.hour, t.minute, t.second, t.weekday, t.yearday = host("now", zone)
+  return t.year and t or nil
 end
 function days(year, month, day)
   local n = host("days", year, month, day)
@@ -92,8 +113,9 @@ function seconds()
   local n = host("seconds")
   return n
 end
-function time_text()
-  local s = host("time_text")
+function time_text(t)
+  if t ~= nil and (type(t) ~= "table" or not t.hour) then error("time_text takes a time from now(), or { hour = 17, minute = 21 }", 0) end
+  local s = host("time_text", t and t.hour, t and t.minute)
   return s
 end
 function date_text(format, day)
@@ -103,6 +125,12 @@ end
 function system()
   local t = {}
   t.cpu, t.memory, t.memory_used, t.memory_total, t.disk, t.disk_free, t.disk_total, t.battery, t.charging, t.uptime = host("system")
+  return t
+end
+
+function network()
+  local t = {}
+  t.down, t.up = host("network")
   return t
 end
 

@@ -178,12 +178,15 @@ pub enum Shape {
     Line { x1: f32, y1: f32, x2: f32, y2: f32, thick: f32, color: Color },
     /// One of `ICONS`, with its top left corner at x and y.
     Icon { name: &'static str, x: f32, y: f32, size: f32, color: Color, second: Color },
+    /// What lies within a line from corner to corner and back to the first.
+    Area { corners: Vec<(f32, f32)>, color: Color },
 }
 
 /// The names of the icons a script can draw, sorted. (The pictures are in assets/icons/widgets.)
 pub const ICONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/widget_icon_names.rs"));
 
 const MOST_SHAPES: usize = 1000;
+const MOST_CORNERS: usize = 500;
 /// How often a script may paint over its whole widget in one go.
 const MOST_LAYERS: f32 = 40.0;
 
@@ -504,6 +507,8 @@ impl Answers {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
     pub name: String,
+    /// One of `ICONS` for the list of widgets, or nothing.
+    pub icon: &'static str,
     /// The size of a new one, at 100% scaling.
     pub size: (i32, i32),
     /// How often it is drawn again, in seconds (0: only when something happens).
@@ -513,7 +518,7 @@ pub struct Header {
 
 impl Default for Header {
     fn default() -> Self {
-        Header { name: String::new(), size: (260, 150), every: 60, needs: vec![] }
+        Header { name: String::new(), icon: "", size: (260, 150), every: 60, needs: vec![] }
     }
 }
 
@@ -535,6 +540,8 @@ impl Header {
             };
             match key.trim().to_ascii_lowercase().as_str() {
                 "name" => h.name = v.chars().filter(|c| !hidden(*c)).take(60).collect(),
+                // (One that is not there is no fault: it may be known to a newer version.)
+                "icon" => h.icon = ICONS.binary_search(&v).map_or("", |i| ICONS[i]),
                 "size" => match v.to_ascii_lowercase().split_once('x').and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?))) {
                     Some((a, b)) => h.size = (a.clamp(120, 2000), b.clamp(80, 2000)),
                     None => wrong("The size is written like 260 x 150".into()),
@@ -710,12 +717,17 @@ impl Moment {
 /// What the program itself does for a script. Nothing here is reached before `Stage::host` has checked it.
 pub trait World {
     fn now(&mut self) -> Moment;
-    fn time_text(&mut self) -> String;
+    /// What the clock shows in another time zone, by Windows' name for it. None: there is no such zone.
+    fn now_in(&mut self, zone: &str) -> Option<Moment>;
+    /// An hour and minute as Windows writes them (None: the time now).
+    fn time_text(&mut self, at: Option<(i64, i64)>) -> String;
     fn date_text(&mut self, format: &str, day: (i64, i64, i64)) -> String;
     /// The lines of the theme's paper: where the first one is, and how far apart they are.
     fn paper(&mut self) -> Option<(f32, f32)>;
     /// Processor, memory (percent, GB used, GB in all), disk (percent, GB free, GB in all), battery, charging, hours since the start.
     fn system(&mut self) -> Vec<Value>;
+    /// How much comes in from the network and goes out, in KB a second.
+    fn network(&mut self) -> (f64, f64);
     fn width(&mut self, text: &str, size: f32, bold: bool) -> f32;
     /// What a website, command or file gave last. It is asked again in the background once that is `every` seconds
     /// old (or now, for a click), and the widget is drawn again when something new has come.
@@ -776,7 +788,7 @@ impl<'a> Stage<'a> {
         let edge = |i: usize| if *any(i) == Value::Nil { Ok(None) } else { color(any(i), Color::Text).map(Some) };
         match name {
             "text" => {
-                let s: String = words(at(0), "What to write")?.chars().map(|c| if c.is_control() { ' ' } else { c }).take(2000).collect();
+                let mut s: String = words(at(0), "What to write")?.chars().map(|c| if c.is_control() { ' ' } else { c }).take(2000).collect();
                 let (x, y) = (n(1, "x")?, n(2, "y")?);
                 let mut size = number_or(at(3), "size", 14.0)?.clamp(4.0, 600.0);
                 let bold = *any(4) == Value::Bool(true);
@@ -792,8 +804,26 @@ impl<'a> Stage<'a> {
                 let mut w = self.world.width(&s, size, bold);
                 if *any(8) != Value::Nil {
                     let room = n(8, "fit")?.max(1.0);
+                    // (More than once: letters come in whole pixels, so the first try can be a little too large.)
+                    for _ in 0..6 {
+                        if w <= room || size <= 4.0 {
+                            break;
+                        }
+                        size = (size * room / w).min(size - 0.3).max(4.0);
+                        w = self.world.width(&s, size, bold);
+                    }
+                }
+                if *any(9) != Value::Nil {
+                    let room = n(9, "cut")?.max(1.0);
                     if w > room {
-                        size = (size * room / w).max(4.0);
+                        let all: Vec<char> = s.chars().collect();
+                        let first = |n: usize| all[..n].iter().collect::<String>().trim_end().to_string() + "\u{2026}";
+                        let (mut fits, mut over) = (0, all.len());
+                        while fits + 1 < over {
+                            let half = (fits + over) / 2;
+                            if self.world.width(&first(half), size, bold) <= room { fits = half } else { over = half }
+                        }
+                        s = first(fits);
                         w = self.world.width(&s, size, bold);
                     }
                 }
@@ -849,8 +879,29 @@ impl<'a> Stage<'a> {
                 let second = color(any(5), first)?;
                 if size < 1.0 { Ok(vec![]) } else { self.add(Shape::Icon { name: ICONS[i], x, y, size, color: first, second }, size, size) }
             }
+            "shape" => {
+                let places: Option<Vec<f32>> = words(at(0), "The corners")?.split_ascii_whitespace().map(|s| s.parse().ok().filter(|n: &f32| n.is_finite()).map(|n| n.clamp(-20_000.0, 20_000.0))).collect();
+                let places = places.filter(|p| p.len() % 2 == 0).ok_or("The corners of a shape are numbers, two for each: { x1, y1, x2, y2, x3, y3 }")?;
+                if places.len() > 2 * MOST_CORNERS {
+                    return Err(format!("A shape can have {MOST_CORNERS} corners at most"));
+                }
+                let color = color(any(1), Color::Accent)?;
+                let corners: Vec<(f32, f32)> = places.chunks(2).map(|c| (c[0], c[1])).collect();
+                if corners.len() < 3 {
+                    return Ok(vec![]);
+                }
+                let long = |f: fn(&(f32, f32)) -> f32| corners.iter().map(f).fold(f32::MIN, f32::max) - corners.iter().map(f).fold(f32::MAX, f32::min);
+                let (w, h) = (long(|c| c.0), long(|c| c.1));
+                self.add(Shape::Area { corners, color }, w, h)
+            }
             "now" => {
-                let m = self.world.now();
+                let m = match any(0) {
+                    Value::Nil => self.world.now(),
+                    _ => match self.world.now_in(words(at(0), "The time zone")?) {
+                        Some(m) => m,
+                        None => return Ok(vec![Value::Nil]),
+                    },
+                };
                 let day = m.day_number();
                 Ok([m.year, m.month, m.day, m.hour, m.minute, m.second, (day + 3).rem_euclid(7) + 1, day - day_number(m.year, 1, 1) + 1].map(|x| Value::Num(x as f64)).to_vec())
             }
@@ -865,7 +916,10 @@ impl<'a> Stage<'a> {
                 one(day_number(y, m, d) as f64)
             }
             "seconds" => one(self.world.now().seconds() as f64),
-            "time_text" => Ok(vec![Value::Str(self.world.time_text())]),
+            "time_text" => {
+                let at = if *any(0) == Value::Nil { None } else { Some((n(0, "the hour")?.clamp(0.0, 23.0) as i64, number_or(at(1), "the minute", 0.0)?.clamp(0.0, 59.0) as i64)) };
+                Ok(vec![Value::Str(self.world.time_text(at))])
+            }
             "date_text" => {
                 let format = if *any(0) == Value::Nil { "dddd, d MMMM" } else { words(at(0), "The form of the date")? };
                 let day = match any(1) {
@@ -885,6 +939,10 @@ impl<'a> Stage<'a> {
                 None => vec![Value::Nil],
             }),
             "system" => Ok(self.world.system()),
+            "network" => {
+                let (down, up) = self.world.network();
+                Ok(vec![Value::Num(down), Value::Num(up)])
+            }
             "remember" => self.memory.set(words(at(0), "The name")?, any(1)).map(|_| vec![]),
             "recall" => Ok(vec![self.memory.map.get(words(at(0), "The name")?).cloned().unwrap_or(Value::Nil)]),
             "print" => {

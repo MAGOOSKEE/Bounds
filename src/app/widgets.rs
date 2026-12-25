@@ -123,7 +123,7 @@ fn system_drive() -> String {
 }
 
 /// How busy the computer is: percentages, and sizes in GB.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(crate) struct Numbers {
     pub(crate) cpu: i32,
     pub(crate) mem: i32,
@@ -377,7 +377,7 @@ pub(crate) enum What {
 /// All there are: Bounds' own, those with a script, and a new one of those.
 pub(crate) fn rows(most_scripts: usize) -> Vec<Row> {
     let mut v: Vec<Row> = KINDS.iter().enumerate().map(|(i, k)| Row { name: k.name.into(), icon: k.icon, what: What::Kind(i) }).collect();
-    v.extend(bounds_core::script::list().into_iter().take(most_scripts).map(|(file, h)| Row { name: h.name, icon: icons::CUSTOM, what: What::Script(file) }));
+    v.extend(bounds_core::script::list().into_iter().take(most_scripts).map(|(file, h)| Row { name: h.name, icon: icons::named(h.icon).unwrap_or(icons::CUSTOM), what: What::Script(file) }));
     v.push(Row { name: "New Custom Widget".into(), icon: icons::ADD, what: What::NewScript });
     v
 }

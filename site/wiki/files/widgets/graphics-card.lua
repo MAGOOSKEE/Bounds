@@ -1,4 +1,5 @@
 -- name: Graphics card
+-- icon: graphics
 -- by: Bounds
 -- about: Temperature, load and fan of an NVIDIA card.
 -- size: 260 x 146

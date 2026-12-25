@@ -12,20 +12,23 @@ them after an update. Keep each item to one plain sentence.
 - The recordings in the settings are sharp in every window size.
 - Bounds asks before it removes a bound, a layout or a theme.
 - Animations are off in the settings when they are off in Windows.
-- Widgets have icons. The system widget shows one for the processor, the memory and the disk.
-- Look through the calendar: the arrows beside the month's name, or the mouse wheel, go to another month. Click the name to come back.
-- A script can draw 67 icons with one line. The wiki shows all of them.
-- The weather, PC, countdown, water, to-do and graphics card widgets in the store are drawn anew with them.
-- The menus on the desktop show the colours of every theme, and an icon for each kind of widget.
-- Icons are sharp at every display scaling.
-- The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
-- Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
-
-## 0.4.2
 - Store: more widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
+- Nine new widgets in it: A saying a day, Daylight, Focus timer, Habits, Headlines, Moon, Network, The year and World clock.
+- Five new decorative themes in it: Desert, Little Train, Moon Base, Picket Fence and Theatre.
+- The weather, PC, countdown, water, to-do and graphics card widgets are drawn anew.
 - “Add to Bounds” buttons in the website's store. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.
 - You can send in your own widgets and themes for the store. Each one is looked at first.
 - A theme file can no longer point to a picture on another computer.
+- Widgets have icons. The system widget shows one for the processor, the memory and the disk.
+- Look through the calendar: the arrows beside the month's name, or the mouse wheel, go to another month. Click the name to come back.
+- A script can draw 67 icons with one line. The wiki shows all of them.
+- A script can fill shapes, ask for the time in another time zone, and see how busy the network is.
+- The menus on the desktop show the colours of every theme, and an icon for each kind of widget.
+- Icons are sharp at every display scaling.
+- Bounds gives back the memory its drawing needed for a moment: about a third less with many bounds.
+- The website has a new look, in light and dark, with a small desktop to try Bounds on, and the wiki has a search.
+- Fixed: two widgets that show how busy the processor is got in each other's way.
+- Fixed: the Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.
 - Fixed: opening the settings while the welcome window was still open showed an empty window.
 
 ## 0.4.1

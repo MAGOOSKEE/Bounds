@@ -1,4 +1,5 @@
 -- name: Clock with hands
+-- icon: clock
 -- by: Bounds
 -- about: A clock face with hour, minute and second hands.
 -- size: 220 x 220
