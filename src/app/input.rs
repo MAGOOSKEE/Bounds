@@ -62,6 +62,8 @@ pub(crate) fn snapshot(hwnd: HWND, x: i32, y: i32) -> Option<Snap> {
             Hit::None // a hidden title bar is still a place to grab the bound
         } else if !header_on && y >= l.title_h && y < l.title_h + edge + grab_h(&l) {
             Hit::Grab
+        } else if y < l.title_h && w.find.is_some() {
+            Hit::None // the search box is there now
         } else if y < l.title_h {
             if ntabs > 1 && tab_strip() {
                 (0..ntabs).find(|&i| pt_in(&tab_rect(&l, ntabs, i), x, y)).map(Hit::Tab).unwrap_or(Hit::None)

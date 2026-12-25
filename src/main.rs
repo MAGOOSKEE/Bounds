@@ -20,6 +20,8 @@ mod rename;
 mod saved_layouts;
 #[path = "app/thumbs.rs"]
 mod thumbs;
+#[path = "app/search.rs"]
+mod search;
 #[path = "app/updating.rs"]
 mod updating;
 #[path = "app/commands.rs"]
@@ -56,7 +58,7 @@ mod links;
 mod frame_clock;
 
 use bounds_core::theme::{self, Theme};
-use bounds_core::{ipc, layouts, model, settings, update};
+use bounds_core::{ipc, layouts, model, seek, settings, update};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -472,6 +474,7 @@ struct Win {
     drag: Option<Drag>,
     pending_item: Option<(POINT, usize)>,
     edit: Option<(HWND, EditKind)>,
+    find: Option<search::Find>,
     full_h: i32,
     title_rect: Cell<RECT>,
     reveal: f32,
@@ -1768,14 +1771,9 @@ fn rebuild_win_items(a: &mut App, wi: usize) {
     if !a.data[di].portal.is_empty() {
         arrange(&mut items, a.data[di].order, Item::entry);
     }
-    let kept: Vec<String> = a.wins[wi].sel.iter().filter_map(|&i| a.wins[wi].items.get(i).map(|it| it.parse.to_lowercase())).collect();
-    let old = std::mem::replace(&mut a.wins[wi].items, items);
-    for it in old {
-        it.free();
+    if let Some(items) = search::reloaded(a, wi, items) {
+        search::put(&mut a.wins[wi], items);
     }
-    let w = &mut a.wins[wi];
-    w.sel = (0..w.items.len()).filter(|&i| kept.contains(&w.items[i].parse.to_lowercase())).collect();
-    w.anchor = w.anchor.filter(|&i| i < w.items.len());
 }
 
 /// Re-read the desktop and every bound, then make the native icons match.

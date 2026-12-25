@@ -514,7 +514,14 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 glyph_x(mem, &l.close, ctl_c, l.s);
             }
         }
-        if mem_ids.len() > 1 && tab_strip() {
+        if let Some(f) = w.find.as_ref().map(|_| search::field(&l)) {
+            // The search box: the magnifier is drawn here, and what one types is in a window of its own beside it.
+            let (ink, back) = title_box(hwnd, &st);
+            round_fill(mem, &f, back, Some(st.rule), 8);
+            let ico = l.s * 16 / 96;
+            let ir = RECT { left: f.left + l.s * 7 / 96, top: (f.top + f.bottom - ico) / 2, right: f.left + l.s * 7 / 96 + ico, bottom: (f.top + f.bottom + ico) / 2 };
+            icons::draw(mem, icons::SEARCH, &ir, ink, 75);
+        } else if mem_ids.len() > 1 && tab_strip() {
             let n = mem_ids.len();
             let style = TAB_STYLE.load(Ordering::Relaxed);
             let sc = |v: i32| v * l.s / 96;
@@ -819,7 +826,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             // (A demo recording can ask for the empty-bound hint to be left out.)
             if w.items.is_empty() && std::env::var_os("BOUNDS_DEMO_NOHINT").is_none() {
                 let mut r = RECT { top: l.title_h, ..cr };
-                let msg = if portal { "This folder is empty" } else { "Drag icons here" };
+                let msg = if let Some(f) = &w.find { search::nothing(f) } else if portal { "This folder is empty" } else { "Drag icons here" };
                 text_at(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, st.dim, false);
             }
         }

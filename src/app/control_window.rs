@@ -251,6 +251,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             for h in cleared {
                 invalidate(h);
             }
+            search::pressed_at(c);
             // Clicking another icon (one out on the desktop) puts the full names back to short; clicking
             // empty desktop leaves them as they are.
             if !EXPAND.with(|e| e.borrow().is_empty()) && native::hit_icon(c) {
@@ -321,6 +322,10 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         WM_TIMECHANGE | WM_POWERBROADCAST => {
             widgets::wake();
             LRESULT(1)
+        }
+        search::WM_FOUND => {
+            search::arrived();
+            LRESULT(0)
         }
         thumbs::WM_THUMBS => {
             // (Several usually come in together: they are drawn in one go.)

@@ -23,6 +23,7 @@ pub static NOTE: &[u8] = icon!("note");
 pub static SYSTEM: &[u8] = icon!("system");
 pub static CUSTOM: &[u8] = icon!("custom");
 pub static ADD: &[u8] = icon!("add");
+pub static SEARCH: &[u8] = icon!("search");
 
 /// Those a widget can use, by name and in that order. (Also drawn for Bounds.)
 static WIDGETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/widget_icons.rs"));

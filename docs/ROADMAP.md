@@ -60,6 +60,9 @@ Done:
 - The bounds, their names, looks and contents are the same on every set of screens; only their places and sizes belong to
   one. (Up to 0.4.1 each set had bounds of its own. The first time an old set comes back, bounds only it has join the others.)
 
+- A search in every folder link (Ctrl+F, or its title bar menu). The folders inside are looked through on a thread of its
+  own, the nearest first, up to 100 finds. Esc or a click elsewhere ends it, so no bound stays half empty.
+
 Later:
 - Other languages, when there is someone who needs one and can proofread it.
 
@@ -72,7 +75,7 @@ Not tried yet:
 Ideas from what people ask for in tools like this one, the most wanted first. None is decided yet.
 
 1. **Find anything on the desktop.** Start typing with a bound chosen and see the matches of all bounds and folder links,
-   not only those of this one.
+   not only those of one folder link.
 2. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
 3. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
 4. **Sorting by age.** "Screenshots older than a week", next to the rules for types and names.

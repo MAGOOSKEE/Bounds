@@ -7,6 +7,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 ### On your desktop
 - Pictures, films and PDFs show a small preview instead of a plain icon, as they do in Explorer.
 - A folder link can show the newest files first, or sort by type or size: right-click its title bar and choose Sort by.
+- Search in a folder link: click in it, press Ctrl+F and type part of a name. It looks through the folders inside as well.
 - Sort new files by their name: everything with “invoice” in it goes into one bound, for example. The rules are under Features, Sorting.
 - Choose when a rolled-up bound opens: as soon as you point at it, after a short pause, or on a click. The choice is under Features, Rollup.
 - Names are sorted as in Explorer, with “Part 2” before “Part 10”.

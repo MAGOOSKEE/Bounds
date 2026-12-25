@@ -44,7 +44,7 @@ const PLACES: &[Place] = &[
     at(18, "Store", "Store", "download widgets themes more add weather"),
     at(17, "Sorting", "Features", "type file automatic rules downloads documents pictures name words invoice"),
     at(17, "Sort the desktop now", "Features, Sorting", "tidy clean organize organise"),
-    at(8, "Folder links", "Features", "portal folder show files explorer"),
+    at(8, "Folder links", "Features", "portal folder show files explorer search inside find"),
     at(8, "Sort by", "Features, Folder links", "order newest first name type size largest date arrange"),
     at(9, "Hide the desktop", "Features, Hide", "double-click icons show quick ctrl alt h hotkey shortcut"),
     at(10, "Rollup", "Features", "roll fold collapse title bar taskbar speed animation"),

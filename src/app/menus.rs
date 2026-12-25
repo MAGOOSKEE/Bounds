@@ -229,6 +229,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
         add(menu, 2, if rolled { w!("Roll down") } else { w!("Roll up") }, false);
         add(menu, 3, PCWSTR(named("Lock").as_ptr()), locked);
         if portal {
+            add(menu, 11, w!("Search\tCtrl+F"), false);
             add(menu, 4, w!("Open folder in Explorer"), false);
             add(menu, 8, w!("Explore folders in this bound"), explore);
             order_menu(menu, w!("Sort by"), app(|a| a.data.iter().find(|d| d.id == id).map(|d| d.order)).flatten());
@@ -271,6 +272,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
                 save_all();
             }
             4 => open_portal_folder(hwnd),
+            11 => search::begin(hwnd),
             8 => {
                 app(|a| {
                     if let Some(d) = a.data.iter_mut().find(|d| d.id == id) {
@@ -405,6 +407,7 @@ pub(crate) fn free_items(items: Vec<(*mut ITEMIDLIST, String, String, usize)>) {
 
 /// The real Explorer context menu for the selected items. "Rename" is handled in place.
 pub(crate) fn item_menu(hwnd: HWND) {
+    search::one_folder(hwnd, None);
     let items = selected_items(hwnd);
     if items.is_empty() {
         return;
@@ -549,6 +552,7 @@ pub(crate) fn start_item_drag(hwnd: HWND, index: usize) {
             }
         }
     });
+    search::one_folder(hwnd, Some(index));
     let items = selected_items(hwnd);
     let normal = app(|a| {
         let wi = win_index(a, hwnd)?;
@@ -752,6 +756,9 @@ pub(crate) fn toggle_quick_hide() {
     .unwrap_or(false);
     widgets::wake(); // (it goes back to sleep if they were hidden)
     QH_HIDDEN.store(hiding, Ordering::Relaxed);
+    if hiding {
+        search::end_all();
+    }
     let mode = HIDE_MODE.load(Ordering::Relaxed);
     if !hiding {
         // Make everything visible at zero strength, then fade up.

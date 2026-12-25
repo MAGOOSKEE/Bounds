@@ -319,8 +319,8 @@ pub(crate) fn bar_mode(leader: &BoundData) -> u32 {
 pub(crate) fn header_shown(leader: &BoundData, w: &Win, rolled: bool) -> bool {
     rolled
         || match bar_mode(leader) {
-            1 => w.hover_win || w.edit.is_some(),
-            2 => matches!(w.edit, Some((_, EditKind::Title(_)))),
+            1 => w.hover_win || w.edit.is_some() || w.find.is_some(),
+            2 => matches!(w.edit, Some((_, EditKind::Title(_)))) || w.find.is_some(),
             _ => true,
         }
 }
@@ -533,7 +533,7 @@ pub(crate) fn hover_poll() {
         a.wins
             .iter()
             .filter(|w| a.data.iter().any(|d| d.id == w.group && d.rolled))
-            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.over_since, w.edit.is_some() || w.drag.is_some() || keys::on(w.hwnd)))
+            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.over_since, w.edit.is_some() || w.find.is_some() || w.drag.is_some() || keys::on(w.hwnd)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();

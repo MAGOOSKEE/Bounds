@@ -240,7 +240,7 @@ pub(crate) fn menu(hwnd: HWND) {
     MENU_AT.with(|m| m.set(None));
     // Back to where the keys were, unless the menu led somewhere else.
     if on(hwnd) && alive(hwnd) {
-        let elsewhere = app(|a| win_index(a, hwnd).is_some_and(|wi| a.wins[wi].edit.is_some())).unwrap_or(true);
+        let elsewhere = app(|a| win_index(a, hwnd).is_some_and(|wi| a.wins[wi].edit.is_some() || a.wins[wi].find.is_some())).unwrap_or(true);
         if !elsewhere && on_desktop(unsafe { GetForegroundWindow() }) {
             to_front(hwnd);
         }

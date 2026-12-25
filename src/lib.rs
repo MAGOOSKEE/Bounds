@@ -15,6 +15,7 @@ pub mod order;
 pub mod reel;
 pub mod scale;
 pub mod script;
+pub mod seek;
 pub mod settings;
 pub mod setup;
 pub mod sha256;

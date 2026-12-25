@@ -23,6 +23,12 @@ pub(crate) unsafe extern "system" fn deco_proc(hwnd: HWND, msg: u32, wp: WPARAM,
 }
 
 pub(crate) unsafe extern "system" fn edit_host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_COMMAND && (wp.0 >> 16) as u32 == EN_CHANGE {
+        // (Only a search asks what is in the box while it is typed.)
+        unsafe {
+            let _ = PostMessageW(Some(HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut c_void)), search::WM_FIND, WPARAM(search::TYPED), LPARAM(0));
+        }
+    }
     if msg == WM_CTLCOLOREDIT {
         let bound = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut c_void);
         if !bound.is_invalid() {
@@ -64,6 +70,33 @@ pub(crate) fn edit_text(edit: HWND) -> String {
         let mut buf = vec![0u16; GetWindowTextLengthW(edit).max(0) as usize + 1];
         let n = GetWindowTextW(edit, &mut buf);
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+}
+
+/// A text box over this part of a bound. The caller gives it the messages it wants to hear about.
+pub(crate) fn text_box(hwnd: HWND, r: &RECT, text: &str, font: HFONT, style: WINDOW_STYLE) -> Option<HWND> {
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let tw = wide(text);
+        // The bound is drawn as one per-pixel picture, which cannot hold child controls, so the
+        // text box lives in a small host window beside it on the desktop surface.
+        let rb = rect_in_parent(hwnd);
+        let (ew, eh) = (r.right - r.left, r.bottom - r.top);
+        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + disp_y(hwnd, r.top), ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
+        if host.is_invalid() {
+            return None;
+        }
+        SetWindowLongPtrW(host, GWLP_USERDATA, hwnd.0 as isize);
+        // A layered window gets its own surface, so it (and the text box in it) shows on any desktop.
+        let _ = SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetWindowPos(host, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(tw.as_ptr()), style, 0, 0, ew, eh, Some(host), None, Some(hinst), None).unwrap_or_default();
+        if edit.is_invalid() {
+            let _ = DestroyWindow(host);
+            return None;
+        }
+        SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        Some(edit)
     }
 }
 
@@ -118,7 +151,6 @@ pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
     .flatten();
     let Some((r, text, font, multi)) = info else { return };
     unsafe {
-        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let mut style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
         if multi {
             style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_CENTER as u32) | WINDOW_STYLE(ES_MULTILINE as u32) | WINDOW_STYLE(ES_AUTOVSCROLL as u32);
@@ -126,25 +158,7 @@ pub(crate) fn begin_edit(hwnd: HWND, kind: EditKind) {
         if matches!(kind, EditKind::Note(_)) {
             style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32);
         }
-        let tw = wide(&text);
-        // The bound is drawn as one per-pixel picture, which cannot hold child controls, so the
-        // text box lives in a small host window beside it on the desktop surface.
-        let rb = rect_in_parent(hwnd);
-        let (ew, eh) = (r.right - r.left, r.bottom - r.top);
-        let host = CreateWindowExW(WS_EX_LAYERED, w!("BoundsEditHost"), w!(""), WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rb.left + r.left, rb.top + disp_y(hwnd, r.top), ew, eh, Some(PARENT.with(|p| p.get())), None, Some(hinst), None).unwrap_or_default();
-        if host.is_invalid() {
-            return;
-        }
-        SetWindowLongPtrW(host, GWLP_USERDATA, hwnd.0 as isize);
-        // A layered window gets its own surface, so it (and the text box in it) shows on any desktop.
-        let _ = SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA);
-        let _ = SetWindowPos(host, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        let edit = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), PCWSTR(tw.as_ptr()), style, 0, 0, ew, eh, Some(host), None, Some(hinst), None).unwrap_or_default();
-        if edit.is_invalid() {
-            let _ = DestroyWindow(host);
-            return;
-        }
-        SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        let Some(edit) = text_box(hwnd, &r, &text, font, style) else { return };
         let _ = SetWindowSubclass(edit, Some(edit_sub), 1, hwnd.0 as usize);
         app(|a| {
             if let Some(wi) = win_index(a, hwnd) {

@@ -59,6 +59,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         }
         WM_MOVE => {
             deco_follow(hwnd);
+            search::place(hwnd);
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_SHOWWINDOW => {
@@ -78,6 +79,10 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         }
         // A screen reader asks what this is.
         WM_GETOBJECT if lp.0 as i32 == OBJID_CLIENT.0 => access::answer(hwnd, wp),
+        m if m == search::WM_FIND => {
+            search::act(hwnd, wp.0);
+            LRESULT(0)
+        }
         m if m == access::WM_ACCESS_DO => {
             access::act(hwnd, wp.0);
             LRESULT(0)
@@ -85,6 +90,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => {
             round_corners(hwnd);
+            search::place(hwnd);
             if !picture_current(hwnd) {
                 invalidate(hwnd);
             }
@@ -313,7 +319,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             // WM_MOUSELEAVE
             set_hover(hwnd, false, Hit::None);
             // Moving onto the rename box (a child window) also counts as leaving; ignore that.
-            let busy = keys::on(hwnd) || MODAL.with(|m| m.get()) > 0 || app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].edit.is_some() || a.wins[wi].drag.is_some())).flatten().unwrap_or(false);
+            let busy = keys::on(hwnd) || MODAL.with(|m| m.get()) > 0 || app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].edit.is_some() || a.wins[wi].find.is_some() || a.wins[wi].drag.is_some())).flatten().unwrap_or(false);
             app(|a| {
                 if let Some(wi) = win_index(a, hwnd) {
                     a.wins[wi].no_reveal = false;
@@ -333,6 +339,15 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
+            if search::on(hwnd) {
+                if s.zone == 0 && search::pressed_bar(hwnd, &s.l, x, y) {
+                    return LRESULT(0);
+                }
+                // What was found can be used; anything else about the bound ends the search.
+                if alt || s.zone != 0 || !matches!(s.hit, Hit::Item(_) | Hit::Body | Hit::Scroll | Hit::Ham) {
+                    search::end(hwnd);
+                }
+            }
             if alt && !s.locked && s.zone == 0 && matches!(s.hit, Hit::Body | Hit::None | Hit::Title | Hit::Item(_)) {
                 let c = cursor_pos();
                 app(|a| {
@@ -626,6 +641,10 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 });
                 sync_expand(hwnd);
                 invalidate(hwnd);
+            } else if ctrl && k == 'F' as u16 {
+                search::begin(hwnd);
+            } else if k == VK_ESCAPE.0 && search::on(hwnd) {
+                search::end(hwnd);
             } else if k == VK_ESCAPE.0 && sel.is_empty() {
                 keys::leave();
             } else if k == VK_ESCAPE.0 {
@@ -679,6 +698,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                             }
                         }
                     });
+                    search::one_folder(hwnd, Some(i));
                     invalidate(hwnd);
                     item_menu(hwnd);
                 }
@@ -693,7 +713,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 let wi = win_index(a, hwnd)?;
                 let leader = a.data.iter().find(|d| d.id == a.wins[wi].group)?;
                 let st = style_of(a, &leader.theme);
-                let title = matches!(a.wins[wi].edit, Some((_, EditKind::Title(_))) | None);
+                let title = matches!(a.wins[wi].edit, Some((_, EditKind::Title(_))) | None) || search::is_box(&a.wins[wi].find, HWND(lp.0 as *mut c_void));
                 let note = matches!(a.wins[wi].edit, Some((_, EditKind::Note(_))));
                 Some(if title { title_box(hwnd, &st) } else { (st.text, if note { st.body } else { st.tab }) })
             })
@@ -792,15 +812,16 @@ pub(crate) fn open_item(hwnd: HWND, i: usize) {
         let w = &a.wins[wi];
         let d = a.data.iter().find(|d| d.id == w.active)?;
         let it = w.items.get(i)?;
-        Some((!d.portal.is_empty() && d.explore && it.folder && std::path::Path::new(&it.parse).is_dir(), it.parse.clone(), unsafe { ILClone(it.pidl) }))
+        let steps = seek::steps(&portal_folder(d, &w.nav), std::path::Path::new(&it.parse));
+        Some((!d.portal.is_empty() && d.explore && it.folder && std::path::Path::new(&it.parse).is_dir(), steps, unsafe { ILClone(it.pidl) }))
     })
     .flatten();
-    let Some((navigate, parse, pidl)) = act else { return };
+    let Some((navigate, steps, pidl)) = act else { return };
     if navigate {
         unsafe { ILFree(Some(pidl)) };
         app(|a| {
             if let Some(wi) = win_index(a, hwnd) {
-                a.wins[wi].nav.push(PathBuf::from(&parse));
+                a.wins[wi].nav.extend(steps);
                 a.wins[wi].scroll = 0;
                 a.wins[wi].sel.clear();
             }
