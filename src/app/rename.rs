@@ -192,6 +192,7 @@ pub(crate) fn finish_edit(hwnd: HWND, commit: bool) {
     }
     notes::drop_paper(edit);
     invalidate(hwnd);
+    keys::back(hwnd);
     if let EditKind::Note(id) = kind {
         let widget = app(|a| a.data.iter().find(|d| d.id == id).map(|d| d.widget.clone())).flatten();
         // (Esc closes a note too, but never throws words away.)

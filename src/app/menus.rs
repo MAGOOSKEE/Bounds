@@ -13,7 +13,7 @@ pub(crate) fn menu_owner() -> HWND {
 
 pub(crate) fn track(menu: HMENU) -> i32 {
     let ctl = menu_owner();
-    let c = cursor_pos();
+    let c = keys::menu_point();
     MODAL.with(|m| m.set(m.get() + 1));
     let r = unsafe {
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, c.x, c.y, Some(0), ctl, None);
@@ -409,7 +409,7 @@ pub(crate) fn item_menu(hwnd: HWND) {
         let _ = cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_CANRENAME);
         CTXMENU.with(|c| *c.borrow_mut() = cm.cast::<IContextMenu3>().ok());
         MODAL.with(|m| m.set(m.get() + 1));
-        let c = cursor_pos();
+        let c = keys::menu_point();
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, c.x, c.y, Some(0), ctl, None);
         MODAL.with(|m| m.set(m.get().saturating_sub(1)));
         CTXMENU.with(|c| *c.borrow_mut() = None);

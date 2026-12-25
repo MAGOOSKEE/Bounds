@@ -107,27 +107,9 @@ pub(crate) fn act(hwnd: HWND, n: usize) {
         What::Bound => toggle_rollup(hwnd),
         What::Menu => bound_menu(hwnd),
         What::Up => {
-            app(|a| {
-                if let Some(wi) = win_index(a, hwnd) {
-                    a.wins[wi].nav.pop();
-                    a.wins[wi].scroll = 0;
-                }
-            });
-            reload_all();
+            go_up(hwnd);
         }
-        What::Tab(i) => {
-            app(|a| {
-                let wi = win_index(a, hwnd)?;
-                let mem = members(a, a.wins[wi].group);
-                let id = a.data[*mem.get(i)?].id;
-                let w = &mut a.wins[wi];
-                (w.active, w.scroll) = (id, 0);
-                w.sel.clear();
-                w.nav.clear();
-                Some(())
-            });
-            reload_all();
-        }
+        What::Tab(i) => show_tab(hwnd, i),
         What::Item(i) => open_item(hwnd, i),
         What::Widget => {
             if let Some(id) = note_of(hwnd) {
@@ -138,6 +120,47 @@ pub(crate) fn act(hwnd: HWND, n: usize) {
     if !matches!(what, What::Menu) {
         changed(hwnd, EVENT_OBJECT_REORDER, 0);
     }
+}
+
+/// Show another tab of the bound.
+pub(crate) fn show_tab(hwnd: HWND, i: usize) {
+    app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let mem = members(a, a.wins[wi].group);
+        let id = a.data[*mem.get(i)?].id;
+        let w = &mut a.wins[wi];
+        (w.active, w.scroll, w.anchor) = (id, 0, None);
+        w.sel.clear();
+        w.nav.clear();
+        Some(())
+    });
+    reload_all();
+}
+
+/// In a folder link that shows a folder inside it: back to the one around that. False: there is none.
+pub(crate) fn go_up(hwnd: HWND) -> bool {
+    let up = app(|a| {
+        let wi = win_index(a, hwnd)?;
+        let w = &mut a.wins[wi];
+        w.nav.pop()?;
+        (w.scroll, w.anchor) = (0, None);
+        w.sel.clear();
+        Some(())
+    })
+    .flatten()
+    .is_some();
+    if up {
+        reload_all();
+    }
+    up
+}
+
+/// Where a menu asked for with a key belongs (in the window): at the selected icon (true), or at the bound's button.
+pub(crate) fn menu_place(hwnd: HWND) -> Option<(RECT, bool)> {
+    let selected = app(|a| win_index(a, hwnd).and_then(|wi| a.wins[wi].sel.last().copied())).flatten();
+    let all = parts(hwnd)?;
+    let item = selected.and_then(|i| all.iter().find(|p| p.what == What::Item(i) && p.state & STATE_SYSTEM_OFFSCREEN == 0)).map(|p| (p.rect, true));
+    item.or_else(|| all.iter().find(|p| p.what == What::Menu).map(|p| (p.rect, false)))
 }
 
 /// Tell screen readers that something about the bound is different now.

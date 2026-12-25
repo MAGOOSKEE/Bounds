@@ -46,6 +46,8 @@ mod widgets;
 mod notes;
 #[path = "app/custom.rs"]
 mod custom;
+#[path = "app/keys.rs"]
+mod keys;
 #[path = "app/links.rs"]
 mod links;
 #[path = "app/frame_clock.rs"]
@@ -2113,6 +2115,7 @@ fn main() {
         SetTimer(Some(ctl), T_UPDATE_FIRST, 6_000, None);
         SetTimer(Some(ctl), T_UPDATE, 86_400_000, None);
         let _ = RegisterHotKey(Some(ctl), HK_QUICKHIDE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'H' as u32);
+        keys::register(ctl);
         let _ = Shell_NotifyIconW(NIM_ADD, &tray_data(ctl));
 
         let mut msg = MSG::default();
@@ -2132,6 +2135,7 @@ fn main() {
             let _ = SHChangeNotifyDeregister(id);
         }
         let _ = UnregisterHotKey(Some(ctl), HK_QUICKHIDE);
+        let _ = UnregisterHotKey(Some(ctl), keys::HK_GO);
         let _ = Shell_NotifyIconW(NIM_DELETE, &tray_data(ctl));
         OleUninitialize();
     }

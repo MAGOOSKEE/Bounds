@@ -49,8 +49,10 @@ Done:
 - Two screens with different scaling (100% and 150%): dragging across, docking, menus, hints, and unplugging the second.
 - The memory the graphics driver holds on to is given back after a burst of drawing (84 to 57 MB in a trial on a real card).
 
+- Bounds without a mouse: Ctrl+Alt+B from anywhere (with Shift where AltGr+B types a character), Tab, Ctrl+Tab, the menu key, typing a name, Backspace, Page Up and Down in a calendar, and a line round the bound that has the keyboard. A screen reader is told which bound it is.
+
 Next, in this order:
-- Keyboard use and accessibility on the desktop itself, speed, and more tests.
+- Speed, and more tests.
 - Translations (waits for an answer: which languages, and who checks them).
 
 Not tried yet:

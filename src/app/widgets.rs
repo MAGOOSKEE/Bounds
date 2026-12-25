@@ -310,6 +310,15 @@ fn is_calendar(hwnd: HWND) -> bool {
     .unwrap_or(false)
 }
 
+/// Page Up and Page Down in a calendar: another month. False: this is no calendar.
+pub(crate) fn turn(hwnd: HWND, by: i32) -> bool {
+    let is = is_calendar(hwnd);
+    if is {
+        leaf(hwnd, by);
+    }
+    is
+}
+
 fn leaf(hwnd: HWND, by: i32) {
     LEAFED.with(|l| {
         let mut l = l.borrow_mut();

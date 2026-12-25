@@ -503,7 +503,7 @@ pub(crate) fn hover_poll() {
         a.wins
             .iter()
             .filter(|w| a.data.iter().any(|d| d.id == w.group && d.rolled))
-            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.edit.is_some() || w.drag.is_some()))
+            .map(|w| (w.hwnd, w.reveal_to, w.no_reveal, w.edit.is_some() || w.drag.is_some() || keys::on(w.hwnd)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();

@@ -301,7 +301,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             // WM_MOUSELEAVE
             set_hover(hwnd, false, Hit::None);
             // Moving onto the rename box (a child window) also counts as leaving; ignore that.
-            let busy = MODAL.with(|m| m.get()) > 0 || app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].edit.is_some() || a.wins[wi].drag.is_some())).flatten().unwrap_or(false);
+            let busy = keys::on(hwnd) || MODAL.with(|m| m.get()) > 0 || app(|a| win_index(a, hwnd).map(|wi| a.wins[wi].edit.is_some() || a.wins[wi].drag.is_some())).flatten().unwrap_or(false);
             app(|a| {
                 if let Some(wi) = win_index(a, hwnd) {
                     a.wins[wi].no_reveal = false;
@@ -316,6 +316,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
 
         WM_LBUTTONDOWN => {
             let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
+            keys::done();
             unsafe { let _ = SetFocus(Some(hwnd)); }
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
@@ -607,6 +608,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 });
                 sync_expand(hwnd);
                 invalidate(hwnd);
+            } else if k == VK_ESCAPE.0 && sel.is_empty() {
+                keys::leave();
             } else if k == VK_ESCAPE.0 {
                 app(|a| {
                     if let Some(wi) = win_index(a, hwnd) {
@@ -614,6 +617,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     }
                 });
                 invalidate(hwnd);
+            } else if keys::pressed(hwnd, VIRTUAL_KEY(k)) {
             } else if k == VK_DELETE.0 && !sel.is_empty() {
                 delete_selected(hwnd);
             } else if k == VK_F2.0 && sel.len() == 1 {
@@ -627,6 +631,21 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             } else if [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_HOME, VK_END].iter().any(|v| v.0 == k) {
                 walk(hwnd, VIRTUAL_KEY(k));
             }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            if let Some(c) = char::from_u32(wp.0 as u32) {
+                keys::typed(hwnd, c);
+            }
+            LRESULT(0)
+        }
+        // (With the mouse a menu opens on WM_RBUTTONUP: this is the menu key, or Shift+F10.)
+        WM_CONTEXTMENU if lp.0 as i32 == -1 => {
+            keys::menu(hwnd);
+            LRESULT(0)
+        }
+        WM_KILLFOCUS => {
+            keys::lost(hwnd, HWND(wp.0 as *mut c_void));
             LRESULT(0)
         }
         WM_RBUTTONUP => {
@@ -693,20 +712,14 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
 fn walk(hwnd: HWND, key: VIRTUAL_KEY) {
     let (cr, cell) = (client(hwnd), native::spacing());
     let to = app(|a| {
-        let wi = win_index(a, hwnd)?;
         let l = lay(hwnd, &cr, false, cell, a.icon_px);
-        let w = &mut a.wins[wi];
-        let to = step_to(w.sel.last().copied(), w.items.len(), cols_of(&l, &cr).max(1) as usize, key)?;
-        let (row, visible) = (to as i32 / cols_of(&l, &cr), ((cr.bottom - l.title_h - l.pad) / l.ch).max(1));
-        w.scroll = w.scroll.clamp((row - visible + 1).max(0), row).min(max_scroll(&l, &cr, w.items.len()));
-        (w.sel, w.anchor) = (vec![to], Some(to));
-        Some(to)
+        let w = &a.wins[win_index(a, hwnd)?];
+        step_to(w.sel.last().copied(), w.items.len(), cols_of(&l, &cr).max(1) as usize, key)
     })
     .flatten();
+    keys::take(hwnd);
     if let Some(i) = to {
-        sync_expand(hwnd);
-        invalidate(hwnd);
-        access::selected(hwnd, i);
+        keys::select(hwnd, i);
     }
 }
 

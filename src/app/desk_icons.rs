@@ -793,7 +793,7 @@ pub(crate) fn cursor_in_window(hwnd: HWND) -> bool {
 pub(crate) fn settle_reveals() {
     let hs = app(|a| a.wins.iter().filter(|w| w.reveal_to > 0.0).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default();
     for h in hs {
-        if !cursor_in_window(h) {
+        if !cursor_in_window(h) && !keys::on(h) {
             reveal_set(h, 0.0);
         }
     }

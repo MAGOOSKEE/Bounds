@@ -322,6 +322,11 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             widgets::wake();
             LRESULT(1)
         }
+        WM_TIMER if wp.0 == keys::T_GO => {
+            unsafe { let _ = KillTimer(Some(hwnd), keys::T_GO); }
+            keys::arrive();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == T_HOVER => {
             hover_poll();
             LRESULT(0)
@@ -329,6 +334,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
         WM_TIMER if wp.0 == T_RAISE => {
             unsafe { let _ = KillTimer(Some(hwnd), T_RAISE); }
             raise_bounds();
+            keys::done();
             // A click on the bare desktop should select icons there: hand focus back if a bound has it.
             return_focus_to_desktop();
             if !app(|a| a.wins.iter().any(|w| w.edit.is_some())).unwrap_or(false) && MODAL.with(|m| m.get()) == 0 {
@@ -350,8 +356,10 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             LRESULT(0)
         }
         WM_HOTKEY => {
-            if wp.0 as i32 == HK_QUICKHIDE {
-                toggle_quick_hide();
+            match wp.0 as i32 {
+                HK_QUICKHIDE => toggle_quick_hide(),
+                keys::HK_GO => keys::go(hwnd),
+                _ => {}
             }
             LRESULT(0)
         }

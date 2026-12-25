@@ -819,18 +819,18 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 text_at(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, st.dim, false);
             }
         }
-        if let Some((c, wpx)) = st.outline {
-            // All the way round the bound as it shows: with the title bar hidden, from the top of the
-            // body (the strip above it is empty), and never under a clip left over from drawing the title.
+        // A line all the way round the bound as it shows: with the title bar hidden, from the top of the
+        // body (the strip above it is empty), and never under a clip left over from drawing the title.
+        let line_round = |c: COLORREF, wide: i32| {
             SelectClipRgn(mem, None);
             let bt = body_top_a(a, hwnd, &cr);
-            let wpx = (wpx * l.s / 96).max(1);
+            let wpx = (wide * l.s / 96).max(1);
             let pen = CreatePen(PS_SOLID, wpx, c);
             let (op, ob) = (SelectObject(mem, pen.into()), SelectObject(mem, GetStockObject(NULL_BRUSH)));
             let rr = st.radius * l.s / 96;
             let half = wpx / 2;
             if is_flipped(hwnd) && cr.bottom > l.title_h + 2 {
-                // A drop-down is shown with its title bar and body swapped, so the outline is drawn in
+                // A drop-down is shown with its title bar and body swapped, so the line is drawn in
                 // two clipped pieces that join up once they are.
                 let (th, h) = (l.title_h, cr.bottom);
                 let body = CreateRectRgn(0, th, cr.right, h);
@@ -848,6 +848,13 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             SelectObject(mem, op);
             SelectObject(mem, ob);
             let _ = DeleteObject(pen.into());
+        };
+        if let Some((c, wide)) = st.outline {
+            line_round(c, wide);
+        }
+        // Where the keys go, while they are used. (Only in the picture that is not see-through, so it is solid.)
+        if keys::on(hwnd) && !BG_ONLY.with(|b| b.get()) {
+            line_round(st.text, 2);
         }
         Some(())
     });
