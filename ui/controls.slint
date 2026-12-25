@@ -669,10 +669,9 @@ export component Pick inherits Rectangle {
     private property <int> at;
     private property <int> shown: min(9, root.model.length);
     private property <length> line: 32px;
-    private property <bool> open;
+    private property <bool> open: list.is-open;
     function drop() {
         root.at = root.current-index;
-        root.open = true;
         list.show();
     }
     accessible-role: combobox;
@@ -713,7 +712,6 @@ export component Pick inherits Rectangle {
             border-width: 1px;
             border-color: Look.edge;
             keys := FocusScope {
-                changed has-focus => { root.open = self.has-focus; }
                 key-pressed(e) => {
                     if (e.text == Key.UpArrow) { root.at = max(0, root.at - 1); view.follow(); return accept; }
                     if (e.text == Key.DownArrow) { root.at = min(root.model.length - 1, root.at + 1); view.follow(); return accept; }

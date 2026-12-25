@@ -411,8 +411,11 @@ export component SettingsWindow inherits Window {
     in-out property <int> sort-add-to;
     in property <[SortRow]> sort-rows;
     in property <[SortRow]> sort-custom;
+    in property <[SortRow]> sort-named;
+    in-out property <int> sort-words-to;
     callback sort-set(string, int);
     callback sort-add(string, int) -> bool;
+    callback sort-add-words(string, int) -> bool;
     callback sort-now();
     callback layout-save(string);
     callback layout-restore(string);
@@ -884,7 +887,7 @@ export component SettingsWindow inherits Window {
 
                 // Sorting
                 if root.page == 17: Sheet {
-                    about: "Choose a bound for a type of file, and new ones that reach your desktop go straight into it.";
+                    about: "Choose a bound for a type of file or for words in the name, and new ones that reach your desktop go straight into it.";
                     Showcase {
                         frame: root.demo-frame;
                         shown-w: root.demo-w;
@@ -932,6 +935,26 @@ export component SettingsWindow inherits Window {
                             ending := Field { label: "File ending"; placeholder-text: "A file ending, such as .blend"; }
                             Pick { width: 220px; label: "Which bound"; model: root.sort-add-targets; current-index: root.sort-add-to; picked(i) => { root.sort-add-to = i; } }
                             Button { text: "Add"; clicked => { if (root.sort-add(ending.text, root.sort-add-to)) { ending.text = ""; } } }
+                        }
+                    }
+                    Group {
+                        title: "By name";
+                        note: "Files and folders with these words in their name. These win over both groups above.";
+                        for r in root.sort-named: Row {
+                            min-height: 48px;
+                            label: r.label;
+                            Pick { width: 220px; label: r.label; model: root.sort-targets; current-index: r.target; picked(i) => { root.sort-set(r.key, i); } }
+                            IconButton { icon: @image-url("../assets/icons/delete.svg"); text: "Remove"; label: "Remove " + r.label; danger: true; clicked => { root.sort-set(r.key, 0); } }
+                        }
+                        if root.sort-named.length > 0: Divider { }
+                        HorizontalLayout {
+                            padding: 12px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            wanted := Field { label: "Words in the name"; placeholder-text: "Words, such as invoice"; }
+                            Pick { width: 220px; label: "Which bound"; model: root.sort-add-targets; current-index: root.sort-words-to; picked(i) => { root.sort-words-to = i; } }
+                            Button { text: "Add"; clicked => { if (root.sort-add-words(wanted.text, root.sort-words-to)) { wanted.text = ""; } } }
                         }
                     }
                 }

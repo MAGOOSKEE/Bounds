@@ -42,7 +42,7 @@ const PLACES: &[Place] = &[
     at(16, "Tab style", "Look, Tabs and title bars", "rounded segmented flat menu only"),
     at(16, "When title bars show", "Look, Tabs and title bars", "titlebar hide always mouseover hover never header"),
     at(18, "Store", "Store", "download widgets themes more add weather"),
-    at(17, "Sorting", "Features", "type file automatic rules downloads documents pictures"),
+    at(17, "Sorting", "Features", "type file automatic rules downloads documents pictures name words invoice"),
     at(17, "Sort the desktop now", "Features, Sorting", "tidy clean organize organise"),
     at(8, "Folder links", "Features", "portal folder show files explorer"),
     at(8, "Sort by", "Features, Folder links", "order newest first name type size largest date arrange"),

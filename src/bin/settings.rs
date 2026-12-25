@@ -73,6 +73,8 @@ fn sort_to_ui(ui: &SettingsWindow) {
     let names: Vec<SharedString> = std::iter::once("Leave on the desktop".into()).chain(targets.iter().map(|t| SharedString::from(t.1.as_str()))).collect();
     let kinds: Vec<SortRow> = sort::KINDS.iter().map(|k| SortRow { key: k.key.into(), label: k.label.into(), hint: k.examples.into(), target: index(k.key) }).collect();
     let custom: Vec<SortRow> = rules.iter().filter(|(k, _)| k.starts_with('.') && index(k) > 0).map(|(k, _)| SortRow { key: k.as_str().into(), label: k.as_str().into(), hint: SharedString::new(), target: index(k) }).collect();
+    let named: Vec<SortRow> = rules.iter().filter(|(k, _)| index(k) > 0).filter_map(|(k, _)| Some(SortRow { key: k.as_str().into(), label: format!("“{}”", sort::words_of(k)?).into(), hint: SharedString::new(), target: index(k) })).collect();
+    ui.set_sort_named(ModelRc::from(Rc::new(VecModel::from(named))));
     let add: Vec<SharedString> = std::iter::once("Choose a bound".into()).chain(names.iter().skip(1).cloned()).collect();
     ui.set_sort_add_targets(ModelRc::from(Rc::new(VecModel::from(add))));
     ui.set_sort_targets(ModelRc::from(Rc::new(VecModel::from(names))));
@@ -1308,6 +1310,21 @@ fn main() {
                 return false;
             }
             sort_set(&ending, index);
+            true
+        });
+    }
+    {
+        let toast = toast.clone();
+        ui.on_sort_add_words(move |typed, index| {
+            let Some(words) = sort::words(&typed) else {
+                toast("Type one or more words, without any of * ? / \\ \" < > |");
+                return false;
+            };
+            if index < 1 {
+                toast("Choose which bound it goes into");
+                return false;
+            }
+            sort_set(&words, index);
             true
         });
     }

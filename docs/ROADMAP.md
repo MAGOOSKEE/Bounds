@@ -75,7 +75,7 @@ Ideas from what people ask for in tools like this one, the most wanted first. No
    not only those of this one.
 2. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
 3. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
-4. **More rules for sorting.** By words in the name and by age ("screenshots older than a week"), next to the type.
+4. **Sorting by age.** "Screenshots older than a week", next to the rules for types and names.
 5. **More widgets.** What is playing now, with pause and next; the next appointments from a calendar's private link; a
    picture or a slideshow of a folder; the battery.
 6. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.

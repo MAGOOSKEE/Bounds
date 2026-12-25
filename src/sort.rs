@@ -1,5 +1,6 @@
 //! Type sorting: which bound each kind of new desktop item goes into. The rules are one line of
-//! `settings.ini`, `key:bound id` pairs, where a key is a kind below or a file ending (`.psd`).
+//! `settings.ini`, `key:bound id` pairs, where a key is a kind below, a file ending (`.psd`), or words of the
+//! item's name after a quotation mark (`"invoice 2026`).
 
 pub struct Kind {
     pub key: &'static str,
@@ -53,11 +54,36 @@ pub fn file_ending(typed: &str) -> Option<String> {
     ok.then(|| format!(".{e}"))
 }
 
-/// The bound a desktop item belongs in. A rule for its own file ending wins over the one for its kind.
+/// What the user typed as a rule's key for words of the name: in small letters, one space between them.
+/// (Commas and colons divide the rules, so they are written another way.)
+pub fn words(typed: &str) -> Option<String> {
+    let w = typed.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    let ok = !w.is_empty() && w.chars().count() <= 60 && !w.contains(['*', '?', '\\', '/', '"', '<', '>', '|']) && !w.chars().any(char::is_control);
+    ok.then(|| format!("\"{}", w.replace('%', "%25").replace(',', "%2c").replace(':', "%3a")))
+}
+
+/// The words of a rule's key, or nothing if it is a rule of another sort.
+pub fn words_of(key: &str) -> Option<String> {
+    key.strip_prefix('"').map(|w| w.replace("%3a", ":").replace("%2c", ",").replace("%25", "%"))
+}
+
+/// Is every one of the words in this name (in small letters)? A file's ending only counts for a word with a dot in it.
+fn has_words(words: &str, name: &str, is_dir: bool) -> bool {
+    let stem = if is_dir { name } else { name.rsplit_once('.').map_or(name, |(s, _)| s) };
+    let mut words = words.split(' ').filter(|w| !w.is_empty()).peekable();
+    words.peek().is_some() && words.all(|w| if w.contains('.') { name.contains(w) } else { stem.contains(w) })
+}
+
+/// The bound a desktop item belongs in. A rule for words in its name wins, then one for its own file ending, then the
+/// one for its kind. Of two that fit, the longer one is the more exact one.
 pub fn target(rules: &str, path: &str, is_dir: bool) -> Option<u32> {
     let rules = parse(rules);
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
     let rule = |key: &str| rules.iter().find(|(k, _)| k == key).map(|r| r.1);
+    let named = rules.iter().filter_map(|(k, id)| Some((words_of(k)?, *id))).filter(|(w, _)| has_words(w, &name, is_dir));
+    if let Some((_, id)) = named.max_by_key(|(w, _)| w.chars().count()) {
+        return Some(id);
+    }
     if is_dir {
         return rule("folders");
     }
@@ -82,6 +108,25 @@ mod tests {
         assert_eq!(target(r, r"C:\d\a.docx", false), None);
         // A folder is never taken for a file by its name.
         assert_eq!(target("pictures:2", r"C:\d\shots.png", true), None);
+    }
+
+    #[test]
+    fn words_in_the_name_win() {
+        let r = set(&set(&set("documents:1,.pdf:2,folders:3", &words(" Invoice ").unwrap(), Some(4)), &words("invoice  2026").unwrap(), Some(5)), &words("a, b: 100%").unwrap(), Some(6));
+        let at = |name: &str, dir: bool| target(&r, &format!("C:\\d\\{name}"), dir);
+        assert_eq!(at("March INVOICES.pdf", false), Some(4));
+        // Every word, in any order; and the rule with more to it.
+        assert_eq!(at("2026-03 invoice.docx", false), Some(5));
+        assert_eq!(at("Invoices", true), Some(4));
+        assert_eq!(at("report.pdf", false), Some(2));
+        assert_eq!(at("report.docx", false), Some(1));
+        assert_eq!(at("b: 100% a,", true), Some(6));
+        assert_eq!(parse(&r).iter().filter_map(|(k, _)| words_of(k)).collect::<Vec<_>>(), ["invoice", "invoice 2026", "a, b: 100%"]);
+        // The folder it is in does not count, and its ending only with a dot.
+        assert_eq!(target(&r, "C:\\invoice\\x.zip", false), None);
+        let pdf = format!("{}:1,{}:2", words("doc").unwrap(), words(".doc").unwrap());
+        assert_eq!((target(&pdf, "a.docx", false), target(&pdf, "my doc.txt", false)), (Some(2), Some(1)));
+        assert_eq!((words("  "), words("a*b"), words("a/b")), (None, None, None));
     }
 
     #[test]
