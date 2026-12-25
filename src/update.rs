@@ -67,7 +67,7 @@ fn token() -> Option<String> {
 }
 
 fn curl(args: &[&str], tok: &Option<String>) -> Result<Vec<u8>, String> {
-    let mut c = Command::new("curl.exe");
+    let mut c = Command::new(crate::link::curl());
     c.args(["-sSL", "--max-time", "120", "-H", "User-Agent: bounds-updater"]);
     if let Some(t) = tok {
         c.args(["-H", &format!("Authorization: Bearer {t}")]);

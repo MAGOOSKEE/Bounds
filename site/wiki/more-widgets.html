@@ -1,16 +1,21 @@
-<!-- title: More widgets -->
-<!-- description: Ready-made Bounds widgets to download: countdown, water, clock with hands, weather, to do, this PC, graphics card. -->
-<p>Download one, put it in the widgets folder, and it is in the list under <b>Create Widget Here</b>. To get to the folder, right-click the tray icon and choose <b>Create Widget Here</b>, <b>Open Widgets Folder</b>.</p>
-<p>They are short on purpose. Right-click one and choose <b>Edit script</b> to see how it works, and change it as you like.</p>
-<img src="img/widgets.png" alt="Six of the widgets on a desktop, in different themes." width="1000" height="500">
-<table>
-<tr><th>Widget</th><th>What it does</th><th>Asks for</th></tr>
-<tr><td><a href="files/widgets/countdown.lua" download>Countdown</a></td><td>Days until a date. Change the title and the date at the top of the script.</td><td>Nothing</td></tr>
-<tr><td><a href="files/widgets/water.lua" download>Water</a></td><td>Counts your glasses of water. Click for one more. Every day starts at 0.</td><td>Nothing</td></tr>
-<tr><td><a href="files/widgets/hands.lua" download>Clock with hands</a></td><td>With a second hand.</td><td>Nothing</td></tr>
-<tr><td><a href="files/widgets/pc.lua" download>This PC</a></td><td>Processor, memory, and the battery, or the disk on a PC without one.</td><td>Nothing</td></tr>
-<tr><td><a href="files/widgets/weather.lua" download>Weather</a></td><td>Now and the next three days. Put your place in the script. The data comes from <a href="https://open-meteo.com">Open-Meteo</a> (CC BY 4.0).</td><td>Internet: api.open-meteo.com. Opens open-meteo.com when clicked.</td></tr>
-<tr><td><a href="files/widgets/todo.lua" download>To do</a></td><td>Shows <code>todo.txt</code> from the widgets folder. Click a line to cross it out.</td><td>Reading and writing that file</td></tr>
-<tr><td><a href="files/widgets/graphics-card.lua" download>Graphics card</a></td><td>Temperature, load and fan of an NVIDIA card.</td><td>Running <code>nvidia-smi</code>, which comes with the driver</td></tr>
-</table>
-<p>Made one that others would like? <a href="https://github.com/MAGOOSKEE/Bounds/issues/new">Open an issue</a> and paste the script in it.</p>
+<!-- title: More widgets and themes -->
+<!-- description: How to add widgets and themes from the store to Bounds, with a button or by hand. -->
+<p>Widgets and themes that do not come with Bounds are in the <a href="../store.html">store</a>. All of them are free.</p>
+
+<h2>In Bounds</h2>
+<p>Open the settings and choose <b>Store</b>, then press <b>Add</b>. A widget goes on your desktop, and into the list under <b>Create Widget Here</b>. A theme goes into your library, under Imported: press <b>Show</b> to see it, and <b>Apply to all bounds</b> to use it.</p>
+<p>Bounds gets the list when you open that page, not before. This needs Bounds 0.4.2 or newer.</p>
+
+<h2>From the website</h2>
+<p>Press <b>Add to Bounds</b> under one. Your browser asks whether it may open Bounds, then Bounds asks whether to add it. See <a href="settings.html#links">what such a link can do</a>.</p>
+
+<h2>By hand</h2>
+<p>This works with every version that has widgets, 0.4.1 or newer, and for themes with older ones too.</p>
+<dl>
+<dt>A widget</dt><dd>Press Download, and put the <code>.lua</code> file in the widgets folder. To get there, right-click the tray icon and choose <b>Create Widget Here</b>, <b>Open Widgets Folder</b>.</dd>
+<dt>A theme</dt><dd>Press Download. In the settings, open Look, then Themes, press <b>Import</b> and choose the <code>.btheme</code> file.</dd>
+</dl>
+
+<h2>Change one</h2>
+<p>The scripts are short on purpose. Right-click a widget and choose <b>Edit script</b> to see how it works, and change it as you like. To change a theme, double-click it in the library and it opens in the <a href="theming.html#editor">theme editor</a>.</p>
+<p>Made one others would like? <a href="send.html">Send it in</a>.</p>

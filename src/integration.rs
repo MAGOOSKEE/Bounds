@@ -157,21 +157,25 @@ pub fn set_start_with_windows(on: bool, exe: &Path) {
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B0D4E5A2-6C1F-4B7E-9A38-5D2C71E0F4A6}_is1";
 
 fn reg_text(name: &str) -> Option<String> {
+    reg_text_in(UNINSTALL_KEY, name)
+}
+
+fn reg_text_in(key: &str, name: &str) -> Option<String> {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (key, value) = (wide(UNINSTALL_KEY), wide(name));
+    let (key, value) = (wide(key), wide(name));
     let mut buf = [0u16; 600];
     let mut size = std::mem::size_of_val(&buf) as u32;
     let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
     r.is_ok().then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]))
 }
 
-fn set_reg_text(name: &str, data: &str) {
+fn set_reg_text(key: &str, name: &str, data: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (key, value, data) = (wide(UNINSTALL_KEY), wide(name), wide(data));
+    let (key, value, data) = (wide(key), wide(name), wide(data));
     unsafe {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), REG_SZ.0, Some(data.as_ptr() as *const _), (data.len() * 2) as u32);
     }
@@ -181,6 +185,11 @@ fn same_folder(a: &str, b: &Path) -> bool {
     a.trim_end_matches('\\').eq_ignore_ascii_case(b.display().to_string().trim_end_matches('\\'))
 }
 
+fn is_installed_copy() -> bool {
+    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return false };
+    reg_text("InstallLocation").is_some_and(|at| same_folder(&at, &dir))
+}
+
 /// An update swaps the programs without running the setup program, so Windows' Installed apps would go on
 /// showing the version first installed. Called at start-up: if this is the installed copy, record the
 /// version that is running.
@@ -188,16 +197,58 @@ pub fn refresh_installed_version() {
     if is_packaged() {
         return;
     }
-    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
-    if !reg_text("InstallLocation").is_some_and(|at| same_folder(&at, &dir)) {
-        return; // not the installed copy (the two programs on their own, or a build of your own)
+    if !is_installed_copy() {
+        return; // the two programs on their own, or a build of your own
     }
     let now = env!("CARGO_PKG_VERSION");
     if reg_text("DisplayVersion").as_deref() != Some(now) {
-        set_reg_text("DisplayVersion", now);
+        set_reg_text(UNINSTALL_KEY, "DisplayVersion", now);
         if reg_text("DisplayName").is_some_and(|n| n.starts_with("Bounds version ")) {
-            set_reg_text("DisplayName", &format!("Bounds version {now}"));
+            set_reg_text(UNINSTALL_KEY, "DisplayName", &format!("Bounds version {now}"));
         }
+    }
+}
+
+// ---------------------------------------------------------------- `bounds:` links
+
+const LINK_KEY: &str = r"Software\Classes\bounds";
+const LINK_COMMAND: &str = r"Software\Classes\bounds\shell\open\command";
+
+/// What Windows runs for a link. `--link` comes first: whatever stands in the link is behind it (see `main`).
+fn link_command(exe: &Path) -> String {
+    format!("\"{}\" --link \"%1\"", exe.display())
+}
+
+/// Whether this copy of Bounds opens `bounds:` links. (The Store package declares them once and for all, so there the
+/// switch is only a setting, which Bounds looks at when a link comes.)
+pub fn opens_links(exe: &Path) -> bool {
+    if is_packaged() { crate::settings::load().links } else { reg_text_in(LINK_COMMAND, "").is_some_and(|c| c.eq_ignore_ascii_case(&link_command(exe))) }
+}
+
+pub fn set_opens_links(on: bool, exe: &Path) {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
+    if is_packaged() {
+        return;
+    }
+    if on {
+        set_reg_text(LINK_KEY, "", "URL:Bounds");
+        set_reg_text(LINK_KEY, "URL Protocol", "");
+        set_reg_text(r"Software\Classes\bounds\DefaultIcon", "", &format!("\"{}\",0", exe.display()));
+        // (The name a browser shows when it asks.)
+        set_reg_text(r"Software\Classes\bounds\shell\open", "FriendlyAppName", "Bounds");
+        set_reg_text(LINK_COMMAND, "", &link_command(exe));
+    } else if opens_links(exe) {
+        // (Not if they belong to another copy.)
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, w!(r"Software\Classes\bounds")) };
+    }
+}
+
+/// At start-up: an update brings this without the setup program. A copy that was only put somewhere adds nothing to
+/// Windows by itself; there it is a switch in the settings.
+pub fn refresh_links(exe: &Path) {
+    if !is_packaged() && is_installed_copy() && crate::settings::load().links && !opens_links(exe) {
+        set_opens_links(true, exe);
     }
 }
 

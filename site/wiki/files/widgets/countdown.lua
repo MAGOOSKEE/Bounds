@@ -1,5 +1,7 @@
 -- name: Countdown
--- size: 260 x 150
+-- by: Bounds
+-- about: Days until a date. Set the title and the date at the top of the script.
+-- size: 260 x 164
 -- every: 1 minute
 
 local title = "Summer holidays"

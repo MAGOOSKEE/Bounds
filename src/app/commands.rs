@@ -111,6 +111,8 @@ pub(crate) fn run_commands() {
             ["preview-layout", id] => show_preview(id),
             ["new-bound"] => add_bound(120, 120, 420, 300, None),
             ["reload-themes"] => refresh_themes(),
+            // A link on the website: the user has said yes to it, and the script is in the widgets folder.
+            ["add-widget", file] => links::place(file),
             ["sort-now"] => sorting::sort_now(),
             ["theme-all", id] => {
                 app(|a| {

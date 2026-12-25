@@ -3,6 +3,13 @@
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
 them after an update. Keep each item to one plain sentence.
 
+## 0.4.2
+- Store: more widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
+- “Add to Bounds” buttons in the website's store. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.
+- You can send in your own widgets and themes for the store. Each one is looked at first.
+- A theme file can no longer point to a picture on another computer.
+- Fixed: opening the settings while the welcome window was still open showed an empty window.
+
 ## 0.4.1
 - Widgets: a clock, a calendar, notes, and how busy your PC is. Draw an area on the desktop and choose Create Widget Here.
 - You can make widgets of your own with a small script, and the wiki has a guide and seven finished ones. A script that wants to use the internet, a file or a program has to ask you first.

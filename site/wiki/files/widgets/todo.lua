@@ -1,4 +1,6 @@
 -- name: To do
+-- by: Bounds
+-- about: Shows todo.txt from the widgets folder. Click a line to cross it out.
 -- size: 280 x 220
 -- every: 5 seconds
 -- needs: read todo.txt

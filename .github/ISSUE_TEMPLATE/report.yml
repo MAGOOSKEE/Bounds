@@ -1,0 +1,20 @@
+name: Report something in the store
+description: A widget or theme that breaks the rules, does harm or does not work.
+title: "Report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. These are [the rules](https://magooskee.github.io/Bounds/wiki/send.html#rules) for the store.
+  - type: input
+    id: which
+    attributes:
+      label: Which widget or theme
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong with it
+    validations:
+      required: true

@@ -17,6 +17,7 @@
 [See it](#see-it) ·
 [A look around](#a-look-around) ·
 [Features](#features) ·
+[Widgets and themes](https://magooskee.github.io/Bounds/store.html) ·
 [Wiki](https://magooskee.github.io/Bounds/wiki/) ·
 [Theming guide](https://magooskee.github.io/Bounds/wiki/theming.html) ·
 [What's new](CHANGELOG.md)
@@ -188,6 +189,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 - They move, resize, roll up, stack in tabs and take a theme like any other bound.
 - [Make your own](https://magooskee.github.io/Bounds/wiki/make-widgets.html) in Lua: every save shows on the desktop at once.
 - A script can reach only what it lists (a website, a file, a program) and you allow.
+- More of them in the [store](https://magooskee.github.io/Bounds/store.html), on the website and in the settings.
 
 </details>
 
@@ -201,7 +203,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 - Menus that follow Windows' dark mode.
 - See-through backgrounds while icons and names stay solid.
 - Picture borders that go all the way round a bound, or only along the top, and stick out of it. Any PNG with a see-through middle will do.
-- [More themes](https://magooskee.github.io/Bounds/wiki/more-themes.html) to download on the website.
+- More themes in the [store](https://magooskee.github.io/Bounds/store.html#themes). All of them are free.
 
 </details>
 
@@ -245,7 +247,7 @@ program in the install folder (also on the Start menu).
 | `bounds.exe --config` | open the settings window |
 | `bounds.exe --check-update` | check for a newer release |
 | `bounds.exe --diagnose` | write a report of the desktop windows and where bounds can be drawn (for troubleshooting) |
-| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates (not in the Store version), 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars, 17 Sorting) |
+| `bounds-settings.exe --page N` | open settings on a page (0 Welcome, 1 Your bounds, 2 Layout, 3 Updates (not in the Store version), 4 About, 5 Credits, 6 Personalization, 7 Theme editor, 8 Folder Links, 9 Hide, 10 Rollup, 11 Tabs, 12 Settings, 13 Tutorial, 14 What's new, 15 Simple Theme Editor, 16 Tabs and titlebars, 17 Sorting, 18 Store) |
 | `bounds-settings.exe --welcome` | show the first-run welcome window |
 
 </details>

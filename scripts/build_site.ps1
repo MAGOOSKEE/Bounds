@@ -18,13 +18,60 @@ foreach ($p in 'themes-day.webp','restore-dialog.png') {
 $og = Join-Path $root 'site\assets\og.png'
 if (Test-Path $og) { Copy-Item $og (Join-Path $out 'assets\og.png') -Force }
 
+# The store. Its list (store.txt, which the program shows: see src\store.rs) and its page are made from the widgets and
+# themes themselves, so a new one needs only its own file and a picture (590 x 440) in site\store.
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$inFull = @{ internet = 'use the internet ({0})'; open = 'open {0}'; read = 'read {0}'; write = 'change {0}'; run = 'run {0}' }
+$items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'), (Join-Path $out 'themes\*.btheme')) {
+    $text = [IO.File]::ReadAllText($f.FullName)
+    $widget = $f.Extension -eq '.lua'
+    $line = { param($key) if ($text -match "(?m)^$key\s*(.+?)\s*$") { $Matches[1] } }
+    $kind = if ($widget) { 'widgets' } else { 'themes' }
+    $asks = foreach ($m in [regex]::Matches($text, '(?m)^-- needs:\s*(\w+)\s+(\S+)')) {
+        $what = $inFull[$m.Groups[1].Value]
+        if (-not $what) { throw "$($f.Name) needs something this script has no words for: $($m.Value)" }
+        $what -f ($m.Groups[2].Value -replace '^https://')
+    }
+    $item = [pscustomobject]@{
+        Kind = $kind; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
+        Title = & $line $(if ($widget) { '-- name:' } else { 'name=' })
+        By = & $line $(if ($widget) { '-- by:' } else { 'author=' })
+        About = & $line $(if ($widget) { '-- about:' } else { 'description=' })
+        Asks = $(if ($widget) { (@($asks) -join ', ') -replace ', ([^,]+)$', ' and $1' })
+        Picture = "store/$kind/$($f.BaseName).jpg"; Hash = ''
+    }
+    foreach ($p in 'Title', 'By', 'About') { if (-not $item.$p -or $item.$p.Contains("`t")) { throw "The store cannot show $($f.Name): $p is missing" } }
+    if ($f.BaseName -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { throw "$($f.Name): a link cannot say this name (see src\link.rs)" }
+    $picture = Join-Path $out $item.Picture
+    if (-not (Test-Path $picture)) { throw "The store has no picture of $($f.Name): $($item.Picture)" }
+    $item.Hash = (Get-FileHash $picture -Algorithm SHA256).Hash.Substring(0, 12).ToLower()
+    $item
+}
+$items = @($items | Sort-Object @{ e = 'Kind'; Descending = $true }, Title)
+$list = @('# The store of Bounds. Made by scripts\build_site.ps1.') + @($items | ForEach-Object { $_.Kind, $_.Id, $_.Hash, $_.Title, $_.By, $_.About, $_.Asks -join "`t" })
+[IO.File]::WriteAllText((Join-Path $out 'store.txt'), ($list -join "`n") + "`n", $utf8)
+$shop = [IO.File]::ReadAllText((Join-Path $out 'store.html'))
+foreach ($kind in 'widgets', 'themes') {
+    $cards = foreach ($i in $items | Where-Object Kind -eq $kind) {
+        $t, $by, $about, $asks = $i.Title, $i.By, $i.About, $i.Asks | ForEach-Object { [Net.WebUtility]::HtmlEncode([string]$_) }
+        $one = if ($kind -eq 'widgets') { 'widget' } else { 'theme' }
+        "<li>`n<img src=""$($i.Picture)"" alt=""The $one $t."" width=""590"" height=""440"" loading=""lazy"">`n<h3>$t</h3>`n<p class=""by"">by $by</p>`n<p>$about</p>"
+        if ($asks) { "<p class=""asks"">Asks to $asks.</p>" }
+        "<p class=""get""><a class=""add"" href=""bounds://$kind/$($i.Id)"" aria-label=""Add $t to Bounds"">Add to Bounds</a> <a href=""$($i.File)"" aria-label=""Download $t"" download>Download</a></p>`n</li>"
+    }
+    $shop = $shop.Replace("{{$kind}}", ($cards -join "`n"))
+}
+[IO.File]::WriteAllText((Join-Path $out 'store.html'), $shop, $utf8)
+
 # The wiki: each page in site\wiki holds only its own text. _template.html goes round it, and the menu and the
-# previous and next links come from _nav.txt (a line is "# Group" or "file.html | Title").
+# previous and next links come from _nav.txt (a line is "# Group" or "file.html | Title"; "- file.html | Title" is a page that old links lead to,
+# which is left out of the menu).
 $wiki = Join-Path $out 'wiki'
 $template = Get-Content (Join-Path $wiki '_template.html') -Raw -Encoding UTF8
 $nav = Get-Content (Join-Path $wiki '_nav.txt') -Encoding UTF8 | Where-Object { $_.Trim() }
-$pages = @($nav | Where-Object { $_ -notmatch '^#' } | ForEach-Object { $f, $t = $_ -split '\|', 2; [pscustomobject]@{ File = $f.Trim(); Name = $t.Trim() } })
-$utf8 = New-Object System.Text.UTF8Encoding $false
+$old = @($nav | Where-Object { $_ -match '^-' }).Count
+$pages = @(@($nav -notmatch '^[#-]') + @($nav -match '^-') | ForEach-Object { $f, $t = ($_ -replace '^-') -split '\|', 2; [pscustomobject]@{ File = $f.Trim(); Name = $t.Trim() } })
+$nav = @($nav | Where-Object { $_ -notmatch '^-' })
 $link = { param($f) if ($f -eq 'index.html') { './' } else { $f } }
 for ($i = 0; $i -lt $pages.Count; $i++) {
     $page = $pages[$i]
@@ -42,8 +89,8 @@ for ($i = 0; $i -lt $pages.Count; $i++) {
         "<a href=""$(& $link $f)""$here>$t</a>"
     }
     $pager = @()
-    if ($i -gt 0) { $pager += "<a rel=""prev"" href=""$(& $link $pages[$i - 1].File)""><span>Back</span>$($pages[$i - 1].Name)</a>" }
-    if ($i -lt $pages.Count - 1) { $pager += "<a rel=""next"" href=""$(& $link $pages[$i + 1].File)""><span>Next</span>$($pages[$i + 1].Name)</a>" }
+    if ($i -gt 0 -and $i -lt $pages.Count - $old) { $pager += "<a rel=""prev"" href=""$(& $link $pages[$i - 1].File)""><span>Back</span>$($pages[$i - 1].Name)</a>" }
+    if ($i -lt $pages.Count - $old - 1) { $pager += "<a rel=""next"" href=""$(& $link $pages[$i + 1].File)""><span>Next</span>$($pages[$i + 1].Name)</a>" }
     $html = $template
     foreach ($part in @(@('title', $title), @('description', $description), @('canonical', $(if ($page.File -eq 'index.html') { '' } else { $page.File })), @('file', $page.File), @('nav', ($menu -join "`n")), @('pager', ($pager -join '')), @('body', $body))) {
         $html = $html.Replace("{{$($part[0])}}", $part[1])
@@ -55,7 +102,12 @@ Remove-Item (Join-Path $wiki '_template.html'), (Join-Path $wiki '_nav.txt')
 # Nothing may be left out: a page that is not in the menu, or a link to a page or picture that does not exist.
 $bad = @(Get-ChildItem $wiki -Filter *.html | Where-Object { $_.Name -notin $pages.File } | ForEach-Object { "$($_.Name) is not in _nav.txt" })
 foreach ($f in Get-ChildItem $out -Recurse -Filter *.html | Where-Object { $_.Name -ne '404.html' }) {
-    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '(?:href|src)="(?!https?:|#)([^"#]+)(?:#[^"]*)?"')) {
+    # (An "Add to Bounds" link names a file of this website: see src\link.rs.)
+    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), 'href="(bounds:[^"]*)"')) {
+        $file = $m.Groups[1].Value -creplace '^bounds://widgets/([a-z0-9-]+)$', 'wiki\files\widgets\$1.lua' -creplace '^bounds://themes/([a-z0-9-]+)$', 'themes\$1.btheme'
+        if ($file -like 'bounds:*' -or -not (Test-Path (Join-Path $out $file))) { $bad += "$($f.Name): $($m.Groups[1].Value) adds nothing" }
+    }
+    foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '(?:href|src)="(?!https?:|bounds:|#)([^"#]+)(?:#[^"]*)?"')) {
         if (-not (Test-Path (Join-Path $f.DirectoryName $m.Groups[1].Value))) { $bad += "$($f.Name): $($m.Groups[1].Value) does not exist" }
     }
 }

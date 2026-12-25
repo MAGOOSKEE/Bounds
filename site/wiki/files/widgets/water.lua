@@ -1,4 +1,6 @@
 -- name: Water
+-- by: Bounds
+-- about: Counts your glasses of water. Click for one more. Every day starts at 0.
 -- size: 260 x 150
 -- every: 1 minute
 

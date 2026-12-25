@@ -1,11 +1,11 @@
 name: Send in a theme
-description: Offer a theme you made for the More themes page on the website.
+description: Offer a theme you made for the store.
 title: "Theme: "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for sharing a theme. It is looked at first, and then it can be put on the [More themes](https://magooskee.github.io/Bounds/wiki/more-themes.html) page for anyone to download.
+        Thanks for sharing a theme. It is looked at first, and then it can go in the [store](https://magooskee.github.io/Bounds/store.html) for anyone to add. These are [the rules](https://magooskee.github.io/Bounds/wiki/send.html#rules).
 
         This page is public, and so is the author name inside the theme file.
   - type: input
@@ -26,7 +26,7 @@ body:
     id: credit
     attributes:
       label: Who made it
-      description: The name to put under it on the website. Leave this empty to use your GitHub name.
+      description: The name to put under it in the store. Leave this empty to use your GitHub name.
     validations:
       required: false
   - type: textarea

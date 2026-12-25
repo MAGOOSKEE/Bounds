@@ -8,12 +8,14 @@ layouts.html | Layouts, monitors and hiding
 widgets.html | Widgets
 make-widgets.html | Make a widget
 widget-reference.html | Widget reference
-more-widgets.html | More widgets
 # Theming
 theming.html | Theming guide
 borders.html | Make a picture border
 theme-files.html | Theme files
-more-themes.html | More themes
+# Store
+more-widgets.html | More widgets and themes
+send.html | Send in your own
+- more-themes.html | More themes
 # Reference
 settings.html | Settings and command line
 help.html | Help and recovery

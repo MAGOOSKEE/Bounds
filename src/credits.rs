@@ -15,7 +15,7 @@ fn folder() -> PathBuf {
 }
 
 /// GitHub serves PNG or JPEG; the file name has to say which for it to load.
-fn extension(data: &[u8]) -> Option<&'static str> {
+pub(crate) fn extension(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
     } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {

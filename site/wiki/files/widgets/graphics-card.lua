@@ -1,5 +1,7 @@
 -- name: Graphics card
--- size: 260 x 130
+-- by: Bounds
+-- about: Temperature, load and fan of an NVIDIA card.
+-- size: 260 x 146
 -- every: 5 seconds
 -- needs: run nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,fan.speed --format=csv,noheader,nounits
 

@@ -10,14 +10,14 @@ use std::time::Duration;
 
 use bounds_core::frame::{Fill, Frame, Pic};
 use bounds_core::theme::{self, Border, Theme};
-use bounds_core::{credits, integration, ipc, layouts, model, reel::Reel, settings, setup, sort, update};
+use bounds_core::{credits, integration, ipc, layouts, link, model, reel::Reel, settings, setup, sort, store, update};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, IsWindowVisible, MessageBoxW, SetForegroundWindow, ShowWindow, MB_ICONWARNING, MB_OK, SW_RESTORE, SW_SHOWNORMAL};
 use windows::Win32::UI::Shell::ShellExecuteW;
 
 slint::include_modules!();
@@ -697,6 +697,31 @@ fn theme_from_ui(ui: &SettingsWindow, base: &Theme) -> Theme {
     t
 }
 
+/// A picture in another size, every pixel the mean of those it stands for. (This window's own scaling leaves pixels
+/// out, which makes small writing in a picture hard to read.)
+fn shrunk(p: &slint::SharedPixelBuffer<slint::Rgb8Pixel>, (w, h): (u32, u32)) -> slint::SharedPixelBuffer<slint::Rgb8Pixel> {
+    // For each new pixel along a side: which old ones, and how much of each.
+    let shares = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
+        let one = from as f32 / to as f32;
+        (0..to)
+            .map(|i| {
+                let (a, b) = (i as f32 * one, ((i + 1) as f32 * one).min(from as f32));
+                (a as u32..(b.ceil() as u32).min(from)).map(|j| (j as usize, (b.min(j as f32 + 1.0) - a.max(j as f32)) / (b - a))).filter(|s| s.1 > 0.0).collect()
+            })
+            .collect()
+    };
+    let (old, side) = (p.as_slice(), p.width() as usize);
+    let mean = |some: &[(usize, f32)], at: &dyn Fn(usize) -> [f32; 3]| some.iter().fold([0f32; 3], |t, &(j, k)| { let c = at(j); [t[0] + c[0] * k, t[1] + c[1] * k, t[2] + c[2] * k] });
+    let across = shares(p.width(), w);
+    let lines: Vec<[f32; 3]> = (0..p.height() as usize).flat_map(|y| across.iter().map(move |s| (y, s))).map(|(y, s)| mean(s, &|x| { let c = old[y * side + x]; [c.r as f32, c.g as f32, c.b as f32] })).collect();
+    let mut out = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
+    for ((y, x), px) in shares(p.height(), h).iter().flat_map(|s| (0..w as usize).map(move |x| (s, x))).zip(out.make_mut_slice()) {
+        let c = mean(y, &|line| lines[line * w as usize + x]);
+        *px = slint::Rgb8Pixel { r: c[0].round() as u8, g: c[1].round() as u8, b: c[2].round() as u8 };
+    }
+    out
+}
+
 fn open_url(url: &str) {
     // Handed to Windows as it is (no command interpreter in between to read anything into it).
     if url.starts_with("https://") {
@@ -896,8 +921,33 @@ fn main() {
         let _m = CreateMutexW(None, true, w!("Local\\Bounds.Settings")).ok();
         // (BOUNDS_MULTI: a test copy runs beside the real one and leaves it alone.)
         if GetLastError() == ERROR_ALREADY_EXISTS && std::env::var_os("BOUNDS_MULTI").is_none() {
-            if let Ok(h) = FindWindowW(PCWSTR::null(), w!("Bounds Settings")) {
-                let _ = ShowWindow(h, SW_RESTORE);
+            let page = std::env::args().skip_while(|a| a != "--page").nth(1).and_then(|n| n.parse().ok());
+            // (The other one may only just have started, and have no window yet.)
+            let mut open = FindWindowW(PCWSTR::null(), w!("Bounds Settings"));
+            for _ in 0..40 {
+                if open.is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                open = FindWindowW(PCWSTR::null(), w!("Bounds Settings"));
+            }
+            if let Ok(h) = open {
+                if IsWindowVisible(h).as_bool() {
+                    if let Some(n) = page {
+                        link::show_page(n);
+                    }
+                    let _ = ShowWindow(h, SW_RESTORE);
+                } else {
+                    // Only the welcome window is up. The settings have to show themselves: shown from here, they would
+                    // stay empty.
+                    link::show_page(page.unwrap_or(0));
+                    for _ in 0..40 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        if IsWindowVisible(h).as_bool() {
+                            break;
+                        }
+                    }
+                }
                 let _ = SetForegroundWindow(h);
             }
             return;
@@ -908,11 +958,11 @@ fn main() {
     let exe = bounds_exe();
     let st = settings::load();
 
-    // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes).
+    // `--page N` opens a given page (0 General, 1 Your bounds, 2 Layouts, 3 Updates, 4 About, 5 Credits, 6 Themes, 18 Store).
     let args: Vec<String> = std::env::args().collect();
     if let Some(n) = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<i32>().ok()) {
         // (The Store version has no Updates page: About says where its updates come from.)
-        ui.set_page(if n == 3 && update::store_managed() { 4 } else { n.clamp(0, 17) });
+        ui.set_page(if n == 3 && update::store_managed() { 4 } else { n.clamp(0, 18) });
     }
     ui.on_file_name(|p| std::path::Path::new(p.as_str()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into());
     ui.set_version(update::current_version().into());
@@ -921,6 +971,7 @@ fn main() {
     ui.set_desktop_menu(integration::desktop_entry());
     ui.set_desktop_menu_possible(integration::desktop_entry_possible());
     ui.set_desktop_shortcut(integration::desktop_shortcut());
+    ui.set_links(integration::opens_links(&exe));
     ui.set_data_dir(bounds_core::integration::path_for_others(&model::data_dir()).display().to_string().into());
     ui.set_store_build(update::store_managed());
     ui.set_update_status("Not checked yet.".into());
@@ -985,6 +1036,10 @@ fn main() {
                 }
                 "start_with_windows" => integration::set_start_with_windows(v, &exe),
                 "desktop_menu" => integration::set_desktop_entry(v, &exe),
+                "links" => {
+                    settings::update(|s| s.links = v);
+                    integration::set_opens_links(v, &exe);
+                }
                 "snap" => { settings::update(|s| s.snap = v); }
                 "reveal_hover" => { settings::update(|s| s.reveal_hover = v); }
                 "dblclick_hide" => { settings::update(|s| s.dblclick_hide = v); }
@@ -1231,11 +1286,198 @@ fn main() {
             }
         };
         refresh_library();
+        // The Store page: the list is fetched when it is opened, never before.
+        {
+            #[derive(Default)]
+            struct Shelf {
+                all: Vec<store::Item>,
+                pictures: std::collections::HashMap<String, slint::SharedPixelBuffer<slint::Rgb8Pixel>>,
+                /// The same in the size they are shown in, and that size.
+                small: std::collections::HashMap<String, slint::Image>,
+                size: (u32, u32),
+                busy: Vec<String>,
+                loading: bool,
+            }
+            let key = |i: &store::Item| format!("{}/{}", if i.link.what == link::What::Widget { "widgets" } else { "themes" }, i.link.name);
+            let shelf = Rc::new(RefCell::new(Shelf::default()));
+            let show = {
+                let (weak, shelf) = (ui.as_weak(), shelf.clone());
+                move || {
+                    let Some(u) = weak.upgrade() else { return };
+                    let mut s = shelf.borrow_mut();
+                    let (w, scale) = (u.get_store_picture_w(), u.window().scale_factor());
+                    let size = ((w * scale).round().max(1.0) as u32, (w * 440.0 / 590.0 * scale).round().max(1.0) as u32);
+                    if s.size != size || s.small.len() != s.pictures.len() {
+                        s.small = s.pictures.iter().map(|(k, p)| (k.clone(), slint::Image::from_rgb8(shrunk(p, size)))).collect();
+                        s.size = size;
+                    }
+                    let have = link::added_themes(&theme::load_all());
+                    let view = u.get_store_view();
+                    let rows: Vec<StoreItem> = s
+                        .all
+                        .iter()
+                        .filter(|i| view == 0 || (view == 1) == (i.link.what == link::What::Widget))
+                        .map(|i| {
+                            let (key, widget) = (key(i), i.link.what == link::What::Widget);
+                            let picture = s.small.get(&key).cloned();
+                            let kind = if widget { "Widget" } else { "Theme" };
+                            StoreItem {
+                                title: i.title.clone().into(),
+                                kind: if i.by.is_empty() { kind.into() } else { format!("{kind} by {}", i.by).into() },
+                                about: i.about.clone().into(),
+                                asks: i.asks.clone().into(),
+                                has_picture: picture.is_some(),
+                                picture: picture.unwrap_or_default(),
+                                busy: s.busy.contains(&key),
+                                have: !widget && have.iter().any(|(name, _)| *name == i.link.name),
+                                key: key.into(),
+                            }
+                        })
+                        .collect();
+                    u.set_store_loading(s.loading);
+                    u.set_store_items(ModelRc::from(Rc::new(VecModel::from(rows))));
+                }
+            };
+            // What the threads below hand back to the window. (Only this thread may touch the window and its pictures.)
+            enum News {
+                List(Result<Vec<store::Item>, String>),
+                Pictures(Vec<(String, std::path::PathBuf)>),
+                Got(store::Item, Result<String, String>),
+            }
+            let (tell, news) = std::sync::mpsc::channel::<News>();
+            let open = {
+                let (weak, shelf, show, tell) = (ui.as_weak(), shelf.clone(), show.clone(), tell.clone());
+                move || {
+                    // (Also when coming back to the page: a theme may be gone from the library by now.)
+                    let start = { let s = shelf.borrow(); s.all.is_empty() && !s.loading };
+                    if start {
+                        shelf.borrow_mut().loading = true;
+                        if let Some(u) = weak.upgrade() {
+                            u.set_store_problem("".into());
+                        }
+                        let tell = tell.clone();
+                        std::thread::spawn(move || {
+                            let list = store::list();
+                            let _ = tell.send(News::List(list.clone()));
+                            if let Ok(all) = list {
+                                store::fetch_pictures(&all);
+                                let _ = tell.send(News::Pictures(all.iter().filter_map(|i| Some((key(i), i.picture()?))).collect()));
+                            }
+                        });
+                    }
+                    show();
+                }
+            };
+            ui.on_store_shown(open.clone());
+            ui.on_store_filter({ let show = show.clone(); move |_| show() });
+            if ui.get_page() == 18 {
+                open();
+            }
+            ui.on_store_add({
+                let (shelf, show, tell) = (shelf.clone(), show.clone(), tell.clone());
+                move |k| {
+                    let Some(item) = shelf.borrow().all.iter().find(|i| key(i) == k.as_str()).cloned() else { return };
+                    shelf.borrow_mut().busy.push(k.to_string());
+                    show();
+                    let tell = tell.clone();
+                    std::thread::spawn(move || {
+                        let got = item.link.fetch();
+                        let _ = tell.send(News::Got(item, got));
+                    });
+                }
+            });
+            let select = {
+                let (weak, current, fonts) = (ui.as_weak(), current.clone(), fonts.clone());
+                move |id: &str| {
+                    let (Some(u), Some(t)) = (weak.upgrade(), theme::load_all().into_iter().find(|t| t.id == id)) else { return };
+                    theme_to_ui(&u, &t, &fonts);
+                    *current.borrow_mut() = t;
+                    u.invoke_show_imported();
+                }
+            };
+            ui.on_store_show(move |k| {
+                if let Some((_, id)) = link::added_themes(&theme::load_all()).into_iter().find(|(name, _)| k.strip_prefix("themes/") == Some(name)) {
+                    select(&id);
+                }
+            });
+            let (weak, toast, need, refresh) = (ui.as_weak(), toast.clone(), need_app.clone(), refresh_library.clone());
+            let timer = slint::Timer::default();
+            timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
+                let mut any = false;
+                while let Ok(n) = news.try_recv() {
+                    any = true;
+                    match n {
+                        News::List(r) => {
+                            shelf.borrow_mut().loading = false;
+                            match (r, weak.upgrade()) {
+                                (Ok(all), _) => shelf.borrow_mut().all = all,
+                                (Err(e), Some(u)) => u.set_store_problem(e.into()),
+                                _ => {}
+                            }
+                        }
+                        News::Pictures(all) => shelf.borrow_mut().pictures = all.into_iter().filter_map(|(k, p)| Some((k, slint::Image::load_from_path(&p).ok()?.to_rgb8()?))).collect(),
+                        News::Got(item, text) => {
+                            let k = key(&item);
+                            shelf.borrow_mut().busy.retain(|b| *b != k);
+                            let done = if item.link.what == link::What::Widget {
+                                text.and_then(|t| { link::widget_head(&t)?; link::save_widget(&item.link.name, &t) }).map(|file| {
+                                    if need() && ipc::send(&format!("add-widget\t{file}")) {
+                                        toast(&format!("“{}” is on your desktop", item.title));
+                                    }
+                                })
+                            } else {
+                                text.and_then(|t| { link::theme_name(&t)?; link::take_theme(&item.link, &t) }).map(|_| {
+                                    ipc::send("reload-themes");
+                                    refresh();
+                                    toast(&format!("“{}” is in your themes, under Imported", item.title));
+                                })
+                            };
+                            if let Err(e) = done {
+                                toast(&format!("“{}” was not added. {e}", item.title));
+                            }
+                        }
+                    }
+                }
+                if any {
+                    show();
+                }
+            });
+            std::mem::forget(timer);
+        }
         // The "In use" marks follow what the bounds really use, and the stars what is a favourite (also when a theme
         // is picked or starred on the desktop).
         {
             let marks = || (themes_in_use(), settings::load().favourites);
             let (refresh, last) = (refresh_library.clone(), Rc::new(RefCell::new(marks())));
+            // A theme that came with a link on the website is shown (unless another one is being edited).
+            let (weak, current, fonts, toast) = (ui.as_weak(), current.clone(), fonts.clone(), toast.clone());
+            let show_new = move |refresh: &dyn Fn()| {
+                let (Some(id), Some(u)) = (link::to_show(), weak.upgrade()) else { return };
+                let hidden = !u.window().is_visible();
+                if let Some(n) = id.strip_prefix("page ").and_then(|n| n.parse::<i32>().ok()) {
+                    if hidden || n == 18 {
+                        u.set_page(if n == 3 && update::store_managed() { 4 } else { n.clamp(0, 18) });
+                        match n {
+                            5 => u.invoke_credits_shown(),
+                            18 => u.invoke_store_shown(),
+                            _ => {}
+                        }
+                        let _ = u.show();
+                    }
+                    return;
+                }
+                let Some(t) = theme::load_all().into_iter().find(|t| t.id == id) else { return };
+                refresh();
+                toast(&format!("“{}” is in your themes, under Imported", t.name));
+                if u.get_page() != 7 {
+                    theme_to_ui(&u, &t, &fonts);
+                    *current.borrow_mut() = t;
+                    u.invoke_show_imported();
+                }
+                if hidden {
+                    let _ = u.show();
+                }
+            };
             let timer = slint::Timer::default();
             timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1200), move || {
                 let now = marks();
@@ -1243,6 +1485,7 @@ fn main() {
                     *last.borrow_mut() = now;
                     refresh();
                 }
+                show_new(&refresh);
             });
             std::mem::forget(timer);
         }
@@ -1619,11 +1862,13 @@ fn main() {
         }
         {
             // Start over: every option back to its usual value (bounds, themes and layouts are kept).
-            let (weak, toast) = (ui.as_weak(), toast.clone());
+            let (weak, toast, exe) = (ui.as_weak(), toast.clone(), exe.clone());
             ui.on_reset_settings(move || {
                 let st = settings::reset();
+                integration::refresh_links(&exe);
                 if let Some(u) = weak.upgrade() {
                     settings_to_ui(&u, &st);
+                    u.set_links(integration::opens_links(&exe));
                 }
                 ipc::send("reload-settings");
                 toast("All settings are back to their usual values.");

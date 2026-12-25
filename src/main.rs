@@ -46,6 +46,8 @@ mod widgets;
 mod notes;
 #[path = "app/custom.rs"]
 mod custom;
+#[path = "app/links.rs"]
+mod links;
 #[path = "app/frame_clock.rs"]
 mod frame_clock;
 
@@ -1815,6 +1817,13 @@ fn running_seconds() -> u64 {
 }
 
 fn main() {
+    // A `bounds:` link comes from a web page or another program. So this is looked at before anything else, and only as
+    // the first word: nothing in a link can be taken for one of the switches below. (The Store version may get the bare link.)
+    let mut words = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
+    if let Some(first) = words.next().filter(|w| w == "--link" || w.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("bounds:"))) {
+        links::open(&if first == "--link" { words.next().unwrap_or_default() } else { first });
+        return;
+    }
     if std::env::args().any(|a| a == "--quit" || a == "--config") {
         unsafe {
             if let Ok(h) = FindWindowW(w!("BoundsCtl"), PCWSTR::null()) {
@@ -1864,6 +1873,7 @@ fn main() {
                     native::restore_all();
                     bounds_core::integration::set_start_with_windows(false, &exe);
                     bounds_core::integration::set_desktop_entry(false, &exe);
+                    bounds_core::integration::set_opens_links(false, &exe);
                 }
             }
         }
@@ -1925,6 +1935,11 @@ fn main() {
         update::cleanup_old();
         bounds_core::integration::refresh_store_startup();
         bounds_core::integration::refresh_installed_version();
+        if std::env::var_os("BOUNDS_TEST").is_none() && std::env::var_os("BOUNDS_MULTI").is_none() {
+            if let Ok(exe) = std::env::current_exe() {
+                bounds_core::integration::refresh_links(&exe);
+            }
+        }
         // If the desktop right-click entry is on, point it (and its logo) at this copy (never from a test copy).
         if bounds_core::integration::desktop_entry() && std::env::var_os("BOUNDS_TEST").is_none() && std::env::var_os("BOUNDS_MULTI").is_none() {
             if let Ok(exe) = std::env::current_exe() {

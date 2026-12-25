@@ -82,7 +82,7 @@ fn after<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
 
 /// The settings that belong to the person; what only records what happened on this computer stays here.
 fn personal(s: Settings, here: &Settings) -> Settings {
-    Settings { intro_shown: here.intro_shown, welcomed: here.welcomed, seen_version: here.seen_version.clone(), first_snapshot: here.first_snapshot, update_repo: here.update_repo.clone(), diagnostics: here.diagnostics, ..s }
+    Settings { intro_shown: here.intro_shown, welcomed: here.welcomed, seen_version: here.seen_version.clone(), first_snapshot: here.first_snapshot, update_repo: here.update_repo.clone(), diagnostics: here.diagnostics, links: here.links, ..s }
 }
 
 fn to_text(s: &Setup, places: &Places) -> String {

@@ -1,4 +1,6 @@
 -- name: Clock with hands
+-- by: Bounds
+-- about: A clock face with hour, minute and second hands.
 -- size: 220 x 220
 -- every: 1 second
 

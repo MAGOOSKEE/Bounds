@@ -1,4 +1,6 @@
 -- name: This PC
+-- by: Bounds
+-- about: Processor, memory and battery, or the disk on a PC without a battery.
 -- size: 280 x 110
 -- every: 2 seconds
 

@@ -8,6 +8,7 @@
 <tr><td>Start Bounds with Windows</td><td>Asked in setup</td><td>Starts when you sign in.</td></tr>
 <tr><td>Configure Bounds in the desktop menu</td><td>Asked in setup</td><td>Opens the settings from a right-click on the desktop. In the Microsoft Store version it is off at first, and only there on Windows 11.</td></tr>
 <tr><td>Configure Bounds shortcut on the desktop</td><td>Off</td><td>Microsoft Store version only; the setup program asks instead. Turn it off before you uninstall, because Windows leaves shortcuts behind.</td></tr>
+<tr><td>“Add to Bounds” buttons</td><td>On</td><td>Lets the buttons in the <a href="../store.html">store</a> on this website add widgets and themes. Bounds always asks first. Off at first if you use the programs without the setup.</td></tr>
 <tr><td>Keep bounds lined up</td><td>On</td><td>Snapping while you move. Alt ignores it.</td></tr>
 <tr><td>Keep bounds sized to whole icons</td><td>On</td><td>Snapping while you resize.</td></tr>
 <tr><td>When the resolution changes</td><td>Best fit</td><td>See <a href="layouts.html">Layouts</a>.</td></tr>
@@ -28,6 +29,10 @@
 
 <h2>Start again</h2>
 <p>The Settings page can also delete the themes you made, or put every option back to its usual value. Neither touches your bounds or layouts.</p>
+
+<h2 id="links">Links that open Bounds</h2>
+<p>The <b>Add to Bounds</b> buttons are links such as <code>bounds://widgets/hands</code> or <code>bounds://themes/terminal</code>. You can put them on a page or in a message of your own.</p>
+<p>Any website can open such a link, so it can say very little: the name of a widget or theme that is on this website. It cannot name another website, a file or a command. Bounds asks before it adds anything, never replaces a script you have, and a widget that needs a permission still has to ask for it.</p>
 
 <h2>Files</h2>
 <p>Everything is in <code>%APPDATA%\Bounds</code>. About, <b>Open data folder</b> takes you there. In the Microsoft Store version, Windows keeps the folder in a place of its own, so use that button to find it. Exit Bounds before you change anything by hand.</p>
@@ -51,5 +56,5 @@
 <tr><td><code>bounds.exe --config</code></td><td>Open the settings.</td></tr>
 <tr><td><code>bounds.exe --check-update</code></td><td>Look for a newer version.</td></tr>
 <tr><td><code>bounds.exe --diagnose</code></td><td>Write a report about the desktop to <code>diagnose.txt</code>, for a bug report.</td></tr>
-<tr><td><code>bounds-settings.exe --page 6</code></td><td>Open the settings on a page. 6 is Themes, 7 the theme editor, 2 Layouts, 12 Settings.</td></tr>
+<tr><td><code>bounds-settings.exe --page 6</code></td><td>Open the settings on a page. 6 is Themes, 7 the theme editor, 2 Layouts, 12 Settings, 18 the store.</td></tr>
 </table>

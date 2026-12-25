@@ -348,7 +348,7 @@ fn may_write(path: &str) -> bool {
 
 /// Letters nobody sees, some of which make the ones around them stand in another order: the user has to be able to
 /// trust what the question says.
-fn hidden(c: char) -> bool {
+pub fn hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
@@ -476,9 +476,21 @@ impl Answers {
     pub fn answer(file: &str, needs: &[Need], yes: bool) -> std::io::Result<()> {
         let mut a = Answers::load();
         a.set(file, needs, yes);
+        a.save()
+    }
+
+    /// Another script comes under this name: what the last one was allowed is not for it.
+    pub fn forget(file: &str) -> std::io::Result<()> {
+        let mut a = Answers::load();
+        let n = a.0.len();
+        a.0.retain(|x| !x.1.eq_ignore_ascii_case(file));
+        if a.0.len() == n { Ok(()) } else { a.save() }
+    }
+
+    fn save(&self) -> std::io::Result<()> {
         let p = Self::path();
         let new = p.with_extension("new");
-        std::fs::write(&new, a.text()).and_then(|_| std::fs::rename(&new, &p))
+        std::fs::write(&new, self.text()).and_then(|_| std::fs::rename(&new, &p))
     }
 }
 

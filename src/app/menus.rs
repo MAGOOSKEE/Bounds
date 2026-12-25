@@ -520,6 +520,7 @@ pub(crate) fn app_menu() {
                 add(m, 3000 + i, PCWSTR(name.as_ptr()), false);
             }
             add(m, 60, w!("Open Widgets Folder"), false);
+            add(m, 61, w!("More in the Store…"), false);
             let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, w!("Create Widget Here"));
         }
         let Ok(btn) = CreatePopupMenu() else { return };
@@ -575,6 +576,7 @@ pub(crate) fn app_menu() {
             1 => create_default(false),
             5 => create_default(true),
             60 => custom::open_folder(),
+            61 => open_settings_with(&["--page", "18"]),
             c if (3000..3000 + kinds.len() as i32).contains(&c) => {
                 let p = cursor_pos();
                 widgets::place_row(RECT { left: p.x, top: p.y, right: p.x, bottom: p.y }, &kinds[(c - 3000) as usize], false);

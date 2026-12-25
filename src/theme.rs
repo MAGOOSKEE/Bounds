@@ -749,8 +749,10 @@ pub fn import_as(id: &str, text: &str) -> Result<Theme, String> {
     }
     let mut t = Theme::parse(id, text);
     t.builtin = false;
-    let pictures = themes_dir().join("pictures").join(&t.id);
-    unpack_pictures(&mut t, text, &pictures);
+    let dir = pictures_dir(id);
+    unpack_pictures(&mut t, text, &dir);
+    // A file from someone else may name a picture on another computer, and Windows would sign in there to look for it.
+    drop_pictures(&mut t, |p| on_this_pc(p, &dir));
     save_user(&t)?;
     Ok(t)
 }
@@ -788,6 +790,25 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
 /// The theme's pictures (body, title bar, decorative top and its drop-down twin, border), by field name.
 fn picture_fields(t: &mut Theme) -> [(&'static str, &mut String); 5] {
     [("frame_image", &mut t.frame.image), ("image", &mut t.image), ("header_image", &mut t.header_image), ("top_image", &mut t.top_image), ("top_image_alt", &mut t.top_image_alt)]
+}
+
+/// Where the pictures of an imported theme are.
+pub fn pictures_dir(id: &str) -> PathBuf {
+    themes_dir().join("pictures").join(id)
+}
+
+/// Not a path to another computer. (Unless the themes folder itself is on one, as in some companies.)
+fn on_this_pc(p: &str, dir: &Path) -> bool {
+    !p.trim_start().starts_with(['\\', '/']) || Path::new(p).starts_with(dir)
+}
+
+/// Take the pictures out of a theme that it is not to have.
+pub fn drop_pictures(t: &mut Theme, keep: impl Fn(&str) -> bool) {
+    for (_, p) in picture_fields(t) {
+        if !keep(p) {
+            p.clear();
+        }
+    }
 }
 
 /// The pictures a theme uses that are no longer on this computer.
@@ -858,6 +879,16 @@ fn unpack_pictures(t: &mut Theme, text: &str, dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_from_someone_else_reaches_no_other_computer() {
+        let mut t = Theme::parse("import-x", "name=x\nimage=\\\\server\\share\\a.png\nheader_image=//server/share/a.png\ntop_image=C:\\Pictures\\a.png\n");
+        assert!(t.image.starts_with("\\\\server") && t.header_image.starts_with("//server"));
+        drop_pictures(&mut t, |p| on_this_pc(p, Path::new("C:\\Themes\\pictures\\x")));
+        assert_eq!((t.image.as_str(), t.header_image.as_str(), t.top_image.as_str()), ("", "", "C:\\Pictures\\a.png"));
+        assert!(on_this_pc("\\\\files\\me\\Bounds\\themes\\pictures\\x\\a.png", Path::new("\\\\files\\me\\Bounds\\themes\\pictures\\x")));
+        assert!(!on_this_pc("\\\\?\\UNC\\server\\a.png", Path::new("C:\\x")));
+    }
 
     #[test]
     fn the_themes_on_the_website_load() {

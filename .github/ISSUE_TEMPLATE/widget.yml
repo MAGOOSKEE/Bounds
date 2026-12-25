@@ -1,0 +1,49 @@
+name: Send in a widget
+description: Offer a widget you made for the store.
+title: "Widget: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing a widget. The script is read first, and then it can go in the [store](https://magooskee.github.io/Bounds/store.html) for anyone to add. These are [the rules](https://magooskee.github.io/Bounds/wiki/send.html#rules).
+
+        This page is public.
+  - type: input
+    id: name
+    attributes:
+      label: Name of the widget
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: The script
+      description: Right-click the widget, choose Edit script, and paste all of it here.
+      render: lua
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: What it does
+      description: One or two sentences. If it asks for permissions, say what each one is for.
+    validations:
+      required: true
+  - type: input
+    id: credit
+    attributes:
+      label: Who made it
+      description: The name to put under it in the store. Leave this empty to use your GitHub name.
+    validations:
+      required: false
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: Before you send it
+      options:
+        - label: I made this widget myself, or I am allowed to share it under this licence.
+          required: true
+        - label: I share it under the [GNU General Public License 3.0](https://github.com/MAGOOSKEE/Bounds/blob/main/LICENSE), like Bounds itself.
+          required: true
+        - label: It collects nothing about the person using it.
+          required: true

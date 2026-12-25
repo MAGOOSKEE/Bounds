@@ -247,7 +247,7 @@ fn finished(d: Done) {
 /// Uses the `curl.exe` that comes with Windows, as the updates do. It does not follow the website to another one: the
 /// user has allowed only this one.
 fn from_internet(url: &str) -> Result<String, String> {
-    let mut c = Command::new("curl.exe");
+    let mut c = Command::new(bounds_core::link::curl());
     c.args(["-q", "-s", "-S", "-g", "--proto", "=http,https", "--max-time", "20", "--max-filesize", &MOST_TEXT.to_string(), "-H", "User-Agent: Bounds", "-w", "\n%{http_code}", "--url", url]);
     let o = c.stdin(Stdio::null()).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&o.stdout).into_owned();

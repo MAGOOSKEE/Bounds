@@ -1,4 +1,6 @@
 -- name: Weather
+-- by: Bounds
+-- about: Now and the next three days. Put your place in the script. Data from Open-Meteo (CC BY 4.0).
 -- size: 280 x 160
 -- every: 1 minute
 -- needs: internet api.open-meteo.com
