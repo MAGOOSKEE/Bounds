@@ -339,6 +339,11 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
             finish_edit(hwnd, true);
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
+            // (Several picked ones stay so only while they are being moved.)
+            let several = together::has(hwnd) && s.zone == 0 && !s.locked && (alt || matches!(s.hit, Hit::Title | Hit::None | Hit::Grab | Hit::Tab(_)));
+            if !several {
+                together::let_go();
+            }
             if search::on(hwnd) {
                 if s.zone == 0 && search::pressed_bar(hwnd, &s.l, x, y) {
                     return LRESULT(0);
@@ -423,7 +428,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                         a.wins[wi].sel.clear();
                         a.wins[wi].scroll = 0;
                         a.wins[wi].nav.clear();
-                        a.wins[wi].drag = Some(Drag { mode: 0, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: Some(i) });
+                        a.wins[wi].drag = Some(Drag { mode: 0, c0: c, r0: rect_in_parent(hwnd), moved: false, on_text: false, tab: (!several).then_some(i) });
                         Some(())
                     });
                     unsafe { SetCapture(hwnd); }
@@ -557,7 +562,9 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     unsafe { let _ = ReleaseCapture(); }
                 }
                 MOVING.with(|m| m.set(None));
-                if d.moved {
+                if d.moved && together::landed(hwnd) {
+                    save_all();
+                } else if d.moved {
                     // (Before it rolls up at a screen's edge: that keeps the width it has now.)
                     check_dpi(hwnd);
                     if d.mode == 0 && d.tab.is_none() {
@@ -569,6 +576,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                     }
                     check_dpi(hwnd);
                     save_all();
+                } else if together::has(hwnd) {
+                    together::let_go(); // a click on one of several, and no more
                 } else if msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) < head_px(hwnd) && opens_on_click(hwnd) {
                     reveal_set(hwnd, 1.0);
                 } else if (d.mode == 0 || d.mode == PRESS) && !d.on_text && d.tab.is_none() && msg == WM_LBUTTONUP && int_y(hwnd, hi(lp)) >= head_px(hwnd) {
@@ -641,6 +650,8 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
                 });
                 sync_expand(hwnd);
                 invalidate(hwnd);
+            } else if k == VK_ESCAPE.0 && together::has(hwnd) {
+                together::let_go();
             } else if ctrl && k == 'F' as u16 {
                 search::begin(hwnd);
             } else if k == VK_ESCAPE.0 && search::on(hwnd) {
@@ -687,6 +698,7 @@ pub(crate) unsafe extern "system" fn bound_proc_inner(hwnd: HWND, msg: u32, wp: 
         }
         WM_RBUTTONUP => {
             let (x, y) = (lo(lp), int_y(hwnd, hi(lp)));
+            together::let_go();
             let Some(s) = snapshot(hwnd, x, y) else { return LRESULT(0) };
             match s.hit {
                 Hit::Item(i) => {

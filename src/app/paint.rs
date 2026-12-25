@@ -864,7 +864,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             line_round(c, wide);
         }
         // Where the keys go, while they are used. (Only in the picture that is not see-through, so it is solid.)
-        if keys::on(hwnd) && !BG_ONLY.with(|b| b.get()) {
+        if (keys::on(hwnd) || together::has(hwnd)) && !BG_ONLY.with(|b| b.get()) {
             line_round(st.text, 2);
         }
         Some(())

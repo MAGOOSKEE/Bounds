@@ -22,6 +22,8 @@ mod saved_layouts;
 mod thumbs;
 #[path = "app/search.rs"]
 mod search;
+#[path = "app/together.rs"]
+mod together;
 #[path = "app/updating.rs"]
 mod updating;
 #[path = "app/commands.rs"]

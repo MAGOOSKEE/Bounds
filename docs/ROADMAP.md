@@ -62,6 +62,8 @@ Done:
 
 - A search in every folder link (Ctrl+F, or its title bar menu). The folders inside are looked through on a thread of its
   own, the nearest first, up to 100 finds. Esc or a click elsewhere ends it, so no bound stays half empty.
+- Several bounds move together: a box drawn round two or more picks them, dragging one takes the others along. They keep
+  their places to each other and stay on the screens.
 
 Later:
 - Other languages, when there is someone who needs one and can proofread it.

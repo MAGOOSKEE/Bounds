@@ -164,7 +164,8 @@ pub(crate) fn snap_rect(hwnd: HWND, mut r: RECT, mode: u8) -> RECT {
         if GetMonitorInfoW(mon, &mut mi).as_bool() { mi.rcWork } else { return r }
     };
     let others: Vec<RECT> = app(|a| {
-        a.wins.iter().filter(|w| w.hwnd != hwnd).map(|w| unsafe {
+        // (Those that move along are no edges to stop at.)
+        a.wins.iter().filter(|w| w.hwnd != hwnd && !(mode == 0 && together::has(hwnd) && together::has(w.hwnd))).map(|w| unsafe {
             let mut o = RECT::default();
             let _ = GetWindowRect(w.hwnd, &mut o);
             o.top += bare_top(a, w.hwnd);
@@ -284,6 +285,9 @@ pub(crate) fn apply_drag(hwnd: HWND, d: Drag) {
     }
     let sr = snap_rect(hwnd, RECT { left: r.left + o.x, top: r.top + o.y, right: r.right + o.x, bottom: r.bottom + o.y }, d.mode);
     let mut r = RECT { left: sr.left - o.x, top: sr.top - o.y, right: sr.right - o.x, bottom: sr.bottom - o.y };
+    if d.mode == 0 {
+        r = together::keep_in(hwnd, r);
+    }
     if rolled && d.mode == 0 {
         // A rolled-up bound that is open (under the pointer) has a snap point of its own: the bottom
         // of the whole bound against the bottom of the screen. It then rests on the bottom, as the
@@ -333,6 +337,9 @@ pub(crate) fn apply_drag(hwnd: HWND, d: Drag) {
     }
     unsafe {
         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if d.mode == 0 {
+        together::along(hwnd);
     }
     if d.mode != 0 {
         // The size in icon cells, next to the pointer: "w x h" from a corner, one number from a side.

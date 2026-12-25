@@ -27,7 +27,7 @@ const PLACES: &[Place] = &[
     at(1, "Your bounds", "Bounds", "list rename name lock theme remove delete title bar widget"),
     at(1, "Lock a bound", "Bounds", "fixed move prevent pin position"),
     at(1, "Open folders in place", "Bounds", "explore folder link"),
-    at(2, "Line bounds up when moving", "Bounds, Layouts", "snap align edges spacing gap grid"),
+    at(2, "Line bounds up when moving", "Bounds, Layouts", "snap align edges spacing gap grid several together group"),
     at(2, "Keep bounds sized to whole icons", "Bounds, Layouts", "resize size cells columns rows"),
     at(2, "When the resolution changes", "Bounds, Layouts", "monitor screen scale display dpi second docking"),
     at(2, "Saved layouts", "Bounds, Layouts", "backup restore arrangement save automatic snapshot preview"),

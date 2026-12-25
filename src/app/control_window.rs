@@ -252,6 +252,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
                 invalidate(h);
             }
             search::pressed_at(c);
+            together::pressed_at(c);
             // Clicking another icon (one out on the desktop) puts the full names back to short; clicking
             // empty desktop leaves them as they are.
             if !EXPAND.with(|e| e.borrow().is_empty()) && native::hit_icon(c) {

@@ -10,6 +10,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 - Search in a folder link: click in it, press Ctrl+F and type part of a name. It looks through the folders inside as well.
 - Sort new files by their name: everything with “invoice” in it goes into one bound, for example. The rules are under Features, Sorting.
 - Choose when a rolled-up bound opens: as soon as you point at it, after a short pause, or on a click. The choice is under Features, Rollup.
+- Move several bounds at once: draw a box round them on the desktop, then drag one of them.
 - Names are sorted as in Explorer, with “Part 2” before “Part 10”.
 - Use your bounds without a mouse: Ctrl+Alt+B shows the desktop and goes to them, Tab goes to the next one, and a line shows where you are.
 - With the keyboard, Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.

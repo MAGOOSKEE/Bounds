@@ -758,6 +758,7 @@ pub(crate) fn toggle_quick_hide() {
     QH_HIDDEN.store(hiding, Ordering::Relaxed);
     if hiding {
         search::end_all();
+        together::let_go();
     }
     let mode = HIDE_MODE.load(Ordering::Relaxed);
     if !hiding {

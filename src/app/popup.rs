@@ -549,7 +549,7 @@ pub(crate) fn band_evaluate() {
     // A test or demo copy (BOUNDS_MULTI) never looks at the real desktop's selection or icons.
     let real_desktop = std::env::var_os("BOUNDS_MULTI").is_none();
     let selected = real_desktop && (native::selected_count() > 0 || native::icon_in_rect(&r));
-    if !big || BAND_ON_ICON.with(|b| b.get()) {
+    if !big || BAND_ON_ICON.with(|b| b.get()) || together::pick(&r) {
         start_fade(false);
     } else if selected {
         // Icons were selected: offer a bound made of them (no folder link here).
