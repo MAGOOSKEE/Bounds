@@ -21,6 +21,8 @@ pub(crate) const WM_PLAYING: u32 = WM_APP + 70;
 const UNUSED_MS: u64 = 150_000;
 /// Between two songs many programs play nothing for a moment. So long the last one stays.
 const BETWEEN: Duration = Duration::from_millis(1_800);
+/// The cover of the next song often comes a moment after its title. So long the last song stays, so that both change at once.
+const COVER_LATE: Duration = Duration::from_millis(400);
 /// Covers are kept no larger than this.
 const COVER: u32 = 512;
 
@@ -153,6 +155,8 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
     let mut next = Ask::Other;
     // Nothing is playing any more: when to say so.
     let mut quiet: Option<Instant> = None;
+    // The next song has no cover yet: when to show it without one. (Never both.)
+    let mut late: Option<(Instant, Playing)> = None;
     loop {
         match next {
             Ask::Other => {
@@ -195,15 +199,23 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
         }
         if matches!(next, Ask::Look | Ask::Other) {
             match at.as_ref().and_then(|(s, _)| read(s)) {
-                None if NOW.lock().is_ok_and(|n| n.is_some()) => quiet = quiet.or(Some(Instant::now() + BETWEEN)),
-                now => {
+                None if NOW.lock().is_ok_and(|n| n.is_some()) => {
+                    late = None;
+                    quiet = quiet.or(Some(Instant::now() + BETWEEN));
+                }
+                // (The same song would have kept its cover.)
+                Some(new) if new.cover.is_none() && NOW.lock().is_ok_and(|n| n.as_ref().is_some_and(|n| n.cover.is_some())) => {
                     quiet = None;
+                    late = Some((late.map_or_else(|| Instant::now() + COVER_LATE, |l| l.0), new));
+                }
+                now => {
+                    (quiet, late) = (None, None);
                     show(now);
                 }
             }
         }
         next = loop {
-            let wait = quiet.map_or(Duration::from_secs(60), |q| q.saturating_duration_since(Instant::now()));
+            let wait = quiet.or(late.as_ref().map(|l| l.0)).map_or(Duration::from_secs(60), |q| q.saturating_duration_since(Instant::now()));
             match asked.recv_timeout(wait) {
                 Ok(mut n) => {
                     // A song that changes says so several times in a row: look once, when it is through.
@@ -222,6 +234,7 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
                     quiet = None;
                     show(None);
                 }
+                Err(RecvTimeoutError::Timeout) if late.is_some() => show(late.take().map(|l| l.1)),
                 Err(RecvTimeoutError::Timeout) if !unused() => {}
                 Err(_) => {
                     leave(at.take());
@@ -271,23 +284,22 @@ fn set_time(s: &Session) {
 
 fn read(s: &Session) -> Option<Playing> {
     let about = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-    let title = about.Title().map(|t| t.to_string()).unwrap_or_default();
-    let mut artist = about.Artist().map(|t| t.to_string()).unwrap_or_default();
-    let album = about.AlbumTitle().map(|t| t.to_string().trim().to_string()).unwrap_or_default();
-    if artist.trim().is_empty() {
+    let words = |t: windows::core::Result<windows::core::HSTRING>| t.map(|t| t.to_string().trim().to_string()).unwrap_or_default();
+    let (title, mut artist, album) = (words(about.Title()), words(about.Artist()), words(about.AlbumTitle()));
+    if artist.is_empty() {
         artist = album.clone();
     }
     let info = s.GetPlaybackInfo().ok()?;
     let on = info.PlaybackStatus().is_ok_and(|s| s == Status::Playing);
     let can = info.Controls().map_or([false; 3], |c| [c.IsPreviousEnabled().unwrap_or(false), c.IsPlayPauseToggleEnabled().unwrap_or(false) || c.IsPauseEnabled().unwrap_or(false) || c.IsPlayEnabled().unwrap_or(false), c.IsNextEnabled().unwrap_or(false)]);
-    if title.trim().is_empty() && artist.trim().is_empty() {
+    if title.is_empty() && artist.is_empty() {
         return None;
     }
     set_time(s);
     // (The same song keeps its picture: it is only read again for another one.)
     let before = NOW.lock().ok().and_then(|n| n.clone()).filter(|n| n.title == title && n.artist == artist).and_then(|n| n.cover);
     let cover = before.or_else(|| cover(&about.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?).map(Arc::new));
-    Some(Playing { title: title.trim().into(), artist: artist.trim().into(), album, on, can, cover })
+    Some(Playing { title, artist, album, on, can, cover })
 }
 
 /// The middle of a picture as a square, no larger than `COVER`.

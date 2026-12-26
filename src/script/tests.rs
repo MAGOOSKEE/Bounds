@@ -450,8 +450,8 @@ fn what_is_playing() {
     assert!(Need::parse("playing music").is_err());
     let asked = [Need::parse("playing").unwrap()];
     let mut a = Answers::default();
-    a.set("vinyl", &asked, true);
-    assert_eq!(Answers::parse(&a.text()).of("vinyl", &asked), Some(true));
+    a.set("now-playing", &asked, true);
+    assert_eq!(Answers::parse(&a.text()).of("now-playing", &asked), Some(true));
 }
 
 /// The lines of the paper: the first one that text fits above, and none without ruled paper.

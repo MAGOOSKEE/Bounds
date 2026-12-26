@@ -9,7 +9,7 @@ Copy-Item (Join-Path $root 'site\*') $out -Recurse -Force
 Copy-Item (Join-Path $root 'site\.nojekyll') $out -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root 'assets\icons\Logo.svg') (Join-Path $out 'assets\logo.svg')
 Copy-Item (Join-Path $root 'assets\fonts\Lexend-VariableFont_wght.ttf') (Join-Path $out 'assets\Lexend.ttf')
-foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'vinyl', 'photos') {
+foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'playing-plus', 'photos') {
     Copy-Item (Join-Path $root "assets\demos\$g.gif") (Join-Path $out 'assets\demos')
 }
 foreach ($p in 'themes-day.webp','restore-dialog.png') {

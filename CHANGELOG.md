@@ -8,8 +8,8 @@ show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 ### New
 - Now Playing, a widget with the song or video that is playing and its cover. Its buttons go back, pause and go on.
   <br><img src="assets/demos/playing.gif" width="520" alt="Two Now Playing widgets of different shapes: a click goes to the next song, another pauses it, and both show the new cover.">
-- Now Playing on Vinyl, in the store, shows the song as a record. The arm moves inwards until the song ends, and a click on the record stops it.
-  <br><img src="assets/demos/vinyl.gif" width="520" alt="Two record players of different shapes with the cover of the song in the middle: the next song goes on, the arm goes back to the edge, and a click stops the record.">
+- Now Playing Plus, in the store, has bigger album art and shows how far the song is. A click on the album art pauses it.
+  <br><img src="assets/demos/playing-plus.gif" width="520" alt="Two Now Playing Plus widgets of different shapes with square album art: a click goes to the next song, the bar shows how far it is, and a click on the album art pauses it.">
 - Widgets can have pictures of their own. Right-click one that uses them and choose Add pictures.
 - Photos, a slideshow of your own pictures in any size, is the first of these in the store.
   <br><img src="assets/demos/photos.gif" width="520" alt="The Photos widget: a click shows the next picture, and the picture fills the widget as it is made wider and taller.">
