@@ -301,7 +301,7 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             LRESULT(0)
         }
         playing::WM_PLAYING => {
-            playing::changed();
+            custom::playing_changed();
             LRESULT(0)
         }
         thumbs::WM_THUMBS => {

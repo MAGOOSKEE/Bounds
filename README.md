@@ -90,11 +90,11 @@
     <td align="center"><sub><b>Opens your way</b>: at once, after a pause or on a click</sub></td>
   </tr>
   <tr>
-    <td><img src="assets/demos/playing.gif" alt="Two Now Playing widgets with the cover of a song, going to the next one."></td>
+    <td><img src="assets/demos/playing.gif" alt="Two Now Playing widgets with album art: the next song, and the progress bar and buttons being turned off."></td>
     <td><img src="assets/demos/photos.gif" alt="A widget with a slideshow of pictures, being made wider and taller."></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Now Playing</b>: the song or video, with its buttons</sub></td>
+    <td align="center"><sub><b>Now Playing</b>: the song or video, from the store</sub></td>
     <td align="center"><sub><b>Photos</b>: your own pictures, from the store</sub></td>
   </tr>
   <tr>

@@ -823,7 +823,6 @@ const NAMES: Demo = ("By name", reel!("names"));
 const OPENING: Demo = ("When it opens", reel!("opening"));
 const WIDGETS: Demo = ("Widgets", reel!("widgets"));
 const PLAYING: Demo = ("Now Playing", reel!("playing"));
-const PLAYING_PLUS: Demo = ("Now Playing Plus", reel!("playing-plus"));
 const PHOTOS: Demo = ("Photos", reel!("photos"));
 const HIDE: Demo = ("Hide", reel!("hide"));
 const DECOR: Demo = ("Decorative themes", reel!("decor"));
@@ -859,7 +858,7 @@ fn demos_for(page: i32, step: i32) -> &'static [Demo] {
         10 => &[ROLLUP, OPENING, DOCK, DROPDOWN],
         11 => &[TABS, TAB_STYLES],
         16 => &[TAB_STYLES, TITLEBAR],
-        14 => &[PLAYING, PLAYING_PLUS, PHOTOS], // new in this version; ui/settings.slint has the words
+        14 => &[PLAYING, PHOTOS], // new in this version; ui/settings.slint has the words
         17 => &[SORT, NAMES],
         PAGE_TUTORIAL => TUTORIAL.get(step.max(0) as usize).map(|t| t.3).unwrap_or_default(),
         _ => &[],

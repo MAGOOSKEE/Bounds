@@ -37,7 +37,7 @@ pub struct BoundData {
 }
 
 /// The widgets: as written in the bounds file, and as shown to people.
-pub const WIDGETS: [(&str, &str); 5] = [("clock", "Clock"), ("calendar", "Calendar"), ("notes", "Notes"), ("system", "System"), ("playing", "Now Playing")];
+pub const WIDGETS: [(&str, &str); 4] = [("clock", "Clock"), ("calendar", "Calendar"), ("notes", "Notes"), ("system", "System")];
 
 impl BoundData {
     /// Which widget it shows, or "" for a bound with icons.

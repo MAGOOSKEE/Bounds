@@ -166,6 +166,12 @@ function recall(key, default)
   return v
 end
 
+-- What the user turned on or off in the menu ("-- option: ..." at the top of the script).
+function option(name)
+  local on = host("option", name)
+  return on
+end
+
 -- What it has to ask for ("-- needs: ..." at the top of the script).
 function allowed()
   local yes = host("allowed")

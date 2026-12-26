@@ -17,12 +17,11 @@ pub(crate) struct Kind {
 }
 
 /// In the order of `model::WIDGETS`.
-pub(crate) static KINDS: [Kind; 5] = [
+pub(crate) static KINDS: [Kind; 4] = [
     Kind { name: model::WIDGETS[0].1, icon: icons::CLOCK, size: (260, 150) },
     Kind { name: model::WIDGETS[1].1, icon: icons::CALENDAR, size: (260, 250) },
     Kind { name: model::WIDGETS[2].1, icon: icons::NOTE, size: (280, 220) },
     Kind { name: model::WIDGETS[3].1, icon: icons::SYSTEM, size: (280, 150) },
-    Kind { name: model::WIDGETS[4].1, icon: icons::MUSIC, size: (300, 140) },
 ];
 const SYSTEM_MS: u32 = 2000;
 /// How long a calendar shows another month after it was last used.
@@ -237,11 +236,6 @@ pub(crate) fn tick() {
                     }
                 }
             }
-            // (It hears by itself when something changes. This says that it is still there.)
-            "playing" => {
-                sooner(60_000);
-                playing::wanted();
-            }
             "custom" => {
                 if let Some(ms) = custom::beat(*h, k, &t, || in_view(*h)) {
                     sooner(ms);
@@ -283,9 +277,6 @@ pub(crate) fn redraw() {
 
 /// A click at (x, y) of the window of a widget that did not move it.
 pub(crate) fn clicked(hwnd: HWND, x: i32, y: i32) {
-    if shows(hwnd, "playing") {
-        return playing::clicked(hwnd, x, y);
-    }
     if !is_calendar(hwnd) {
         return custom::clicked(hwnd, x, y);
     }
@@ -301,11 +292,11 @@ pub(crate) fn clicked(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
-/// The space bar on what is playing: pause it, or go on. False: this is something else.
+/// The space bar on a widget that shows what is playing: pause it, or go on. False: this is something else.
 pub(crate) fn press(hwnd: HWND) -> bool {
-    let is = shows(hwnd, "playing");
+    let is = custom::widget_of(hwnd).is_some_and(|w| custom::plays(&w));
     if is {
-        playing::toggle();
+        playing::press(1);
     }
     is
 }
@@ -386,7 +377,6 @@ pub(crate) fn spoken(widget: &str) -> String {
             let l = LOAD.with(|l| l.borrow().clone());
             format!("Processor {}%, memory {}, {} {}", l.cpu, l.mem_text, system_drive(), l.disk_text)
         }
-        "playing" => playing::spoken(),
         "custom" => custom::spoken(widget),
         _ => NEWER.into(),
     }
@@ -499,7 +489,6 @@ pub(crate) fn draw(hwnd: HWND, dc: HDC, st: &Style, base: HFONT, r: RECT, s: i32
             }
         }
         "system" => system(&p, r),
-        "playing" => playing::draw(hwnd, &p, r),
         "custom" => custom::draw(hwnd, &p, r, widget, rules),
         _ => p.text(NEWER, r, p.fit(NEWER, s * 13 / 96, r.right - r.left, false), false, DT_CENTER, st.dim),
     }

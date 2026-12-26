@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[path = "src/reel.rs"]
 mod reel;
 
-const ICONS: [&str; 16] = ["bound", "menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "widget", "clock", "calendar", "note", "system", "music", "custom", "add", "search"];
+const ICONS: [&str; 15] = ["bound", "menu", "close", "arrow_upward", "lock", "folder", "chevron_right", "widget", "clock", "calendar", "note", "system", "custom", "add", "search"];
 const LOGO_SIZES: [u32; 8] = [16, 20, 24, 32, 48, 64, 128, 256];
 
 fn render(svg: &Path, px: u32) -> tiny_skia::Pixmap {

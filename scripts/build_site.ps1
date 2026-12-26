@@ -9,7 +9,7 @@ Copy-Item (Join-Path $root 'site\*') $out -Recurse -Force
 Copy-Item (Join-Path $root 'site\.nojekyll') $out -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root 'assets\icons\Logo.svg') (Join-Path $out 'assets\logo.svg')
 Copy-Item (Join-Path $root 'assets\fonts\Lexend-VariableFont_wght.ttf') (Join-Path $out 'assets\Lexend.ttf')
-foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'playing-plus', 'photos') {
+foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'photos') {
     Copy-Item (Join-Path $root "assets\demos\$g.gif") (Join-Path $out 'assets\demos')
 }
 foreach ($p in 'themes-day.webp','restore-dialog.png') {
@@ -53,7 +53,7 @@ $items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'
         $what -f ($m.Groups[2].Value -replace '^https://')
     }
     # (What Bounds 0.5.0 cannot use goes into the list under a word it does not know, so that it leaves the line out.)
-    $new = $package -or ($widget -and $text -match '(?m)^-- needs:[ \t]*playing')
+    $new = $package -or ($widget -and $text -match '(?m)^-- (needs:[ \t]*playing|option:)')
     $item = [pscustomobject]@{
         Kind = $kind; New = $new; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
         Title = & $line $(if ($widget) { '-- name:' } else { 'name=' })

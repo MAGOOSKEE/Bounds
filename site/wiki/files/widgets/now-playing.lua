@@ -1,10 +1,12 @@
--- name: Now Playing Plus
+-- name: Now Playing
 -- icon: music
 -- by: Bounds
--- about: The song that is playing, with its album art and how far it is. The buttons go back, pause and go on.
+-- about: The song or video that is playing, with its album art, how far it is, and buttons to pause or skip it.
 -- size: 420 x 180
 -- every: 1 second
 -- needs: playing
+-- option: Progress bar
+-- option: Buttons
 
 local NAMES = { "back", "pause", "next" }
 local buttons = {} -- where they are: { x, y, half their size, what they do }
@@ -40,17 +42,24 @@ function draw()
   buttons = {}
   local title = song and (song.title ~= "" and song.title or song.artist) or why == "not allowed" and "Not allowed to look" or "Nothing is playing"
   local artist = song and song.title ~= "" and song.artist ~= "" and song.artist
-  local timed = song and song.length
 
   -- The album art on the left with the words beside it, or above them in a high bound.
   local high = height > width * 0.9
-  local size = high and math.max(math.min(width / 11, 20), 11)
-  -- (In a high bound: as wide as it is, less if the song, the time and the buttons need the room.)
-  local below = high and size * 1.35 + math.max(size * 0.76, 11) * 4.1 + math.max(math.min(size * 1.6, 34), 18) + 20
-  if high and text_width(title, { size = math.max(size * 0.8, 11), bold = true }) > width then below = below + size * 1.7 end
-  if high and height - below < height * 0.45 then below = below - math.max(size * 0.76, 11) * 2.6 - 4 end -- (without the time)
-  local side = high and math.min(width, math.max(height - below, height * 0.4)) or math.min(height, width * 0.42)
+  local side = math.min(height, width * 0.42)
   local wide = high and width or width - side - 16
+  local size = math.max(math.min(wide / 11, high and 20 or height / 7, 22), 11)
+  local small = math.max(size * 0.76, 11)
+  local push = math.max(math.min(size * 1.6, 34), 18)
+  -- How much height the bar and the buttons take, unless the user turned them off.
+  local for_bar = option("Progress bar") and small * 2.6 + 4 or 0
+  local for_buttons = option("Buttons") and push + 4 or 0
+  if high then
+    -- As wide as the bound, less if what is below it needs the room.
+    local below = size * 1.35 + small * 1.5 + for_bar + for_buttons + 12
+    if text_width(title, { size = math.max(size * 0.8, 11), bold = true }) > width then below = below + size * 1.7 end
+    if height - below < height * 0.45 then below = below - for_bar end
+    side = math.min(width, math.max(height - below, height * 0.4))
+  end
   local alone = side < 28 or wide < 80
   if alone then side = math.min(height, width) end
   local x, y = (high or alone) and (width - side) / 2 or 0, high and not alone and 0 or (height - side) / 2
@@ -62,26 +71,29 @@ function draw()
   end
 
   local left = high and 0 or side + 16
-  size = size or math.max(math.min(wide / 11, height / 7, 22), 11)
-  local small = math.max(size * 0.76, 11)
-  local push = math.max(math.min(size * 1.6, 34), 18)
   local room = high and height - side - 10 or height
+  -- In a low bound the buttons go behind the words.
+  local behind = song and for_buttons > 0 and not high and room < size * 1.35 + (artist and small * 1.5 or 0) + for_buttons and wide > push * 4 + 90
+  if behind then
+    controls(song, left + wide - push * 1.85, height / 2, push)
+    wide, for_buttons = wide - push * 4, 0
+  end
 
   -- A long title is made a little smaller, or goes on in a second line, before it is cut off.
   local long = text_width(title, { size = size, bold = true })
   if long > wide then size = math.max(size * wide / long - 0.3, size * 0.8, 11) end
   local titles = { title }
-  if text_width(title, { size = size, bold = true }) > wide and room >= size * 2.6 + small * 4.5 + push + 12 then
+  if text_width(title, { size = size, bold = true }) > wide and room >= size * 2.7 + small * 1.5 + for_bar + for_buttons then
     local parts = wrap(title, wide, { size = size, bold = true })
     if #parts > 1 then titles = { parts[1], table.concat(parts, " ", 2) } end
   end
-  local lines = size * 1.35 * #titles + (artist and small * 1.5 or 0)
-  local with_time = timed and room >= lines + push + small * 2.6 + 8
-  local with_buttons = song and room >= lines + push + 4
-  local all = lines + (with_time and small * 2.6 + 4 or 0) + (with_buttons and push + 4 or 0)
-  local top = high and side + 10 + math.max(room - all, 0) / 2 or math.max(height - all, 0) / 2
-  local middle, align = left + wide / 2, high and "center" or "left"
-  local at = high and middle or left
+  local all = size * 1.35 * #titles + (artist and small * 1.5 or 0)
+  local with_buttons = song and for_buttons > 0 and room >= all + for_buttons
+  if with_buttons then all = all + for_buttons end
+  local with_bar = song and song.length and for_bar > 0 and room >= all + for_bar
+  if with_bar then all = all + for_bar end
+  local top = height - room + math.max(room - all, 0) / 2
+  local at, align = high and width / 2 or left, high and "center" or "left"
 
   for _, line in ipairs(titles) do
     text(line, at, top, { size = size, bold = true, align = align, cut = wide, color = song and "text" or "dim" })
@@ -91,16 +103,15 @@ function draw()
     text(artist, at, top, { size = small, align = align, cut = wide, color = "dim" })
     top = top + small * 1.5
   end
-  if with_time then
+  if with_bar then
     top = top + small * 0.6
     bar(left, top, wide, 4, song.position / song.length * 100)
-    top = top + 8
-    text(clock(song.position), left, top, { size = small * 0.86, color = "dim" })
-    text(clock(song.length), left + wide, top, { size = small * 0.86, color = "dim", align = "right" })
-    top = top + small * 1.4
+    text(clock(song.position), left, top + 8, { size = small * 0.86, color = "dim" })
+    text(clock(song.length), left + wide, top + 8, { size = small * 0.86, color = "dim", align = "right" })
+    top = top + 8 + small * 1.4
   end
-  if with_buttons then controls(song, high and middle or left + push * 1.75, top + 4 + push / 2, push) end
-  if whole then buttons[#buttons + 1] = whole end
+  if with_buttons then controls(song, high and at or left + push * 1.75, top + 4 + push / 2, push) end
+  buttons[#buttons + 1] = whole
 end
 
 -- The buttons, and the album art itself: it pauses the song and lets it go on.

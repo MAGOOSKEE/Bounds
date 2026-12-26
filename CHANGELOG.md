@@ -6,14 +6,13 @@ show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 
 ## 0.5.1
 ### New
-- Now Playing, a widget with the song or video that is playing and its cover. Its buttons go back, pause and go on.
-  <br><img src="assets/demos/playing.gif" width="520" alt="Two Now Playing widgets of different shapes: a click goes to the next song, another pauses it, and both show the new cover.">
-- Now Playing Plus, in the store, has bigger album art and shows how far the song is. A click on the album art pauses it.
-  <br><img src="assets/demos/playing-plus.gif" width="520" alt="Two Now Playing Plus widgets of different shapes with square album art: a click goes to the next song, the bar shows how far it is, and a click on the album art pauses it.">
+- Now Playing, a widget in the store, shows the song or video that is playing with its album art, and buttons to pause or skip it.
+- Right-click Now Playing to turn off its progress bar or its buttons.
+  <br><img src="assets/demos/playing.gif" width="520" alt="Two Now Playing widgets of different shapes: a click goes to the next song, the bar shows how far it is, and the bar and the buttons are turned off in the menu.">
 - Widgets can have pictures of their own. Right-click one that uses them and choose Add pictures.
 - Photos, a slideshow of your own pictures in any size, is the first of these in the store.
   <br><img src="assets/demos/photos.gif" width="520" alt="The Photos widget: a click shows the next picture, and the picture fills the widget as it is made wider and taller.">
-- Widgets you write can show what is playing too, once you allow it.
+- Widgets you write can show what is playing too, once you allow it, and have options of their own in their menu.
 - A widget you made can be shared as one file, pictures and all. Right-click it and choose Save as a file to share. To add one you were given, choose Create Widget in the tray menu, then Add From a File.
 - What you create from the tray menu now appears in a free spot near the middle of the screen.
 - A folder link says so when its folder can’t be reached, and shows it again when it is back.

@@ -40,6 +40,23 @@ function click(x, y)
 end</code></pre>
 <p>Ordinary variables keep their value too, but only until Bounds closes or the script changes.</p>
 
+<h2 id="options">Options in its menu</h2>
+<p>Not everyone wants a widget the same way. A line at the top puts something to turn on and off into its right-click menu, and <code>option</code> says whether it is on:</p>
+<pre><code>-- every: 1 second
+-- option: Date
+-- option: Seconds, off
+
+function draw()
+  local t = now()
+  local time = string.format("%02d:%02d", t.hour, t.minute)
+  if option("Seconds") then time = time .. string.format(":%02d", t.second) end
+  text(time, width / 2, 10, { size = 40, align = "center" })
+  if option("Date") then
+    text(date_text("dddd, d MMMM"), width / 2, 62, { align = "center" })
+  end
+end</code></pre>
+<p>An option is on at first, unless there is <code>, off</code> behind its name. A widget can have up to 10. Each one on the desktop keeps its own choices, also two with the same script. This needs Bounds 0.5.1 or newer.</p>
+
 <h2 id="pictures">Pictures of its own</h2>
 <img src="../assets/demos/photos.gif" alt="The Photos widget: a click shows the next picture, and the picture fills the widget as it is made wider and taller." loading="lazy" width="800" height="450">
 <p>Right-click the widget, choose <b>Add pictures</b> and pick some: photos, drawings, or icons you made. From then on they belong to it, and the script can draw them by their name:</p>

@@ -235,6 +235,14 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             order_menu(menu, w!("Sort by"), app(|a| a.data.iter().find(|d| d.id == id).map(|d| d.order)).flatten());
         } else if widgets::kind(&widget) == "custom" {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let options = custom::options(&widget);
+            for (i, (name, on)) in options.iter().enumerate() {
+                let t = wide(&name.replace('&', "&&"));
+                add(menu, custom::ID_OPTION + i, PCWSTR(t.as_ptr()), *on);
+            }
+            if !options.is_empty() {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
             for (i, t) in custom::menu_lines(&widget) {
                 let t = wide(t);
                 add(menu, i, PCWSTR(t.as_ptr()), false);
@@ -316,6 +324,7 @@ pub(crate) fn bound_menu(hwnd: HWND) {
             650 => sorting::sort_now(),
             c if (700..704).contains(&c) => set_bar(hwnd, (c - 700) as u32),
             c if (710..720).contains(&c) => custom::menu_chosen(&widget, c as usize),
+            c if (720..730).contains(&c) => custom::option_chosen(&widget, c as usize - custom::ID_OPTION),
             c if (500..520).contains(&c) => {
                 // One colour sets the whole look of this bound (and its tabs).
                 if let Some((_, base)) = theme::QUICK_COLOURS.get((c - 500) as usize) {

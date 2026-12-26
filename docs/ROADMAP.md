@@ -35,9 +35,11 @@ What a script can do goes in the store, where it reaches everyone without a new 
 tried with made-up values only). Here is what needs the program itself.
 
 Done:
-- Now Playing, a widget with the song or video that is playing, its cover, and buttons to go back, pause and go on.
-- Now Playing Plus for the store, a script like the others: `playing()` tells it the song, its cover and how far it is,
+- Now Playing for the store, a script like the others: `playing()` tells it the song, its cover and how far it is,
   `player()` pauses and skips. A script asks for that with `-- needs: playing`. Not live yet; it goes up with the release.
+  (There was one built in for a while. One is enough.)
+- Options for custom widgets: `-- option: Progress bar` puts a line in the widget's menu that turns something on and off,
+  and `option("Progress bar")` tells the script. The settings page for widgets can build on these.
 - Custom widgets with pictures and texts of their own: `picture`, `pictures`, `picture_size` and `included` for scripts,
   Add pictures and Save as a file to share in the menu, Add From a File in the tray menu. A `.bwidget` file is a zip with
   all of it (`src/pack.rs`). The store takes them from `site/packages`; Bounds 0.5.0 leaves them out of its list.

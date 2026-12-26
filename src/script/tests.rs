@@ -96,7 +96,7 @@ fn run_as(text: &str, allowed: bool, answers: &[(&'static str, &'static str)], s
     if let Some(f) = fault {
         return Run { pc, memory, shapes: vec![], said: vec![], result: Err(f) };
     }
-    let mut stage = Stage::new(&mut pc, &h.needs, allowed, &mut memory, size);
+    let mut stage = Stage::new(&mut pc, &h, allowed, &mut memory, size);
     let result = Machine::load(text, &mut stage).and_then(|mut m| {
         m.draw(&mut stage)?;
         m.click(size.0 as f64 / 2.0, size.1 as f64 / 2.0, &mut stage)?;
@@ -190,7 +190,7 @@ fn there_is_no_way_out() {
     // Ready-made machine code is not read, only text.
     let mut pc = Pc::default();
     let mut m = Memory::default();
-    let r = Machine::load("\u{1b}Lua", &mut Stage::new(&mut pc, &[], true, &mut m, (9.0, 9.0)));
+    let r = Machine::load("\u{1b}Lua", &mut Stage::new(&mut pc, &Header::default(), true, &mut m, (9.0, 9.0)));
     assert!(r.is_err());
 }
 
@@ -452,6 +452,32 @@ fn what_is_playing() {
     let mut a = Answers::default();
     a.set("now-playing", &asked, true);
     assert_eq!(Answers::parse(&a.text()).of("now-playing", &asked), Some(true));
+}
+
+/// What the user can turn on and off: as the script has it at first, then as it was chosen, also after a restart.
+#[test]
+fn options_are_kept() {
+    let text = "-- option: Seconds, off\n-- option: Big, bold numbers\nfunction draw() print(option('Seconds'), option('big, BOLD numbers')) end";
+    assert_eq!(run(text).said[0], "false  true");
+    let (h, mut m) = (Header::parse(text).0, Memory::default());
+    assert_eq!(h.options, [("Seconds".to_string(), false), ("Big, bold numbers".into(), true)]);
+    let now = |m: &Memory| ["Seconds", "Big, bold numbers"].map(|n| h.is_on(n, m).unwrap());
+    h.switch("Seconds", &mut m);
+    h.switch("Big, bold numbers", &mut m);
+    let mut m = Memory::parse(&m.text());
+    assert_eq!((now(&m), m.map.len()), ([true, false], 2));
+    // Back to what the script says: nothing has to be kept.
+    h.switch("Seconds", &mut m);
+    h.switch("Big, bold numbers", &mut m);
+    assert_eq!((now(&m), m.text().as_str(), m.changed), ([false, true], "", true));
+    h.switch("Nothing", &mut m);
+    assert!(m.map.is_empty() && h.is_on("Nothing", &m).is_none());
+    assert!(fails("function draw() option('Bar') end").ends_with("-- option: Bar"));
+    assert!(fails("function draw() option() end").contains("quotes"));
+    let wrong = |t: &str| Header::parse(t).1.map(|f| f.to_string()).unwrap_or_default();
+    assert!(wrong("-- option:").contains("up to 40") && wrong("-- option: , off").contains("up to 40") && wrong(&format!("-- option: {}", "x".repeat(41))).contains("up to 40"));
+    assert!(wrong("-- option: Bar\n-- option: bar, off").contains("two options"));
+    assert!(wrong(&(0..11).map(|i| format!("-- option: Number {i}\n")).collect::<String>()).contains("10 options"));
 }
 
 /// The lines of the paper: the first one that text fits above, and none without ruled paper.

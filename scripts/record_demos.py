@@ -41,6 +41,10 @@ user32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.c_void_p]
 user32.IsWindowVisible.argtypes = [W.HWND]
 user32.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]
 user32.EnumChildWindows.argtypes = [W.HWND, ctypes.c_void_p, W.LPARAM]
+user32.GetMenuItemCount.argtypes = [W.HMENU]
+user32.GetMenuStringW.argtypes = [W.HMENU, W.UINT, W.LPWSTR, ctypes.c_int, W.UINT]
+user32.GetMenuItemRect.argtypes = [W.HWND, W.HMENU, W.UINT, ctypes.c_void_p]
+user32.MenuItemFromPoint.argtypes = [W.HWND, W.HMENU, W.POINT]
 gdi32.CreateCompatibleDC.restype = W.HDC
 gdi32.CreateCompatibleDC.argtypes = [W.HDC]
 gdi32.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.c_void_p, W.HANDLE, W.DWORD]
@@ -60,7 +64,7 @@ WM_COMMANDS = WM_APP + 40
 WM_DEMO_CURSOR = WM_APP + 50
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x200, 0x201, 0x202, 0x203
 WM_CHAR, WM_KEYDOWN = 0x102, 0x100
-WM_MOUSELEAVE = 0x2A3
+WM_MOUSELEAVE, WM_RBUTTONUP = 0x2A3, 0x205
 WM_CLOSE = 0x10
 SRCCOPY = 0x00CC0020
 
@@ -439,6 +443,39 @@ class Demo:
                 user32.SendMessageW(h, WM_LBUTTONDBLCLK, 1, lp)
         self.hold(hold_after)
         return h
+
+    def choose(self, line, hold_after=1.0):
+        """Right-click the bound under the pointer and choose this line of its menu."""
+        x, y = self.cursor
+        h = self.panel_at(x, y)
+        l, t, _, _ = window_rect(h)
+        user32.PostMessageW(h, WM_RBUTTONUP, 0, pack(x - l, y - t))
+        self.hold(0.7)
+        menu = windows_of(self.proc.pid, "#32768")[0]
+        lines = user32.SendMessageW(menu, 0x01E1, 0, 0)  # MN_GETHMENU
+        at, name = None, ctypes.create_unicode_buffer(80)
+        for i in range(user32.GetMenuItemCount(lines)):
+            user32.GetMenuStringW(lines, i, name, 80, 0x400)
+            if name.value == line:
+                at = i
+        spot = W.RECT()
+        user32.GetMenuItemRect(None, lines, at, ctypes.byref(spot))
+        to = spot.left + int((spot.right - spot.left) * 0.42), (spot.top + spot.bottom) // 2
+        x0, y0 = self.cursor
+        t0, over = time.perf_counter(), None
+        while (f := (time.perf_counter() - t0) / 0.8) < 1.0:
+            e = f * f * f * (f * (6 * f - 15) + 10)
+            self.cursor = x0 + (to[0] - x0) * e, y0 + (to[1] - y0) * e
+            now = user32.MenuItemFromPoint(None, lines, W.POINT(int(self.cursor[0]), int(self.cursor[1])))
+            if now != over and now >= 0:
+                user32.PostMessageW(menu, 0x01E5, now, 0)  # MN_SELECTITEM
+                over = now
+            self.shot()
+        user32.PostMessageW(menu, 0x01E5, at, 0)
+        self.hold(0.35)
+        self.rings.append([*to, time.perf_counter()])
+        user32.PostMessageW(menu, WM_KEYDOWN, 0x0D, 0)
+        self.hold(hold_after)
 
     def drag_title(self, h, grab, to, secs=1.0, still=None):
         """Drag a bound by its title bar: press at `grab` (screen), glide to `to`, release."""
@@ -953,49 +990,26 @@ def write(d, text):
 
 
 def scene_playing(exe):
-    """Now Playing in two sizes: the next song, pause and go on. (Have a few songs playing before this scene, with covers.)"""
-    ini = ("[bound 1]\ntitle=Now Playing\nx=80\ny=110\nw=520\nh=290\ntheme=dark\nwidget=playing\n"
-           "[bound 2]\ntitle=Now Playing\nx=670\ny=110\nw=220\nh=330\ntheme=midnight\nbar=3\nwidget=playing\n")
-    d = Demo(exe, "playing", ini)
-    d.start()
-    l, t, r, b = window_rect(d.panel_at(*d.p(300, 250)))
-    # The buttons are under the names, right of the cover.
-    back, pause, on = ((l + int((r - l) * x), t + int((b - t) * 0.69)) for x in (0.449, 0.549, 0.65))
-    d.hold(1.0)
-    d.glide(*on, 0.8)
-    for wait in (1.8, 1.8):
-        d.click(*on, hold_after=wait)
-    d.glide(*pause, 0.4)
-    d.click(*pause, hold_after=1.3)
-    d.click(*pause, hold_after=0.9)
-    d.glide(*back, 0.5)
-    d.click(*back, hold_after=1.3)
-    d.glide(*d.p(630, 480), 0.6)
-    d.hold(0.8)
-    return d
-
-
-def scene_playing_plus(exe):
-    """The widget Now Playing Plus of the store, in two sizes: the next song, and a click on the cover pauses it. (Have a
-    few songs playing before this scene, with covers, the first one near its end.)"""
-    d = Demo(exe, "playing-plus", "[bound 1]\ntitle=Now Playing Plus\nx=80\ny=120\nw=530\nh=260\ntheme=dark\nwidget=custom 1 now-playing\n"
-             "[bound 2]\ntitle=Now Playing Plus\nx=670\ny=90\nw=226\nh=340\ntheme=midnight\nbar=3\nwidget=custom 2 now-playing\n")
+    """The widget Now Playing of the store, in two sizes: the next song, then its bar and its buttons turned off in the
+    menu. (Have a few songs playing before this scene, with covers, the first one near its end.)"""
+    d = Demo(exe, "playing", "[bound 1]\ntitle=Now Playing\nx=50\ny=90\nw=530\nh=260\ntheme=dark\nwidget=custom 1 now-playing\n"
+             "[bound 2]\ntitle=Now Playing\nx=620\ny=60\nw=226\nh=340\ntheme=midnight\nbar=3\nwidget=custom 2 now-playing\n")
     widgets = os.path.join(d.data, "Bounds", "widgets")
     os.makedirs(widgets)
     shutil.copy(os.path.join(ROOT, "site", "wiki", "files", "widgets", "now-playing.lua"), widgets)
     with open(os.path.join(d.data, "Bounds", "widget-permissions.txt"), "w") as f:
         f.write("allow\tnow-playing\tplaying\n")
     d.start()
-    l, t, r, b = window_rect(d.panel_at(*d.p(300, 250)))
-    cover, on = ((l + int((r - l) * x), t + int((b - t) * y)) for x, y in ((0.22, 0.55), (0.7, 0.75)))
-    d.hold(1.8)
+    l, t, r, b = window_rect(d.panel_at(*d.p(300, 200)))
+    on = l + int((r - l) * 0.7), t + int((b - t) * 0.75)
+    d.hold(1.6)
     d.glide(*on, 0.8)
-    for wait in (2.2, 2.0):
-        d.click(*on, hold_after=wait)
-    d.glide(*cover, 0.7)
-    d.click(*cover, hold_after=1.4)
-    d.click(*cover, hold_after=1.2)
-    d.glide(*d.p(630, 480), 0.7)
+    d.click(*on, hold_after=2.4)
+    d.glide(*d.p(660, 88), 0.9)
+    d.choose("Progress bar", 1.5)
+    d.glide(*d.p(660, 88), 0.6)
+    d.choose("Buttons", 1.2)
+    d.glide(*d.p(600, 470), 0.7)
     d.hold(1.4)
     return d
 
@@ -1674,7 +1688,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
-          "widgets": scene_widgets, "playing": scene_playing, "playing-plus": scene_playing_plus, "photos": scene_photos, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
+          "widgets": scene_widgets, "playing": scene_playing, "photos": scene_photos, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,

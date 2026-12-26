@@ -9,6 +9,7 @@
 <tr><td><code>-- icon: sun</code></td><td>Its picture in the list, one of the <a href="#icons">icons below</a>.</td></tr>
 <tr><td><code>-- size: 260 x 150</code></td><td>The size of a new one that was not drawn, title bar included.</td></tr>
 <tr><td><code>-- every: 10 minutes</code></td><td>How often it is drawn again: a number with <code>seconds</code>, <code>minutes</code>, <code>hours</code> or <code>days</code>, or <code>never</code>. Usually 1 minute. It goes by the clock, so every minute means when the minute changes.</td></tr>
+<tr><td><code>-- option: Seconds, off</code></td><td>Something the user can turn on and off in the widget's menu, up to 10 of them. On at first, unless it ends with <code>, off</code>. Needs Bounds 0.5.1 or newer.</td></tr>
 <tr><td><code>-- needs: internet api.example.com</code></td><td>Something the user has to allow, one line for each. See <a href="make-widgets.html#needs">when it needs more</a>.</td></tr>
 <tr><td><code>-- by: Sam</code></td><td>Who made it. Only the store shows this.</td></tr>
 <tr><td><code>-- about: Now and the next three days.</code></td><td>What it does, in a sentence. Only the store shows this.</td></tr>
@@ -77,6 +78,7 @@
 <table class="keys">
 <tr><td><code>remember(name, value)</code></td><td>Keep a number, a text, or <code>true</code> or <code>false</code>. <code>nil</code> forgets it.</td></tr>
 <tr><td><code>recall(name, otherwise)</code></td><td>Get it back, or <code>otherwise</code> if there is nothing yet.</td></tr>
+<tr><td><code>option(name)</code></td><td>Whether the user has this option on, <code>true</code> or <code>false</code>. It needs its line <code>-- option: name</code> at the top.</td></tr>
 </table>
 <p>Each widget has its own memory, also two with the same script. It is a text file in <code>%APPDATA%\Bounds\widget-data</code>, and goes to the Recycle Bin when you delete the widget.</p>
 

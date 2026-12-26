@@ -531,11 +531,13 @@ pub struct Header {
     /// How often it is drawn again, in seconds (0: only when something happens).
     pub every: u32,
     pub needs: Vec<Need>,
+    /// What the user can turn on and off in the widget's menu, and whether it is on at first.
+    pub options: Vec<(String, bool)>,
 }
 
 impl Default for Header {
     fn default() -> Self {
-        Header { name: String::new(), icon: "", size: (260, 150), every: 60, needs: vec![] }
+        Header { name: String::new(), icon: "", size: (260, 150), every: 60, needs: vec![], options: vec![] }
     }
 }
 
@@ -572,12 +574,49 @@ impl Header {
                     Ok(_) => wrong("A widget can ask for 10 things at most".into()),
                     Err(e) => wrong(e),
                 },
+                "option" => {
+                    // ("Seconds, off": a comma may stand in the name too.)
+                    let (name, on) = match v.rsplit_once(',').map(|(n, on)| (n, on.trim().to_ascii_lowercase())) {
+                        Some((n, on)) if on == "on" || on == "off" => (n.trim(), on == "on"),
+                        _ => (v, true),
+                    };
+                    if name.is_empty() || name.chars().count() > 40 || name.chars().any(hidden) {
+                        wrong("After \"option\" goes a name of up to 40 letters, and off if it is off at first: Seconds, off".into());
+                    } else if h.option(name).is_some() {
+                        wrong(format!("There are two options called \"{name}\""));
+                    } else if h.options.len() >= 10 {
+                        wrong("A widget can have 10 options at most".into());
+                    } else {
+                        h.options.push((name.to_string(), on));
+                    }
+                }
                 _ => {}
             }
         }
         (h, fault)
     }
+
+    /// The option of this name, and whether it is on at first.
+    fn option(&self, name: &str) -> Option<&(String, bool)> {
+        self.options.iter().find(|o| o.0.to_lowercase() == name.to_lowercase())
+    }
+
+    /// Whether the user has it on.
+    pub fn is_on(&self, name: &str, memory: &Memory) -> Option<bool> {
+        let (name, usual) = self.option(name)?;
+        Some(if let Some(Value::Bool(on)) = memory.map.get(&format!("{OPTION}{name}")) { *on } else { *usual })
+    }
+
+    /// Turn it on or off. (Only what differs from the script is kept.)
+    pub fn switch(&self, name: &str, memory: &mut Memory) {
+        if let (Some((name, usual)), Some(on)) = (self.option(name), self.is_on(name, memory)) {
+            let _ = memory.set(&format!("{OPTION}{name}"), &if on != *usual { Value::Nil } else { Value::Bool(!on) });
+        }
+    }
 }
+
+/// The user's choices are among what the widget remembers, under this and the name of the option.
+const OPTION: &str = "*option ";
 
 /// Where the scripts are.
 pub fn folder() -> PathBuf {
@@ -756,7 +795,7 @@ pub trait World {
 
 pub struct Stage<'a> {
     pub world: &'a mut dyn World,
-    pub needs: &'a [Need],
+    head: &'a Header,
     pub allowed: bool,
     pub memory: &'a mut Memory,
     pub size: (f32, f32),
@@ -767,8 +806,8 @@ pub struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    pub fn new(world: &'a mut dyn World, needs: &'a [Need], allowed: bool, memory: &'a mut Memory, size: (f32, f32)) -> Stage<'a> {
-        Stage { world, needs, allowed, memory, size, shapes: vec![], said: vec![], clicking: false, painted: 0.0 }
+    pub fn new(world: &'a mut dyn World, head: &'a Header, allowed: bool, memory: &'a mut Memory, size: (f32, f32)) -> Stage<'a> {
+        Stage { world, head, allowed, memory, size, shapes: vec![], said: vec![], clicking: false, painted: 0.0 }
     }
 
     fn add(&mut self, s: Shape, w: f32, h: f32) -> Result<Vec<Value>, String> {
@@ -788,7 +827,7 @@ impl<'a> Stage<'a> {
             Kind::Internet => website(what).ok_or(format!("\"{what}\" is not a web address a widget can use"))?,
             _ => what.to_string(),
         };
-        if !self.needs.iter().any(|n| n.covers(kind, what)) {
+        if !self.head.needs.iter().any(|n| n.covers(kind, what)) {
             // (Say what is wrong with it, if it could not be asked for at all.)
             Need::parse(&format!("{word} {ask}"))?;
             return Err(format!("The script has to ask for this first, with this line at its top:\n-- needs: {}", format!("{word} {ask}").trim_end()));
@@ -1013,13 +1052,18 @@ impl<'a> Stage<'a> {
             }
             "remember" => self.memory.set(words(at(0), "The name")?, any(1)).map(|_| vec![]),
             "recall" => Ok(vec![self.memory.map.get(words(at(0), "The name")?).cloned().unwrap_or(Value::Nil)]),
+            "option" => {
+                let name = words(at(0), "The name of the option")?;
+                let on = self.head.is_on(name, self.memory).ok_or_else(|| format!("The script has to offer this first, with this line at its top:\n-- option: {name}"))?;
+                Ok(vec![Value::Bool(on)])
+            }
             "print" => {
                 self.said.push(words(at(0), "What to print")?.chars().take(300).collect());
                 let n = self.said.len().saturating_sub(30);
                 self.said.drain(..n);
                 Ok(vec![])
             }
-            "allowed" => Ok(vec![Value::Bool(self.allowed || self.needs.is_empty())]),
+            "allowed" => Ok(vec![Value::Bool(self.allowed || self.head.needs.is_empty())]),
             "fetch" | "run" | "read" => {
                 let (kind, what, usual, least) = match name {
                     "fetch" => (Kind::Internet, words(at(0), "The web address")?, 900, 60),

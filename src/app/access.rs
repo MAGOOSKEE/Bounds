@@ -83,7 +83,7 @@ fn parts(hwnd: HWND) -> Option<Vec<Part>> {
                 rect: shown(RECT { top: l.title_h, ..cr }),
                 action: match d.widget_kind() {
                     "notes" => "Edit",
-                    "playing" => "Play or pause",
+                    "custom" if custom::plays(&d.widget) => "Play or pause",
                     _ => "",
                 },
             });

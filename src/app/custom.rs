@@ -614,7 +614,7 @@ impl Run {
         let t0 = Instant::now();
         let k = 96.0 / look.s.max(1) as f32;
         let mut pc = Pc { dc, look: &look, id: &self.id, file: &self.file, source: None, known: &mut self.known, uses: &mut self.uses, waits: &mut self.waits, starts: &mut self.starts, opens: vec![] };
-        let mut stage = Stage::new(&mut pc, &self.head.needs, self.allowed, &mut self.memory, (look.size.0 as f32 * k, look.size.1 as f32 * k));
+        let mut stage = Stage::new(&mut pc, &self.head, self.allowed, &mut self.memory, (look.size.0 as f32 * k, look.size.1 as f32 * k));
         let mut result = Ok(());
         if self.machine.is_none() {
             match Machine::load(&self.text, &mut stage) {
@@ -637,15 +637,7 @@ impl Run {
         while self.said.len() > 30 {
             self.said.pop_front();
         }
-        if self.memory.changed {
-            self.memory.changed = false;
-            let p = memory_path(&self.id);
-            let new = p.with_extension("new");
-            let r = std::fs::create_dir_all(memory_dir()).and_then(|_| std::fs::write(&new, self.memory.text())).and_then(|_| std::fs::rename(&new, &p));
-            if let Err(e) = r {
-                log(&format!("widget {}: what it remembers could not be saved: {e}", self.file));
-            }
-        }
+        self.save();
         if let Err(f) = result {
             self.stop(f);
         }
@@ -654,6 +646,19 @@ impl Run {
             log(&format!("widget {} took {ms} ms", self.file));
         }
         opens
+    }
+
+    /// Save what it remembers, if that changed.
+    fn save(&mut self) {
+        if !std::mem::take(&mut self.memory.changed) {
+            return;
+        }
+        let p = memory_path(&self.id);
+        let new = p.with_extension("new");
+        let r = std::fs::create_dir_all(memory_dir()).and_then(|_| std::fs::write(&new, self.memory.text())).and_then(|_| std::fs::rename(&new, &p));
+        if let Err(e) = r {
+            log(&format!("widget {}: what it remembers could not be saved: {e}", self.file));
+        }
     }
 }
 
@@ -934,6 +939,11 @@ pub(crate) fn playing_changed() {
     hs.into_iter().for_each(invalidate);
 }
 
+/// Whether a widget shows what is playing (which it does only if it may).
+pub(crate) fn plays(widget: &str) -> bool {
+    RUNS.with(|m| m.borrow().get(widget).is_some_and(|r| r.shows_playing()))
+}
+
 /// Scripts that were changed start anew.
 pub(crate) fn look_again() {
     let mut anew = vec![];
@@ -1092,6 +1102,32 @@ pub(crate) const ID_MAY: usize = 712;
 pub(crate) const ID_SAID: usize = 713;
 pub(crate) const ID_PICTURES: usize = 714;
 pub(crate) const ID_SHARE: usize = 715;
+/// The first of its options.
+pub(crate) const ID_OPTION: usize = 720;
+
+/// What can be turned on and off in it, and whether it is on. (One that was not on the screen yet is read for this.)
+pub(crate) fn options(widget: &str) -> Vec<(String, bool)> {
+    RUNS.with(|m| {
+        let mut m = m.borrow_mut();
+        let run = m.entry(widget.to_string()).or_insert_with(|| Run::open(widget));
+        run.head.options.iter().map(|(name, usual)| (name.clone(), run.head.is_on(name, &run.memory).unwrap_or(*usual))).collect()
+    })
+}
+
+pub(crate) fn option_chosen(widget: &str, n: usize) {
+    let at = RUNS.with(|m| {
+        let mut m = m.borrow_mut();
+        let run = m.get_mut(widget)?;
+        let name = run.head.options.get(n)?.0.clone();
+        run.head.switch(&name, &mut run.memory);
+        run.save();
+        run.stale = true;
+        Some(HWND(run.hwnd as *mut c_void))
+    });
+    if let Some(hwnd) = at.filter(|h| !h.is_invalid()) {
+        invalidate(hwnd);
+    }
+}
 
 /// Its own lines in the menu of the bound.
 pub(crate) fn menu_lines(widget: &str) -> Vec<(usize, &'static str)> {
