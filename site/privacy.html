@@ -15,7 +15,7 @@
 <header class="top"><div class="wrap"><a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Bounds</a><nav aria-label="Main"><a href="store.html">Store</a><a href="wiki/">Wiki</a><a href="wiki/theming.html" class="far">Theming guide</a><a href="https://github.com/MAGOOSKEE/Bounds" class="far">Source</a><a href="./#download">Download</a></nav></div></header>
 <main id="main" class="wrap page">
 <h1>Privacy policy</h1>
-<p><em>Last updated: December 25, 2026</em></p>
+<p><em>Last updated: December 26, 2026</em></p>
 <p>Bounds ("the app") is a free desktop organizer for Windows. It lets you group the icons on your desktop into labelled areas called bounds. This policy explains what the app does with information.</p>
 
 <h2>The short version</h2>
@@ -24,12 +24,13 @@
 <h2>Information the app handles on your device</h2>
 <p>This information stays on your device and is never sent to the developer or to anyone else.</p>
 <ul>
-<li><b>Desktop contents.</b> Bounds reads the names, icons and positions of the files, folders and shortcuts on your desktop. It uses these to draw them inside your bounds and to remember where you placed them. To tell which items are new when it sorts them by type, it keeps a list of their paths in <code>%APPDATA%\Bounds</code>.</li>
+<li><b>Desktop contents.</b> Bounds reads the names, icons and positions of the files, folders and shortcuts on your desktop. It uses these to draw them inside your bounds and to remember where you placed them. To tell which items are new when it sorts them by type or name, it keeps a list of their paths in <code>%APPDATA%\Bounds</code>.</li>
+<li><b>Folders you link.</b> A folder link shows the names and icons of what is in the folder you chose. When you search in it, Bounds also reads the names in the folders inside. It looks at names only, and keeps no list of them. The small previews of pictures, films and PDFs are made and kept by Windows, as in File Explorer.</li>
 <li><b>Your settings, themes and layouts.</b> Your bounds, their names, positions, sizes, themes, colours and options are saved as ordinary files in your user profile (<code>%APPDATA%\Bounds</code>). Bounds also remembers a layout for each combination of monitors, resolution and display scaling, so your arrangement comes back when your screens change. A theme you export to share is one file that contains the pictures it uses.</li>
 <li><b>Widgets.</b> The text of your notes, and what a custom widget remembers, are saved in <code>%APPDATA%\Bounds</code>. The system widget reads how busy your processor, memory and disk are, shows it, and keeps none of it. A custom widget can read or write one of your files, or run a command, only if you allowed exactly that.</li>
 <li><b>Display information.</b> Bounds reads the number, size and scaling of your monitors so it can place bounds correctly.</li>
 <li><b>Start-up entry.</b> If you choose to start Bounds when you sign in, a start-up entry is created for your Windows account (in the Store version, Windows' own start-up setting). You can turn it off in the app's settings or in Windows.</li>
-<li><b>Troubleshooting files.</b> If Bounds stops on an internal error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>. If you turn on diagnostics in the settings it also writes log files to <code>%APPDATA%\Bounds\diagnostics</code>. These stay on your computer and are never uploaded.</li>
+<li><b>Troubleshooting files.</b> If Bounds stops on an internal error it writes a short note to <code>%APPDATA%\Bounds\crash.txt</code>. If you turn on <b>Record what happens</b> on the About page, it also writes log files (which kind of window is active, and where the pointer is) and small pictures of your screen to <code>%APPDATA%\Bounds\diagnostics</code>, until you turn it off. These stay on your computer and are never uploaded.</li>
 </ul>
 <p>You can delete all of this by uninstalling Bounds and deleting the <code>%APPDATA%\Bounds</code> folder. If Bounds came from the Microsoft Store, Windows keeps that folder in a private place for the app and deletes it when you uninstall.</p>
 
