@@ -45,6 +45,13 @@ fn folder_view() -> Option<windows::Win32::UI::Shell::IFolderView2> {
     }
 }
 
+/// The desktop's icon size as Explorer has it right now, in pixels at 100% scaling.
+pub fn icon_size() -> Option<i32> {
+    let (mut mode, mut px) = (Default::default(), 0);
+    unsafe { folder_view()?.GetViewModeAndIconSize(&mut mode, &mut px).ok()? };
+    (16..=256).contains(&px).then_some(px)
+}
+
 pub fn folder_flags() -> Option<u32> {
     unsafe { folder_view()?.GetCurrentFolderFlags().ok() }
 }

@@ -1,16 +1,22 @@
 # What's new
 
 Newest first. The settings window shows these notes on its What's new page, and Bounds points to
-them after an update. Keep each item to one plain sentence, and give a long list headings (###).
+them after an update. Keep each item to one plain sentence, give a long list headings (###), and
+show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 
 ## 0.5.0
 ### On your desktop
 - Pictures, films and PDFs show a small preview instead of a plain icon, as they do in Explorer.
 - A folder link can show the newest files first, or sort by type or size: right-click its title bar and choose Sort by.
+  <br><img src="assets/demos/order.gif" width="520" alt="A folder of pictures and papers with small previews, sorted by name, by newest first, by type and by largest first.">
 - Search in a folder link: click in it, press Ctrl+F and type part of a name. It looks through the folders inside as well.
+  <br><img src="assets/demos/search.gif" width="520" alt="Typing “invoice” in a folder link: the Invoices folder and the three invoices inside it are left.">
 - Sort new files by their name: everything with “invoice” in it goes into one bound, for example. The rules are under Features, Sorting.
+  <br><img src="assets/demos/names.gif" width="520" alt="New files arrive on the desktop. Those with “invoice” in their name go into one bound, those with “trip” into another, and a picture stays.">
 - Choose when a rolled-up bound opens: as soon as you point at it, after a short pause, or on a click. The choice is under Features, Rollup.
+  <br><img src="assets/demos/opening.gif" width="520" alt="A rolled-up bound opening when pointed at, after a pause, and on a click.">
 - Move several bounds at once: draw a box round them on the desktop, then drag one of them.
+  <br><img src="assets/demos/several.gif" width="520" alt="A box drawn round two bounds, which then move together while a third stays where it is.">
 - Names are sorted as in Explorer, with “Part 2” before “Part 10”.
 - Use your bounds without a mouse: Ctrl+Alt+B shows the desktop and goes to them, Tab goes to the next one, and a line shows where you are.
 - With the keyboard, Ctrl+Tab goes to the next tab, the menu key opens a menu, and typing goes to an icon by its name.
@@ -19,7 +25,9 @@ them after an update. Keep each item to one plain sentence, and give a long list
 ### Store
 - More widgets and themes, all of them free, on a new page of the settings and on the website. Press Add and it is on your desktop or in your themes.
 - Nine new widgets: A saying a day, Daylight, Focus timer, Habits, Headlines, Moon, Network, The year and World clock.
+  <br><img src="docs/images/new-widgets.webp" width="720" alt="The nine new widgets.">
 - Five new decorative themes: Desert, Little Train, Moon Base, Picket Fence and Theatre.
+  <br><img src="docs/images/new-themes.webp" width="720" alt="A bound in each of the five new themes.">
 - “Add to Bounds” buttons on the website. They work only with Bounds' own website, Bounds always asks first, and you can switch them off in the settings.
 - You can send in your own widgets and themes. Each one is looked at first.
 ### Widgets
@@ -29,6 +37,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 ### Settings
 - The window is new from top to bottom: clearer pages, larger writing, and less to read before you get to work.
 - It has a light and a dark look. It follows Windows, or choose one under Settings, Light or dark.
+  <br><img src="docs/images/settings-looks.webp" width="720" alt="The settings window in its dark and its light look.">
 - Find a setting: type what you are looking for in the box at the top left, or press Ctrl+F.
 - Everything can be used with the keyboard, and shows where you are. Ctrl+Tab goes to the next tab.
 - Themes are shown on your own wallpaper, with as much of it showing through as on the desktop.
@@ -44,6 +53,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 - A new look, in light and dark, with a small desktop to try Bounds on, and a search in the wiki.
 ### Fixed
 - When a screen was connected or removed, bounds went back to how they were the last time that set of screens was in use: new ones were gone, removed ones were back, and names, looks and icons had changed back. Every set of screens has the same bounds now, each in its own place.
+- When the size of the desktop's icons was changed just before Bounds started, bounds showed their icons in the old size.
 - When Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two, and a bound that was lost that way gets its place back.
 - After that, bounds were no longer see-through.
 - On screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.

@@ -594,6 +594,11 @@ pub(crate) fn spacing_lags() -> bool {
 /// high as before. (Measured at 96 dpi: a change of the scaling alone gives 1 and 1.)
 pub(crate) fn note_spacing() -> Option<(f32, f32)> {
     let key = spacing_key();
+    if LAST_SPACING.load(Ordering::Relaxed) == key {
+        return None;
+    }
+    // (Asking Explorer lets waiting messages in, which may bring this here again: it comes first.)
+    let px = desktop_icon_px();
     let prev = LAST_SPACING.swap(key, Ordering::Relaxed);
     if prev == key {
         return None;
@@ -606,7 +611,6 @@ pub(crate) fn note_spacing() -> Option<(f32, f32)> {
     let at96 = |k: u64, dpi: i32| ((k >> 32) as f32 * 96.0 / dpi as f32, (k & 0xFFFF_FFFF) as f32 * 96.0 / dpi as f32);
     let ((cx, cy), (old_cx, old_cy)) = (at96(key, nd), at96(prev, if prev_nd > 0 { prev_nd } else { nd }));
     let (fw, fh) = (cx / old_cx.max(1.0), cy / old_cy.max(1.0));
-    let px = desktop_icon_px();
     app(|a| {
         // The saved setting may lag behind; follow the spacing's change if it did not move.
         if px != a.icon_px {

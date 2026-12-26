@@ -814,9 +814,14 @@ const TAB_STYLES: Demo = ("Tab styles", reel!("tab-styles"));
 const TITLEBAR: Demo = ("Title bars", reel!("titlebar"));
 const PORTAL: Demo = ("Opening folders", reel!("portal"));
 const ORDER: Demo = ("Previews and order", reel!("order"));
+const PREVIEWS: Demo = ("Previews", ORDER.1);
+const SEARCH: Demo = ("Search", reel!("search"));
 const SNAP: Demo = ("Lining up", reel!("snap"));
+const SEVERAL: Demo = ("Several at once", reel!("several"));
 const LAYOUTS: Demo = ("Bringing a layout back", reel!("layouts"));
-const SORT: Demo = ("Sorting", reel!("sort"));
+const SORT: Demo = ("By type", reel!("sort"));
+const NAMES: Demo = ("By name", reel!("names"));
+const OPENING: Demo = ("When it opens", reel!("opening"));
 const WIDGETS: Demo = ("Widgets", reel!("widgets"));
 const HIDE: Demo = ("Hide", reel!("hide"));
 const DECOR: Demo = ("Decorative themes", reel!("decor"));
@@ -835,8 +840,8 @@ const TUTORIAL: [(&str, &str, &str, &[Demo]); 12] = [
     ("Tuck it away", "Put a bound down on the taskbar, or against the top of the screen. It rolls itself up there, and opens when you point at it.", "At the top of the screen its name moves to the bottom, where you can still read it.", &[DOCK, DROPDOWN]),
     ("Stack bounds as tabs", "Drag one bound by its title and drop it on another. Click the tabs to switch between them.", "Right-click a tab and choose Separate bound to take it out again.", &[TABS]),
     ("Show a folder", "Drag across the desktop and choose Create Folder Link Here to show any folder's files right on your desktop.", "Turn on Explore folders in this bound (title bar menu) to open folders in place.", &[PORTAL]),
-    ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", &[SNAP]),
-    ("Let files sort themselves", "Under Features, Sorting, choose a bound for a type of file. New ones that reach your desktop go straight into it.", "Sort the desktop now, on the same page, does it for what is already there.", &[SORT]),
+    ("Line things up", "Move a bound near another and it lines up with it, keeping the same gap. It also snaps to the screen's edges and middle.", "Hold Alt while you drag to move freely.", &[SNAP, SEVERAL]),
+    ("Let files sort themselves", "Under Features, Sorting, choose a bound for a type of file. New ones that reach your desktop go straight into it.", "Sort the desktop now, on the same page, does it for what is already there.", &[SORT, NAMES]),
     ("Add a widget", "Drag across the desktop, point at Create Widget Here and pick one: a clock, a calendar, notes, or how busy your PC is.", "New Custom Widget, at the end of that list, makes one you write yourself. The wiki on the website shows how.", &[WIDGETS]),
     ("Clear your desktop", "Double-click an empty spot on the desktop to hide everything; double-click again to bring it back.", "Ctrl+Alt+H does the same. Choose what hides on the Hide page.", &[HIDE]),
     ("Make it yours", "Pick a theme for your bounds under Look, make a whole look from one colour, or build your own in the Theme editor.", "That's it. You can come back to this tutorial from Home at any time.", &[DECOR, FIT, THEMES, COLOURS]),
@@ -846,13 +851,14 @@ const TUTORIAL: [(&str, &str, &str, &[Demo]); 12] = [
 fn demos_for(page: i32, step: i32) -> &'static [Demo] {
     match page {
         0 => &[WELCOME],
-        2 => &[SNAP, RESIZE, LAYOUTS],
-        8 => &[PORTAL, ORDER],
+        2 => &[SNAP, SEVERAL, RESIZE, LAYOUTS],
+        8 => &[PORTAL, SEARCH, ORDER],
         9 => &[HIDE],
-        10 => &[ROLLUP, DOCK, DROPDOWN],
+        10 => &[ROLLUP, OPENING, DOCK, DROPDOWN],
         11 => &[TABS, TAB_STYLES],
         16 => &[TAB_STYLES, TITLEBAR],
-        17 => &[SORT],
+        14 => &[SEARCH, SEVERAL, NAMES, OPENING, PREVIEWS], // new in this version; ui/settings.slint has the words
+        17 => &[SORT, NAMES],
         PAGE_TUTORIAL => TUTORIAL.get(step.max(0) as usize).map(|t| t.3).unwrap_or_default(),
         _ => &[],
     }
@@ -2325,6 +2331,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notes_show_what_is_new() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for part in include_str!("../../CHANGELOG.md").split("\n## ").skip(1) {
+            let version = part.lines().next().unwrap_or_default().trim();
+            let pictures: Vec<&str> = part.split("<img src=\"").skip(1).filter_map(|p| p.split('"').next()).collect();
+            for p in &pictures {
+                assert!(p.starts_with("http") || root.join(p).is_file(), "{version}: {p} is not there");
+            }
+            // (See Release notes in CONTRIBUTING.md; the rule began with 0.5.0.)
+            let n: Vec<u32> = version.split('.').filter_map(|n| n.parse().ok()).collect();
+            if n >= vec![0, 5, 0] && n.get(2) == Some(&0) {
+                assert!(pictures.len() >= 3, "{version} should show what is new");
+            }
+        }
+        // Whatever the notes hold beside plain items stays out of the settings window.
+        assert!(releases().iter().all(|r| r.items.iter().all(|i| !i.text.contains("<img"))));
+    }
 
     #[test]
     fn the_window_opens_inside_the_screen() {

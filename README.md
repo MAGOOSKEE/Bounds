@@ -74,6 +74,22 @@
     <td align="center"><sub><b>Previews and order</b>: by name, newest first, by type or by size</sub></td>
   </tr>
   <tr>
+    <td><img src="assets/demos/search.gif" alt="Typing a word in a folder link, which then shows the files with it in their name."></td>
+    <td><img src="assets/demos/names.gif" alt="New files with “invoice” or “trip” in their name going into the bounds for them."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Search</b>: Ctrl+F in a folder link, folders inside it too</sub></td>
+    <td align="center"><sub><b>Sort by name</b>: a word in the name decides</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/demos/several.gif" alt="Two bounds caught with a box and moved together."></td>
+    <td><img src="assets/demos/opening.gif" alt="A rolled-up bound opening when pointed at, after a pause and on a click."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Several at once</b>: draw a box, drag one, all move</sub></td>
+    <td align="center"><sub><b>Opens your way</b>: at once, after a pause or on a click</sub></td>
+  </tr>
+  <tr>
     <td><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide everything on it and to bring it back."></td>
     <td><img src="assets/demos/layouts.gif" alt="Bounds moved about, and put back where they were by restoring a saved layout."></td>
   </tr>
@@ -269,7 +285,8 @@ cargo test --release
 python scripts\record_demos.py target\release\bounds.exe   # film the demonstration GIFs again (in a virtual machine: it uses the mouse and the desktop)
 ```
 
-To release, add the version's notes to [CHANGELOG.md](CHANGELOG.md) and push a tag such as `v0.2.0`: the `release`
+To release, add the version's notes to [CHANGELOG.md](CHANGELOG.md), with recordings of what is new
+([how](CONTRIBUTING.md#release-notes)), and push a tag such as `v0.2.0`: the `release`
 workflow tests, builds the programs and the setup programs for x64, ARM64 and 32-bit Windows, and publishes them with those
 notes. Started by hand, it builds the same files without publishing them.
 

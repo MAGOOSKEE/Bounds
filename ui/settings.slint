@@ -749,6 +749,24 @@ export component SettingsWindow inherits Window {
 
                 // What's new
                 if root.page == 14: Sheet {
+                    Showcase {
+                        frame: root.demo-frame;
+                        shown-w: root.demo-w;
+                        aspect: root.demo-aspect;
+                        names: root.demo-names;
+                        current: root.demo-current;
+                        pick(i) => { root.demo-picked = i; }
+                        // One of these for each recording that src/bin/settings.rs shows on this page.
+                        Tips {
+                            tips: [[
+                                { lead: "Search in a folder link", rest: "Click in the bound, press Ctrl+F and type part of a name. The folders inside are searched too." },
+                                { lead: "Move several at once", rest: "Draw a box round a few bounds on the desktop, then drag one of them: they all move." },
+                                { lead: "Sort by name", rest: "New files can go into a bound by a word in their name, such as “invoice”. The rules are under Features, Sorting." },
+                                { lead: "Open them your way", rest: "A rolled-up bound opens as soon as you point at it, after a short pause, or on a click. Choose under Features, Rollup." },
+                                { lead: "Previews", rest: "Pictures, films and PDFs show a small preview, and a folder link can sort them by date, type or size." },
+                            ][max(0, root.demo-current)]];
+                        }
+                    }
                     for rel in root.releases: Group {
                         title: "Bounds " + rel.version;
                         note: rel.version == root.version ? "The one you have" : "";

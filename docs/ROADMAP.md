@@ -62,6 +62,8 @@ Done:
   own, the nearest first, up to 100 finds. Esc or a click elsewhere ends it, so no bound stays half empty.
 - Several bounds move together: a box drawn round two or more picks them, dragging one takes the others along. They keep
   their places to each other and stay on the screens.
+- The notes of a release show what is new, with recordings and pictures: in the changelog, on GitHub and at the top of the
+  What's new page. How they are made is in [CONTRIBUTING](../CONTRIBUTING.md#release-notes), and a test looks after it.
 
 Later:
 - Other languages, when there is someone who needs one and can proofread it.

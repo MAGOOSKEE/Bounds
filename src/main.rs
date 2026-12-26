@@ -313,8 +313,12 @@ fn shown_on_desktop(parsed: &str, dirs: &[PathBuf]) -> bool {
     path.parent().is_some_and(|p| dirs.iter().any(|d| d == p))
 }
 
-/// Desktop icon size in pixels (Explorer's view setting; medium = 48).
+/// Desktop icon size in pixels (medium = 48): what Explorer shows, or else its saved setting, which it
+/// writes only now and then.
 fn desktop_icon_px() -> i32 {
+    if let Some(px) = native::icon_size() {
+        return px;
+    }
     let key = w!("Software\\Microsoft\\Windows\\Shell\\Bags\\1\\Desktop");
     let (mut data, mut size) = (0u32, 4u32);
     let r = unsafe { SHRegGetValueW(HKEY_CURRENT_USER, key, w!("IconSize"), SRRF_RT_REG_DWORD as i32, None, Some(&mut data as *mut u32 as *mut c_void), Some(&mut size)) };

@@ -623,6 +623,8 @@ def make_files(root):
         "Music": ["Album one.mp3", "Album two.mp3", "Podcast.mp3"],
         "Videos": ["Holiday.mp4", "Concert.mp4"],
         "Work": ["Invoice.pdf", "Ideas.txt", "Plan.docx", "Data.csv"],
+        "Work/Invoices": ["Invoice January.pdf", "Invoice February.pdf", "Invoice March.pdf"],
+        "Inbox": ["Invoice April.pdf", "Invoice May.pdf", "Trip tickets.pdf", "Trip packing list.txt"],
     }
     for folder, names in tree.items():
         p = os.path.join(root, *folder.split("/"))
@@ -639,7 +641,9 @@ def make_files(root):
 
 def cells(cols, rows):
     """The size (in scene units) of a bound that shows so many whole columns and rows of icons."""
-    return round((cols * 75 + 24) / K), round((30 + rows * 91) / K)
+    sp = user32.SendMessageW(listview(), 0x1033, 0, 0)  # LVM_GETITEMSPACING
+    cw, ch = (sp & 0xFFFF) or 75, (sp >> 16) or 91
+    return math.ceil((cols * cw + 24) / K), math.ceil((40 + rows * ch) / K)
 
 
 def bound(i, title, x, y, w, h, folder, theme="dark", **extra):
@@ -726,6 +730,19 @@ class Real(Demo):
             self.button(False)
             time.sleep(0.05 if double and not k else 0)
         self.hold(hold_after)
+
+    def keys(self, *codes):
+        """Press keys together (virtual key codes)."""
+        for c in codes:
+            user32.keybd_event(c, 0, 0, 0)
+        time.sleep(0.03)
+        for c in reversed(codes):
+            user32.keybd_event(c, 0, 2, 0)
+
+    def write(self, text, pause=0.13):
+        for ch in text:
+            self.keys(user32.VkKeyScanW(ord(ch)) & 0xFF)
+            self.hold(pause)
 
     def drag(self, a, b, secs):
         self.glide(*a, 0.7)
@@ -996,6 +1013,89 @@ def scene_sort(exe):
         d.put(n)
         d.hold(2.1)
     d.hold(1.2)
+    return d
+
+
+def scene_names(exe):
+    """New files on the desktop go into the bound chosen for a word in their name."""
+    w, h = cells(3, 1)
+    ini = "".join(f"[bound {i}]\ntitle={title}\nx={x}\ny=150\nw={w}\nh={h}\ntheme={theme}\n" for i, title, x, theme in ((1, "Invoices", 325, "midnight"), (2, "Trip", 640, "sunset")))
+    d = Real(exe, "names", ini, settings='sort_rules="invoice:1,"trip:2\n', at="corner")
+    d.start()
+    d.move(*d.p(250, 480))
+    d.hold(0.9)
+    for n in ("Inbox\\Invoice April.pdf", "Inbox\\Trip tickets.pdf", "Photos\\Beach.jpg", "Inbox\\Invoice May.pdf", "Inbox\\Trip packing list.txt"):
+        d.put(n)
+        d.hold(1.9)
+    d.hold(1.2)
+    return d
+
+
+def scene_search(exe):
+    """Ctrl+F in a folder link: what has the word in its name, from the folders inside as well."""
+    d = Real(exe, "search", bound(1, "Work", 230, 140, *cells(5, 2), "Work", theme="glass"))
+    d.start()
+    l, t, r, b = window_rect(d.panels()[0])
+    spot = (r - 50, b - 45)  # (nothing there: two rows of five, and eight items)
+    d.hold(0.7)
+    d.glide(*spot, 0.7)
+    d.click(*spot, hold_after=0.3)
+    d.label = "Ctrl + F"
+    d.keys(0x11, ord("F"))
+    d.hold(0.8)
+    d.write("invoice")
+    d.label = None
+    d.hold(2.2)
+    d.label = "Esc"
+    d.keys(0x1B)
+    d.hold(1.0)
+    d.label = None
+    d.hold(0.5)
+    return d
+
+
+def scene_several(exe):
+    """A box round two bounds, and both move when one is dragged. The third stays."""
+    size = cells(3, 1)
+    d = Real(exe, "several", bound(1, "School", 70, 90, *size, "School", theme="forest") + bound(2, "Home", 70, 290, *size, "Home", theme="forest")
+             + bound(3, "Music", 610, 290, *size, "Music", theme="midnight"))
+    d.start()
+    h = d.panel_at(*d.p(200, 150))
+    l, t, r, b = window_rect(h)
+    d.hold(0.6)
+    d.drag(d.p(35, 50), d.p(410, 480), 1.3)
+    d.hold(0.8)
+    grab_pt = (r - 60, t + int(d.s(14)))
+    d.drag(grab_pt, (grab_pt[0] + int(222 * K), grab_pt[1] + 3), 1.3)
+    d.hold(0.9)
+    d.drag((grab_pt[0] + int(222 * K), grab_pt[1] + 3), grab_pt, 1.2)
+    d.hold(0.3)
+    away = d.p(740, 160)
+    d.glide(*away, 0.6)
+    d.click(*away, hold_after=0.9)
+    return d
+
+
+def scene_opening(exe):
+    """The three ways a rolled-up bound can open."""
+    d = Demo(exe, "opening", bound(1, "Apps", 180, 130, *cells(6, 2), "Apps", theme="midnight", rolled=1))
+    d.start()
+    h = d.panels()[0]
+    l, t, r, _ = window_rect(h)
+    title = ((l + r) // 2 + 70, t + int(d.s(14)))
+    out = (r + 60, t + 190)
+    d.glide(*out, 0.3)
+    for n, label in ((0, "Opens when pointed at"), (1, "Opens after a pause"), (2, "Opens on a click")):
+        d.set_setting("open_on", n)
+        d.label = label
+        d.hold(0.7)
+        d.glide(*title, 0.7)
+        if n == 2:
+            d.hold(0.7)
+            d.click(*title)
+        d.hold(1.5 if n == 1 else 0.9)
+        d.glide(*out, 0.6)
+        d.hold(0.7)
     return d
 
 
@@ -1496,7 +1596,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
-          "widgets": scene_widgets, "order": scene_order,
+          "widgets": scene_widgets, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,
