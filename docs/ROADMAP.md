@@ -46,6 +46,9 @@ Done:
   Explorer window that showed Bounds' data folder set off an endless round: saving where the icons are was a change, after
   which everything was read and saved again. Tried with files changing, the Recycle Bin, a drive that goes and comes back,
   a computer that is not there, Explorer restarting, search, renaming, tabs and dragging.
+- A file in a bound that gets another name outside of Bounds stays in its place (`src/renames.rs`): it is known by the
+  number Windows gives it. Tried with one and with forty at once, files that take each other's names, folders, and programs
+  that save by renaming. An icon that has no place of its own any more goes to a free one instead of the top left corner.
 
 ## The version after that
 Asked for:
@@ -54,9 +57,8 @@ Asked for:
 - A size for the icons of each bound. The hard part is display scaling.
 
 Found on the way:
-- A file in a bound that is renamed in an Explorer window drops out of the bound, and its icon goes to the top left corner,
-  even if another one is there. (Programs that save by renaming have to be told apart from that: the old name is back a
-  moment later.)
+- A new file can get the spot on the desktop that an icon in a bound had before. When Bounds quits, the two lie on top of
+  each other.
 
 Perhaps:
 - A double-click on a `.bwidget` or `.btheme` file adds it.

@@ -14,6 +14,7 @@ pub mod notice;
 pub mod order;
 pub mod pack;
 pub mod reel;
+pub mod renames;
 pub mod scale;
 pub mod script;
 pub mod seek;

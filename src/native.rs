@@ -308,12 +308,13 @@ fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
 
 /// Make the desktop match the bounds, icon by icon: `Some(spot)` puts an icon at that spot (Explorer
 /// then draws it inside its bound), `None` takes it off-screen; icons not named are loose and are
-/// brought back if they were off-screen.
-pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
+/// brought back if they were off-screen. With a list of the names that are `known`, others stay where
+/// they are off-screen, and it returns whether there are any.
+pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>, known: Option<&HashSet<String>>) -> bool {
     if test_copy() {
-        return;
+        return false;
     }
-    let Some(lv) = listview() else { return };
+    let Some(lv) = listview() else { return false };
     let (mut saved, mut flags) = load_saved();
     if !assign.is_empty() {
         if let Some(f) = folder_flags() {
@@ -349,7 +350,10 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
             send(lv, WM_SETREDRAW, 0, 0);
         }
     };
-    for (i, (name, pos)) in list().into_iter().enumerate() {
+    let all = list();
+    let mut on_view: Vec<(i32, i32)> = all.iter().filter(|(n, p)| !is_off(p) && !assign.contains_key(n)).map(|(_, p)| (p.x, p.y)).collect();
+    let mut unknown = false;
+    for (i, (name, pos)) in all.into_iter().enumerate() {
         let off = is_off(&pos);
         match assign.get(&name) {
             Some(Some((x, y))) => {
@@ -376,8 +380,15 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
                 }
             }
             None => {
-                if off {
-                    let (x, y) = saved.remove(&name).unwrap_or((24, 24));
+                if off && known.is_some_and(|k| !k.contains(&name)) {
+                    unknown = true;
+                } else if off {
+                    let (x, y) = saved.remove(&name).unwrap_or_else(|| {
+                        // (The places kept for icons that are in a bound are not free either.)
+                        let taken: Vec<_> = on_view.iter().chain(saved.values()).copied().collect();
+                        free_place(lv, &taken)
+                    });
+                    on_view.push((x, y));
                     freeze(lv);
                     set_pos(lv, i, x, y);
                 } else {
@@ -410,6 +421,43 @@ pub fn arrange(assign: &HashMap<String, Option<(i32, i32)>>) {
         }
     }
     write_saved(&saved, flags);
+    unknown
+}
+
+/// Icons have other names (the old one and the new one of each): their places on the desktop stay theirs.
+pub fn renamed(names: &[(String, String)]) {
+    if names.is_empty() || test_copy() {
+        return;
+    }
+    let (mut saved, flags) = load_saved();
+    // (All are taken out first: they can have taken each other's names.)
+    let places: Vec<_> = names.iter().filter_map(|(old, new)| Some((new.clone(), saved.remove(old)?))).collect();
+    saved.extend(places);
+    write_saved(&saved, flags);
+}
+
+/// Where to put an icon whose place is not known: on the main screen, where no other icon is.
+fn free_place(lv: HWND, taken: &[(i32, i32)]) -> (i32, i32) {
+    remember_grid();
+    let cell = spacing();
+    let mut area = RECT::default();
+    let mut corner = POINT::default();
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut RECT as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        // (Icons count from the top left of all screens together, the area from that of the main one.)
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(lv, &mut corner);
+    }
+    let grid = GRID_ORIGIN.lock().ok().and_then(|g| *g).unwrap_or((24, 24));
+    free_cell(taken, grid, cell, (area.left + corner.x, area.top + corner.y, area.right + corner.x, area.bottom + corner.y))
+}
+
+/// The first cell of the grid that is free, from the top left down and then to the right. All taken: the first one.
+fn free_cell(taken: &[(i32, i32)], grid: (i32, i32), (cx, cy): (i32, i32), (l, t, r, b): (i32, i32, i32, i32)) -> (i32, i32) {
+    let (cx, cy) = (cx.max(1), cy.max(1));
+    let (x0, y0) = (l + (grid.0 - l).rem_euclid(cx), t + (grid.1 - t).rem_euclid(cy));
+    let (cols, rows) = (((r - x0) / cx).max(1), ((b - y0) / cy).max(1));
+    let free = |x: i32, y: i32| taken.iter().all(|p| (p.0 - x).abs() * 10 >= cx * 9 || (p.1 - y).abs() * 10 >= cy * 9);
+    (0..cols * rows).map(|n| (x0 + n / rows * cx, y0 + n % rows * cy)).find(|(x, y)| free(*x, *y)).unwrap_or((x0, y0))
 }
 
 /// Icons gliding to a new spot instead of jumping: (index in the list, name, from, to, start).
@@ -567,19 +615,19 @@ pub fn restore_all() -> usize {
     let Some(lv) = listview() else { return 0 };
     let (mut saved, flags) = load_saved();
     let mut moved = 0;
-    // Icons that were taken away but have no saved spot (the file was lost): a tidy grid from the top left.
-    let (cx, cy) = spacing();
-    let rows = ((unsafe { GetSystemMetrics(SM_CYSCREEN) } - 120) / cy.max(1)).max(1);
-    let mut lost = 0;
-    for (i, (name, pos)) in list().into_iter().enumerate() {
+    // Icons that were taken away but have no saved spot (the file was lost) go where nothing else is.
+    let all = list();
+    let mut taken: Vec<(i32, i32)> = all.iter().filter_map(|(n, p)| saved.get(n).copied().or((!is_off(p)).then_some((p.x, p.y)))).collect();
+    for (i, (name, pos)) in all.into_iter().enumerate() {
         // Every icon Bounds looked after goes to its spot, even if Explorer has already pulled it
         // back into view (a refresh or rename piles them up in a corner of the desktop).
         if let Some((x, y)) = saved.remove(&name) {
             set_pos(lv, i, x, y);
             moved += 1;
         } else if is_off(&pos) {
-            set_pos(lv, i, 24 + (lost / rows) * cx, 24 + (lost % rows) * cy);
-            lost += 1;
+            let (x, y) = free_place(lv, &taken);
+            set_pos(lv, i, x, y);
+            taken.push((x, y));
             moved += 1;
         }
     }
@@ -782,5 +830,24 @@ pub fn focus_and_repaint() {
     let Some(lv) = listview() else { return };
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(lv), None, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_without_a_place_gets_a_free_one() {
+        // A grid of 75 x 98 that starts at 13, 2, on a screen with room for 3 rows.
+        let place = |taken: &[(i32, i32)]| free_cell(taken, (13, 2), (75, 98), (0, 0, 400, 300));
+        assert_eq!(place(&[]), (13, 2));
+        assert_eq!(place(&[(13, 2)]), (13, 100));
+        // One that lies a little off the grid takes up its cell too.
+        assert_eq!(place(&[(20, 5), (13, 100), (10, 190)]), (88, 2));
+        let all: Vec<_> = (0..5).flat_map(|c| (0..3).map(move |r| (13 + c * 75, 2 + r * 98))).collect();
+        assert_eq!(place(&all), (13, 2));
+        // With a screen to the left of the main one, and higher.
+        assert_eq!(free_cell(&[(13, 2)], (13, 2), (75, 98), (1920, 200, 3840, 1200)), (1963, 296));
     }
 }

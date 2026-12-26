@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar};
 use std::time::{Duration, Instant};
 
 use super::*;
+use bounds_core::renames::{self, Files, Here};
 
 /// A place has been read.
 pub(crate) const WM_READ: u32 = WM_APP + 71;
@@ -138,6 +139,8 @@ pub(crate) struct Item {
     /// When it was last changed (a number that grows with time) and how large it is; 0 for what is no file.
     pub(crate) changed: u64,
     pub(crate) size: u64,
+    /// The file's number, for what is on the desktop: it stays the same under another name.
+    pub(crate) id: Option<renames::Id>,
 }
 
 // (An item list is plain memory, and Windows' memory for these can be given back by any thread.)
@@ -185,7 +188,7 @@ pub(crate) fn make_item(abs: *mut ITEMIDLIST, parse: String, px: i32, (changed, 
     }
     let name = sfi.szDisplayName; // copied out: the structure is packed on 32-bit Windows
     let n = name.iter().position(|&c| c == 0).unwrap_or(0);
-    Item { name: String::from_utf16_lossy(&name[..n]), icon: icon_of(abs, &parse, changed, size, px), parse, pidl: abs, folder: sfi.dwAttributes & 0x2000_0000 != 0, changed, size }
+    Item { name: String::from_utf16_lossy(&name[..n]), icon: icon_of(abs, &parse, changed, size, px), parse, pidl: abs, folder: sfi.dwAttributes & 0x2000_0000 != 0, changed, size, id: None }
 }
 
 /// What is in a folder (None: the desktop) and wanted by its full name. None: it cannot be read.
@@ -252,7 +255,13 @@ fn read(place: &Place, px: i32) -> Option<(Vec<Item>, Vec<Id>)> {
     match place {
         None => {
             let dirs = desktop_dirs();
-            let items = children(None, px, |p| shown_on_desktop(p, &dirs))?;
+            let mut items = children(None, px, |p| shown_on_desktop(p, &dirs))?;
+            for dir in &dirs {
+                let ids = numbers_in(dir);
+                for i in items.iter_mut().filter(|i| std::path::Path::new(&i.parse).parent() == Some(dir)) {
+                    i.id = i.parse.rsplit('\\').next().and_then(|n| ids.get(&n.to_lowercase()).copied());
+                }
+            }
             // The top of everything (the Recycle Bin and the like are there), and the two folders that make the desktop.
             let top = unsafe { SHGetKnownFolderIDList(&FOLDERID_Desktop, 0, None) }.ok();
             Some((items, top.into_iter().chain(dirs.iter().filter_map(|d| parse_path(&d.to_string_lossy()))).map(Id).collect()))
@@ -262,6 +271,38 @@ fn read(place: &Place, px: i32) -> Option<(Vec<Item>, Vec<Id>)> {
             Some((children(Some(&id), px, |_| true)?, vec![id]))
         }
     }
+}
+
+/// The number of every file and folder in a folder, by its name in lower case. (All in one go: no file is opened for it.)
+/// Only where a number is not given out again, as on every disk that Windows itself can be on.
+fn numbers_in(dir: &std::path::Path) -> HashMap<String, renames::Id> {
+    use windows::Win32::Storage::FileSystem::*;
+    const FILE_SUPPORTS_OPEN_BY_FILE_ID: u32 = 0x0100_0000;
+    let mut all = HashMap::new();
+    let path = wide(&dir.to_string_lossy());
+    unsafe {
+        let Ok(folder) = CreateFileW(PCWSTR(path.as_ptr()), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return all };
+        let mut can = 0u32;
+        let lasting = GetVolumeInformationByHandleW(folder, None, None, None, Some(&mut can), None).is_ok() && can & FILE_SUPPORTS_OPEN_BY_FILE_ID != 0;
+        let mut part = vec![0u64; if lasting { 8 * 1024 } else { 0 }];
+        while lasting && GetFileInformationByHandleEx(folder, FileIdBothDirectoryInfo, part.as_mut_ptr() as *mut c_void, (part.len() * 8) as u32).is_ok() {
+            let mut at = part.as_ptr() as *const u8;
+            loop {
+                let f = &*(at as *const FILE_ID_BOTH_DIR_INFO);
+                let name = std::slice::from_raw_parts(std::ptr::addr_of!((*(at as *const FILE_ID_BOTH_DIR_INFO)).FileName) as *const u16, f.FileNameLength as usize / 2);
+                // (Some disks say -1 for a number that is too long for this.)
+                if f.FileId != 0 && f.FileId != -1 {
+                    all.insert(String::from_utf16_lossy(name).to_lowercase(), f.FileId as u64);
+                }
+                if f.NextEntryOffset == 0 {
+                    break;
+                }
+                at = at.add(f.NextEntryOffset as usize);
+            }
+        }
+        let _ = CloseHandle(folder);
+    }
+    all
 }
 
 struct Busy {
@@ -291,7 +332,11 @@ struct Watched {
     explorer: isize,
 }
 
-thread_local! { static READER: RefCell<Reader> = RefCell::new(Reader::default()); }
+thread_local! {
+    static READER: RefCell<Reader> = RefCell::new(Reader::default());
+    /// Which file is which, whatever its name.
+    static FILES: RefCell<Files> = RefCell::new(Files::default());
+}
 
 fn icon_size(a: &App) -> i32 {
     a.icon_px * a.max_dpi / 96
@@ -520,14 +565,14 @@ pub(crate) fn nothing(a: &App, folder: &std::path::Path) -> &'static str {
 fn show(redraw: bool) {
     // While the desktop is being read, what is not on the list may just be new.
     let sure = READER.with(|r| !r.borrow().busy.contains_key(&None));
-    let Some((hwnds, (sorted, waiting))) = app(|a| {
+    let Some((hwnds, sure, news, (sorted, waiting))) = app(|a| {
         let sure = sure && a.desk_read && !a.desk.is_empty();
+        let mut news = renames::News::default();
         if sure {
-            // Forget what no longer exists on the desktop.
-            let desk: HashSet<String> = a.desk.iter().map(|i| i.parse.to_lowercase()).collect();
-            for d in a.data.iter_mut().filter(|d| d.portal.is_empty()) {
-                d.items.retain(|p| desk.contains(&p.to_lowercase()));
-            }
+            // Follow what has another name now, and forget what no longer exists on the desktop.
+            let here: Vec<Here> = a.desk.iter().map(|i| Here { path: &i.parse, name: &i.name, id: i.id }).collect();
+            let mut bounds: Vec<&mut Vec<String>> = a.data.iter_mut().filter(|d| d.portal.is_empty()).map(|d| &mut d.items).collect();
+            news = FILES.with(|f| f.borrow_mut().follow(&here, &mut bounds, now_ms()));
         }
         // New arrivals go into the bound chosen for their kind.
         let sorted = if sure { sorting::sort_new(a) } else { (false, false) };
@@ -537,17 +582,20 @@ fn show(redraw: bool) {
         // Folders that no bound shows any more. (Those on the way back up stay: they show at once then.)
         let keep: HashSet<PathBuf> = a.data.iter().map(|d| PathBuf::from(&d.portal)).chain(a.wins.iter().flat_map(|w| w.nav.iter().cloned())).collect();
         a.read.retain(|p, _| keep.contains(p));
-        (a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), sorted)
+        (a.wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), sure, news, sorted)
     }) else {
         return;
     };
-    if sorted {
+    if sorted || news.changed {
         save_all();
     }
     if waiting {
         changed(None, 500);
+    } else if news.again {
+        changed(None, renames::GONE_MS);
     }
-    native_layout(true);
+    native::renamed(&news.names);
+    lay_out(true, sure);
     // Items just moved onto the desktop get placed once Explorer has shown them.
     let todo: Vec<(String, i32, i32, u8)> = PENDING_PLACE.with(|p| p.borrow_mut().drain(..).collect());
     if !todo.is_empty() {
@@ -561,7 +609,7 @@ fn show(redraw: bool) {
         }
     }
     raise_bounds();
-    if redraw || sorted {
+    if redraw || sorted || news.changed {
         for h in hwnds {
             invalidate(h);
         }
@@ -680,7 +728,14 @@ mod tests {
         let again = read(&Some(dir.clone()), 48).unwrap().0;
         let one = again.iter().find(|i| i.parse == items[1].parse).unwrap();
         assert!(one.same(&items[1]) && Arc::ptr_eq(&one.icon, &items[1].icon));
+        // A file has the same number under another name, and a new one with the old name has another.
+        let first = numbers_in(&dir);
+        assert_eq!(first.len(), 4); // with "." and ".."
+        std::fs::rename(dir.join("One.txt"), dir.join("Two.txt")).unwrap();
+        std::fs::write(dir.join("One.txt"), "1").unwrap();
+        let then = numbers_in(&dir);
+        assert!(then["two.txt"] == first["one.txt"] && then["one.txt"] != first["one.txt"] && then["inside"] == first["inside"]);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(read(&Some(dir), 48).is_none());
+        assert!(read(&Some(dir.clone()), 48).is_none() && numbers_in(&dir).is_empty());
     }
 }

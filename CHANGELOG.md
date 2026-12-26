@@ -17,6 +17,7 @@ show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 ### Fixed
 - The desktop could stutter and Bounds keep the processor busy for as long as an Explorer window showed its data folder, for example after Open widgets folder.
 - Folders and icons are read in the background, so a slow or distant folder no longer holds up the desktop.
+- A file in a bound keeps its place when it is renamed in Explorer or by another program. It used to drop out of the bound.
 
 ## 0.5.0
 ### On your desktop

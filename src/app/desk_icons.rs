@@ -23,6 +23,12 @@ pub(crate) fn native_assign(a: &App) -> std::collections::HashMap<String, Option
 
 /// Bring Explorer's icons in line with the bounds (only what changed is sent).
 pub(crate) fn native_layout(force: bool) {
+    lay_out(force, false);
+}
+
+/// The same. `sure`: the desktop has just been read, so an icon that is not on the list belongs to no bound. At other
+/// times it may only have another name since a moment ago.
+pub(crate) fn lay_out(force: bool, sure: bool) {
     // (Before the desktop has been read, all of its icons would look as if they were in no bound.)
     if app(|a| a.desk_read) != Some(true) {
         return;
@@ -30,7 +36,10 @@ pub(crate) fn native_layout(force: bool) {
     let assign = app(|a| native_assign(a)).unwrap_or_default();
     let same = LAST_ASSIGN.with(|l| *l.borrow() == assign);
     if !same || force {
-        native::arrange(&assign);
+        let listed = if sure { None } else { app(|a| a.desk.iter().map(|i| i.name.clone()).collect::<HashSet<String>>()) };
+        if native::arrange(&assign, listed.as_ref()) {
+            folders::changed(None, 0);
+        }
         LAST_ASSIGN.with(|l| *l.borrow_mut() = assign);
         start_glide_timer();
     }
