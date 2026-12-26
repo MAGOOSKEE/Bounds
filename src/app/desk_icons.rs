@@ -37,8 +37,29 @@ pub(crate) fn native_layout(force: bool) {
 /// belongs to the old resolution (and the way back to it).
 pub(crate) static DISPLAY_SNAP: Mutex<Option<Vec<BoundData>>> = Mutex::new(None);
 
+pub(crate) fn display_changing() -> bool {
+    DISPLAY_SNAP.lock().map(|s| s.is_some()).unwrap_or(false)
+}
+
+/// The screens or their scaling are not the ones the bounds are placed for.
+pub(crate) fn other_screens() -> bool {
+    let now = layouts::geom_key(&layouts::monitors());
+    CUR_SIG.with(|c| !c.borrow().is_empty() && *c.borrow() != now)
+}
+
+/// Windows has begun to change the screens or their scaling: keep the bounds as they are, and go through them
+/// (`on_display_change`) when it has finished.
+pub(crate) fn display_change_begins() {
+    if let Ok(mut s) = DISPLAY_SNAP.lock() {
+        if s.is_none() {
+            *s = app(|a| a.data.clone());
+        }
+    }
+    unsafe { SetTimer(Some(CTL.with(|c| c.get())), T_DISPLAY, 1500, None) };
+}
+
 pub(crate) fn save_all() {
-    if DISPLAY_SNAP.lock().map(|s| s.is_some()).unwrap_or(false) || SAVE_PAUSED.load(Ordering::Relaxed) {
+    if display_changing() || SAVE_PAUSED.load(Ordering::Relaxed) {
         return;
     }
     let cell = cell96();

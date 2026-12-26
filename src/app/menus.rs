@@ -513,7 +513,8 @@ pub(crate) fn portal_to_desktop(files: Vec<(String, String)>, screen: POINT) {
     let copy = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
     let verb = if copy { "Copy" } else { "Move" };
     let what = if files.len() == 1 { format!("“{}”", files[0].1) } else { format!("these {} items", files.len()) };
-    let note = if copy { "A copy will be placed on your desktop; the original stays in the folder." } else { "They will be moved out of the folder and onto your desktop." };
+    let one = files.len() == 1;
+    let note = if copy && one { "A copy will be placed on your desktop; the original stays in the folder." } else if copy { "Copies will be placed on your desktop; the originals stay in the folder." } else if one { "It will be moved out of the folder and onto your desktop." } else { "They will be moved out of the folder and onto your desktop." };
     let text = format!("{verb} {what} to the desktop?\n\n{note}");
     if message_box(&text, &format!("{verb} to desktop"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return;

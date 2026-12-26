@@ -2174,6 +2174,7 @@ fn main() {
         }
 
         notes::save_open_notes();
+        search::end_all();
         // Shutdown: save, then give every icon back before anything else can fail.
         save_all();
         native::restore_all();
@@ -2187,6 +2188,9 @@ fn main() {
         let _ = UnregisterHotKey(Some(ctl), keys::HK_GO);
         let _ = Shell_NotifyIconW(NIM_DELETE, &tray_data(ctl));
         OleUninitialize();
+        // Everything is saved and put back. End here: when `main` returns, what the thread still holds is let go in no
+        // set order, and a window that goes then asks for something that is gone already.
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
 }
 

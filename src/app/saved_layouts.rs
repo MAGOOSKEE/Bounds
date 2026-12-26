@@ -9,6 +9,8 @@ pub(crate) const WM_LAYOUT_RESTORE: u32 = WM_APP + 21;
 pub(crate) const T_AUTOSAVE: usize = 6;
 pub(crate) const T_AUTOSAVE_FIRST: usize = 7;
 pub(crate) const T_DISPLAY: usize = 8;
+/// How often a change of the screens has waited for Explorer.
+pub(crate) static DISPLAY_WAITS: AtomicU32 = AtomicU32::new(0);
 pub(crate) const DAY_SECS: u64 = 86_400;
 
 thread_local! { pub(crate) static CUR_SIG: RefCell<String> = const { RefCell::new(String::new()) }; }
@@ -342,6 +344,7 @@ pub(crate) fn adapt_to_icon_cell(data: &mut [BoundData], mons: &[layouts::Mon]) 
 fn layout_for_raw(mons: &[layouts::Mon], from: &[layouts::Mon], mut current: Vec<BoundData>) -> (Vec<BoundData>, &'static str) {
     let uniform = RES_UNIFORM.load(Ordering::Relaxed);
     let deco = deco_of();
+    layouts::at_own_scale(&mut current, from);
     // (A layout that was only ever worked out from another set-up stays marked so until the person changes it.)
     let done = |d: Vec<BoundData>, derived: bool, how| {
         DERIVED_BASE.with(|b| *b.borrow_mut() = derived.then(|| layout_fingerprint(&d)));
@@ -395,7 +398,8 @@ pub(crate) fn on_display_change_inner() {
     let old_key = CUR_SIG.with(|c| c.borrow().clone());
     let old_mons = PREV_MONS.with(|p| p.borrow().clone());
     // The bounds as the person left them, before Windows touched anything.
-    if let Some(before) = snap {
+    if let Some(mut before) = snap {
+        layouts::at_own_scale(&mut before, &old_mons);
         app(|a| a.data = before.clone());
         if key != old_key && !old_mons.is_empty() {
             // Keep the layout of the old set-up exactly, so coming back puts every bound back where it was.
@@ -408,6 +412,11 @@ pub(crate) fn on_display_change_inner() {
     if changed {
         CUR_SIG.with(|c| *c.borrow_mut() = key.clone());
         PREV_MONS.with(|p| *p.borrow_mut() = mons.clone());
+    }
+    // (`layout_for` goes by the new cell: it is not a change of the icon size to follow later. On the same screens it
+    // is one, and `guard_tick` sees to it.)
+    if changed && note_spacing().is_none() {
+        LAST_ND.store(native::dpi_fresh(), Ordering::Relaxed);
     }
     refresh_display_metrics();
     if !changed {

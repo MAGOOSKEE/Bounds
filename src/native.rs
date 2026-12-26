@@ -212,6 +212,12 @@ pub fn spacing_fresh() -> (i32, i32) {
     spacing()
 }
 
+/// The scaling the desktop's icons are laid out at right now.
+pub fn dpi_fresh() -> i32 {
+    DPI_AT.store(0, Ordering::Relaxed);
+    dpi()
+}
+
 /// How many of the icons that should be hidden are back on the desktop (Explorer re-laid them
 /// out, e.g. after a refresh or a rename), out of how many there are.
 pub fn hidden_back(boundd: &HashSet<String>) -> (usize, usize) {

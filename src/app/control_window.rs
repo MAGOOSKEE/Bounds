@@ -141,20 +141,25 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             // WM_DPICHANGED / WM_SETTINGCHANGE: display scaling (or Windows' light/dark setting) may have changed.
             apply_menu_look();
             widgets::redraw();
-            unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
+            if other_screens() {
+                display_change_begins();
+            } else {
+                unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
+            }
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
-            if let Ok(mut s) = DISPLAY_SNAP.lock() {
-                if s.is_none() {
-                    *s = app(|a| a.data.clone());
-                }
-            }
-            unsafe { SetTimer(Some(hwnd), T_DISPLAY, 1500, None) };
+            display_change_begins();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_DISPLAY => {
             unsafe { let _ = KillTimer(Some(hwnd), T_DISPLAY); }
+            // Explorer may need a moment longer for its icons, and the bounds are sized in those. (Two seconds at most.)
+            if spacing_lags() && DISPLAY_WAITS.fetch_add(1, Ordering::Relaxed) < 4 {
+                unsafe { SetTimer(Some(hwnd), T_DISPLAY, 500, None) };
+                return LRESULT(0);
+            }
+            DISPLAY_WAITS.store(0, Ordering::Relaxed);
             on_display_change();
             LRESULT(0)
         }
@@ -425,7 +430,10 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_CLOSE => {
-            unsafe { PostQuitMessage(0) };
+            unsafe {
+                let _ = EndMenu(); // (An open menu would keep Bounds from closing until it is gone.)
+                PostQuitMessage(0);
+            }
             LRESULT(0)
         }
         WM_QUERYENDSESSION => LRESULT(1),

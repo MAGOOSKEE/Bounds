@@ -579,6 +579,45 @@ pub(crate) fn cell96() -> (i32, i32) {
     (cx * 96 / nd, cy * 96 / nd)
 }
 
+fn spacing_key() -> u64 {
+    let (cx, cy) = native::spacing_fresh();
+    ((cx as u64) << 32) | cy as u64
+}
+
+/// The scaling is another one, but Explorer has not laid its icons out for it yet: a cell cannot be measured.
+pub(crate) fn spacing_lags() -> bool {
+    let (seen, nd) = (LAST_SPACING.load(Ordering::Relaxed), LAST_ND.load(Ordering::Relaxed));
+    seen != 0 && nd > 0 && native::dpi_fresh() != nd && spacing_key() == seen
+}
+
+/// Take note of the desktop's icon spacing. `Some`: it is another one, and a cell is this many times as wide and as
+/// high as before. (Measured at 96 dpi: a change of the scaling alone gives 1 and 1.)
+pub(crate) fn note_spacing() -> Option<(f32, f32)> {
+    let key = spacing_key();
+    let prev = LAST_SPACING.swap(key, Ordering::Relaxed);
+    if prev == key {
+        return None;
+    }
+    let nd = native::dpi_fresh().max(1);
+    let prev_nd = LAST_ND.swap(nd, Ordering::Relaxed);
+    if prev == 0 {
+        return None;
+    }
+    let at96 = |k: u64, dpi: i32| ((k >> 32) as f32 * 96.0 / dpi as f32, (k & 0xFFFF_FFFF) as f32 * 96.0 / dpi as f32);
+    let ((cx, cy), (old_cx, old_cy)) = (at96(key, nd), at96(prev, if prev_nd > 0 { prev_nd } else { nd }));
+    let (fw, fh) = (cx / old_cx.max(1.0), cy / old_cy.max(1.0));
+    let px = desktop_icon_px();
+    app(|a| {
+        // The saved setting may lag behind; follow the spacing's change if it did not move.
+        if px != a.icon_px {
+            a.icon_px = px;
+        } else if (fh - 1.0).abs() > 0.025 {
+            a.icon_px = ((a.icon_px as f32 * fh).round() as i32).clamp(16, 256);
+        }
+    });
+    Some((fw, fh))
+}
+
 /// A size made of `n` icon cells and a fixed part (padding, title bar) when a cell changes by `f`.
 pub(crate) fn scale_cells(len: i32, fixed: i32, f: f32) -> i32 {
     (fixed as f32 + (len - fixed).max(0) as f32 * f).round() as i32
@@ -938,26 +977,19 @@ pub(crate) fn guard_tick() {
             rescue_offscreen(h);
         }
     }
-    // Icon size: the desktop's icon spacing changes with it.
-    let (cx, cy) = native::spacing_fresh();
-    let key = ((cx as u64) << 32) | cy as u64;
-    let prev = LAST_SPACING.swap(key, Ordering::Relaxed);
-    let nd = native::dpi().max(1);
-    let prev_nd = LAST_ND.swap(nd, Ordering::Relaxed);
-    if prev != 0 && prev != key {
-        let px = desktop_icon_px();
-        let (old_cx, old_cy) = ((prev >> 32) as i32, (prev & 0xFFFF_FFFF) as i32);
-        app(|a| {
-            // The saved setting may lag behind; follow the spacing's change if it did not move.
-            a.icon_px = if px != a.icon_px { px } else { (a.icon_px * cy / old_cy.max(1)).clamp(16, 256) };
-        });
-        // A bound is a number of icon cells: it grows and shrinks with the cell. (Measured at 96 dpi, so a
-        // change of display scale, which the bounds follow on their own, is not counted twice.)
-        let prev_nd = if prev_nd > 0 { prev_nd } else { nd };
-        let fw = (cx as f32 * 96.0 / nd as f32) / (old_cx.max(1) as f32 * 96.0 / prev_nd as f32);
-        let fh = (cy as f32 * 96.0 / nd as f32) / (old_cy.max(1) as f32 * 96.0 / prev_nd as f32);
+    // Icon size: the desktop's icon spacing changes with it. It does so with the scaling too: then the screens are
+    // about to be gone through as a whole, and sizes changed here before that would be changed twice.
+    if display_changing() {
+        return;
+    }
+    if spacing_key() != LAST_SPACING.load(Ordering::Relaxed) && LAST_SPACING.load(Ordering::Relaxed) != 0 && other_screens() {
+        display_change_begins();
+        return;
+    }
+    if let Some((fw, fh)) = note_spacing() {
+        // A bound is a number of icon cells: it grows and shrinks with the cell.
         if (fw - 1.0).abs() > 0.025 || (fh - 1.0).abs() > 0.025 {
-            log(&format!("icon size changed: cell {old_cx}x{old_cy} -> {cx}x{cy}; bounds scale by {fw:.2} x {fh:.2}"));
+            log(&format!("icon size changed: bounds scale by {fw:.2} x {fh:.2}"));
             rescale_windows(fw, fh);
         }
         refresh_display_metrics();

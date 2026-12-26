@@ -47,6 +47,7 @@ them after an update. Keep each item to one plain sentence, and give a long list
 - When Explorer stopped or was restarted, the bounds shrank into the corner of the screen. They now come back where they were within a second or two, and a bound that was lost that way gets its place back.
 - After that, bounds were no longer see-through.
 - On screens with different scaling, a bound takes the right size as you drag it from one to the other, and docks where you drop it.
+- After the display scaling was lowered, bounds could end up far too small.
 - On a second screen with other scaling, the menus and hints of Bounds were too small or too large.
 - Two widgets that show how busy the processor is got in each other's way.
 - The Create menu stayed open when you clicked the taskbar or another window. Esc closes it now, too.

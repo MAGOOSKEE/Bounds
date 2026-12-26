@@ -183,6 +183,20 @@ pub fn mend(bounds: &mut [BoundData], older: impl Iterator<Item = Vec<BoundData>
     n
 }
 
+/// Bounds measured at a scaling that none of these monitors has get the size they have at the scaling of theirs.
+/// Up to 0.4.1 a change of the scaling was saved half-way: the new sizes with the monitors of before. (One that lies
+/// across two monitors may be measured at the scaling of the other: that is not such a case.)
+pub fn at_own_scale(bounds: &mut [BoundData], mons: &[Mon]) {
+    let (ox, oy) = virtual_origin(mons);
+    for d in bounds.iter_mut().filter(|d| d.dpi > 0 && !mons.iter().any(|m| m.dpi as i32 == d.dpi)) {
+        let (cx, cy) = (d.x + ox + d.w / 2, d.y + oy + 20);
+        let on = |m: &&Mon| cx >= m.rect.left && cx < m.rect.right && cy >= m.rect.top && cy < m.rect.bottom;
+        let Some(m) = mons.iter().find(on).or(mons.iter().find(|m| m.primary)).or(mons.first()) else { return };
+        let dpi = m.dpi as i32;
+        (d.w, d.h, d.dpi) = (d.w * dpi / d.dpi, d.h * dpi / d.dpi, dpi);
+    }
+}
+
 /// The text of a bounds file with the monitor set-up it belongs to at the top. `derived`: the layout
 /// was worked out from another set-up's and has not been touched since (a poorer starting point).
 pub fn with_header(mons: &[Mon], bounds: &[BoundData], derived: bool) -> String {
@@ -217,7 +231,9 @@ pub fn config_for(mons: &[Mon]) -> Option<Config> {
 
 fn parse_config(t: &str) -> Config {
     let says = |what: &str| t.lines().take_while(|l| !l.starts_with("[bound ")).any(|l| l.trim() == what);
-    Config { mons: header_mons(t), bounds: model::parse(t), derived: says("derived=1"), shared: says("shared=1") }
+    let (mons, mut bounds) = (header_mons(t), model::parse(t));
+    at_own_scale(&mut bounds, &mons);
+    Config { mons, bounds, derived: says("derived=1"), shared: says("shared=1") }
 }
 
 /// Where the loose desktop icons were for this monitor set-up: Windows shuffles them when monitors
@@ -1193,6 +1209,26 @@ mod fit_tests {
         // A file saved from now on says that this is done.
         let c = parse_config(&with_header(&[mon(1920, 1080)], &now, false));
         assert!(c.shared && !c.derived && c.bounds.len() == 5);
+    }
+
+    #[test]
+    fn a_change_of_scaling_saved_half_way_is_put_right() {
+        let at = |dpi: u32, m: Mon| Mon { dpi, ..m };
+        let sized = |x: i32, w: i32, h: i32, dpi: i32| BoundData { dpi, ..bound(x, 300, w, h, false) };
+        // Six columns at 200%, saved with their size at 100%: read back, they are six columns at 200% again.
+        let text = with_header(&[at(192, mon(2560, 1440))], &[sized(326, 462, 149, 96)], false);
+        let c = parse_config(&text);
+        assert_eq!((c.bounds[0].w, c.bounds[0].h, c.bounds[0].dpi), (924, 298, 192));
+        // Carried over to 100%, that is halved once and not twice.
+        let (from, to) = ([at(192, mon(2560, 1440))], [mon(2560, 1440)]);
+        let mut b = c.bounds.clone();
+        fit(&mut b, &from, (0, 0), &to, false, &bar34);
+        assert_eq!((b[0].w, b[0].h, b[0].dpi), (462, 149, 96));
+        // Right as they are: at the scaling of their monitor, of the one beside it, or of nobody knows which.
+        let two = [at(192, mon_at("a", 0, 2560, 1440, true)), mon_at("b", 2560, 1920, 1080, false)];
+        let mut b = vec![sized(100, 924, 298, 192), sized(2400, 462, 149, 96), sized(100, 300, 200, 0)];
+        at_own_scale(&mut b, &two);
+        assert_eq!(b.iter().map(|d| (d.w, d.h, d.dpi)).collect::<Vec<_>>(), [(924, 298, 192), (462, 149, 96), (300, 200, 0)]);
     }
 
     #[test]
