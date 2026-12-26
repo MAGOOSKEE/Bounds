@@ -170,6 +170,7 @@ pub(crate) fn pressed(hwnd: HWND, key: VIRTUAL_KEY) -> bool {
             take(hwnd);
             return widgets::turn(hwnd, if key == VK_NEXT { 1 } else { -1 });
         }
+        VK_SPACE => return widgets::press(hwnd),
         VK_BACK if access::go_up(hwnd) => enter(hwnd),
         _ => return false,
     }

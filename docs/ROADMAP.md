@@ -30,7 +30,18 @@ settings window is a separate program that only loads while it is open.
   widget but what it lists and the user allows.
 - Settings window, self-update from GitHub releases, start at sign-in, installer.
 
-## Version 0.5.0, being made
+## Version 0.6.0, being made
+What a script can do goes in the store, where it reaches everyone without a new version (Battery did, right after 0.5.0;
+tried with made-up values only). Here is what needs the program itself.
+
+Done:
+- Now Playing, a widget with the song or video that is playing, its cover, and buttons to go back, pause and go on.
+
+Next:
+- A slideshow of the pictures in a folder.
+- A size for the icons of each bound.
+
+## Version 0.5.0
 Done:
 - The settings window and the welcome window, new from top to bottom, in light and dark, with a search and full keyboard use.
 - The Create menu closes when something else is clicked, and with Esc.
@@ -79,8 +90,6 @@ Ideas from what people ask for in tools like this one, the most wanted first. No
 1. **Find anything on the desktop.** Start typing with a bound chosen and see the matches of all bounds and folder links,
    not only those of one folder link.
 2. **A look inside a file.** Space shows the chosen picture, text or PDF large, and Space again closes it.
-3. **A size for each bound.** Large icons for games, small ones for documents. Today all bounds have the desktop's size.
-4. **Sorting by age.** "Screenshots older than a week", next to the rules for types and names.
-5. **More widgets.** What is playing now, with pause and next; the next appointments from a calendar's private link; a
-   picture or a slideshow of a folder; the battery.
-6. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.
+3. **Sorting by age.** "Screenshots older than a week", next to the rules for types and names.
+4. **Appointments.** A widget with the next ones, from a calendar's private link.
+5. **Closing at your own pace.** How long a rolled-up bound waits before it closes when the pointer leaves it.

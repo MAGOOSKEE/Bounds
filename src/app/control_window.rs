@@ -333,6 +333,10 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             search::arrived();
             LRESULT(0)
         }
+        playing::WM_PLAYING => {
+            playing::changed();
+            LRESULT(0)
+        }
         thumbs::WM_THUMBS => {
             // (Several usually come in together: they are drawn in one go.)
             unsafe { SetTimer(Some(hwnd), thumbs::T_THUMBS, 60, None) };

@@ -21,6 +21,7 @@ pub static CLOCK: &[u8] = icon!("clock");
 pub static CALENDAR: &[u8] = icon!("calendar");
 pub static NOTE: &[u8] = icon!("note");
 pub static SYSTEM: &[u8] = icon!("system");
+pub static MUSIC: &[u8] = icon!("music");
 pub static CUSTOM: &[u8] = icon!("custom");
 pub static ADD: &[u8] = icon!("add");
 pub static SEARCH: &[u8] = icon!("search");

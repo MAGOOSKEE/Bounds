@@ -81,7 +81,11 @@ fn parts(hwnd: HWND) -> Option<Vec<Part>> {
                 role: if note { ROLE_SYSTEM_TEXT } else { ROLE_SYSTEM_STATICTEXT },
                 state: STATE_SYSTEM_READONLY | if shut { STATE_SYSTEM_OFFSCREEN } else { 0 },
                 rect: shown(RECT { top: l.title_h, ..cr }),
-                action: if note { "Edit" } else { "" },
+                action: match d.widget_kind() {
+                    "notes" => "Edit",
+                    "playing" => "Play or pause",
+                    _ => "",
+                },
             });
         }
         for (i, it) in w.items.iter().enumerate() {
@@ -115,6 +119,7 @@ pub(crate) fn act(hwnd: HWND, n: usize) {
             if let Some(id) = note_of(hwnd) {
                 begin_edit(hwnd, EditKind::Note(id));
             }
+            widgets::press(hwnd);
         }
     }
     if !matches!(what, What::Menu) {

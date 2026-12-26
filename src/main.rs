@@ -50,6 +50,8 @@ mod control_window;
 mod widgets;
 #[path = "app/notes.rs"]
 mod notes;
+#[path = "app/playing.rs"]
+mod playing;
 #[path = "app/custom.rs"]
 mod custom;
 #[path = "app/keys.rs"]
