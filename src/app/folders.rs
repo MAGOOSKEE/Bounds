@@ -457,24 +457,26 @@ pub(crate) fn reload_within(ms: u64) {
         return;
     };
     ask(&which, px, false);
-    let until = Instant::now() + Duration::from_millis(if new { ms.max(WAIT_NEW_MS) } else { ms });
+    let ms = if new { ms.max(WAIT_NEW_MS) } else { ms };
+    let begun = Instant::now();
     loop {
         take();
-        // (One that has been at it for long is not waited for: its computer is away.)
-        let now = now_ms();
-        if !READER.with(|r| r.borrow().busy.values().any(|b| now.saturating_sub(b.since) < ms.max(2_000))) {
-            break;
-        }
-        let left = until.saturating_duration_since(Instant::now());
+        let left = READER.with(|r| still_to_wait(r.borrow().busy.iter().map(|(p, b)| (p.is_none(), now_ms().saturating_sub(b.since))), ms, begun.elapsed().as_millis() as u64));
         let Ok(done) = DONE.lock() else { break };
-        if left.is_zero() {
+        if left == 0 {
             break;
         }
         if done.is_empty() {
-            let _ = NEWS.wait_timeout(done, left);
+            let _ = NEWS.wait_timeout(done, Duration::from_millis(left));
         }
     }
     show(true);
+}
+
+/// How much longer to wait for what is being read, given as (is it the desktop, for how long already). For the desktop
+/// that is `ms`, for a folder never long, and not at all for one that has been at it for a while: its computer is away.
+fn still_to_wait(busy: impl Iterator<Item = (bool, u64)>, ms: u64, waited: u64) -> u64 {
+    busy.filter(|(_, since)| *since < 2_000).map(|(desktop, _)| if desktop { ms } else { ms.min(WAIT_NEW_MS) }.saturating_sub(waited)).max().unwrap_or(0)
 }
 
 /// "Refresh": nothing that was kept is trusted.
@@ -572,7 +574,7 @@ fn show(redraw: bool) {
 /// Have Explorer tell of changes in the places that are shown: in them and not in what is inside them, let alone on the
 /// whole PC. (It once was the whole PC, Bounds' own files with it: with an Explorer window open there, saving where the
 /// icons are was itself a change, after which everything was read and saved again, without end.)
-fn watch() {
+pub(crate) fn watch() {
     let ctl = CTL.with(|c| c.get());
     if ctl.is_invalid() {
         return;
@@ -641,5 +643,44 @@ pub(crate) fn told(ctl: HWND, which: usize, wp: WPARAM, lp: LPARAM) {
     }
     if let Some(p) = READER.with(|r| r.borrow().watched.places.get(which).cloned()) {
         changed(p, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_away_holds_nothing_up() {
+        let wait = |busy: &[(bool, u64)], ms, waited| still_to_wait(busy.iter().copied(), ms, waited);
+        assert_eq!(wait(&[], 2_000, 0), 0);
+        // At the start the desktop is waited for, a folder only for a moment.
+        assert_eq!(wait(&[(true, 0), (false, 0)], 2_000, 0), 2_000);
+        assert_eq!(wait(&[(false, 100)], 2_000, 100), 50);
+        assert_eq!(wait(&[(false, 200)], 2_000, 200), 0);
+        // Later, one that has been read for long is not waited for at all.
+        assert_eq!(wait(&[(false, 5_000)], WAIT_MS, 0), 0);
+        assert_eq!(wait(&[(false, 5_000), (true, 10)], WAIT_MS, 10), 70);
+    }
+
+    #[test]
+    fn a_folder_is_read_with_its_icons() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("bounds-folders-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Inside")).unwrap();
+        std::fs::write(dir.join("One.txt"), "1").unwrap();
+        let (mut items, ids) = read(&Some(dir.clone()), 48).unwrap();
+        items.sort_by(|a, b| a.parse.cmp(&b.parse));
+        assert_eq!((items.len(), ids.len()), (2, 1));
+        assert!(items[0].folder && items[0].parse.ends_with("Inside") && items[1].parse.ends_with("One.txt") && items[1].size == 1);
+        assert_eq!(items[1].icon.pixels(48).unwrap().len(), 48 * 48);
+        // Read again, nothing is different, and the icon is the one that is there already.
+        let again = read(&Some(dir.clone()), 48).unwrap().0;
+        let one = again.iter().find(|i| i.parse == items[1].parse).unwrap();
+        assert!(one.same(&items[1]) && Arc::ptr_eq(&one.icon, &items[1].icon));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(read(&Some(dir), 48).is_none());
     }
 }

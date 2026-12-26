@@ -3,7 +3,7 @@
 //! sent anywhere. A thread of its own waits for news, and ends when no bound shows this any more.
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
@@ -17,6 +17,8 @@ use super::*;
 pub(crate) const WM_PLAYING: u32 = WM_APP + 70;
 /// The thread ends when nobody has drawn or looked at this for so long. (A widget says it is there once a minute.)
 const UNUSED_MS: u64 = 150_000;
+/// Between two songs many programs play nothing for a moment. So long the last one stays.
+const BETWEEN: Duration = Duration::from_millis(1_800);
 /// Covers are kept no larger than this.
 const COVER: u32 = 512;
 
@@ -114,6 +116,8 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
     }));
     let mut at: Option<(Session, [i64; 2])> = None;
     let mut next = Ask::Other;
+    // Nothing is playing any more: when to say so.
+    let mut quiet: Option<Instant> = None;
     loop {
         match next {
             Ask::Other => {
@@ -144,10 +148,17 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
             Ask::Look => {}
         }
         if !matches!(next, Ask::Button(_)) {
-            show(at.as_ref().and_then(|(s, _)| read(s)));
+            match at.as_ref().and_then(|(s, _)| read(s)) {
+                None if NOW.lock().is_ok_and(|n| n.is_some()) => quiet = quiet.or(Some(Instant::now() + BETWEEN)),
+                now => {
+                    quiet = None;
+                    show(now);
+                }
+            }
         }
         next = loop {
-            match asked.recv_timeout(Duration::from_secs(60)) {
+            let wait = quiet.map_or(Duration::from_secs(60), |q| q.saturating_duration_since(Instant::now()));
+            match asked.recv_timeout(wait) {
                 Ok(mut n) => {
                     // A song that changes says so several times in a row: look once, when it is through.
                     if n == Ask::Look {
@@ -159,6 +170,10 @@ fn listen(asked: &Receiver<Ask>, me: &Sender<Ask>) -> Option<()> {
                         }
                     }
                     break n;
+                }
+                Err(RecvTimeoutError::Timeout) if quiet.is_some() => {
+                    quiet = None;
+                    show(None);
                 }
                 Err(RecvTimeoutError::Timeout) if !unused() => {}
                 Err(_) => {

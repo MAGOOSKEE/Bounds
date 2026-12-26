@@ -30,7 +30,7 @@ settings window is a separate program that only loads while it is open.
   widget but what it lists and the user allows.
 - Settings window, self-update from GitHub releases, start at sign-in, installer.
 
-## Version 0.5.1, being made
+## Version 0.5.1
 What a script can do goes in the store, where it reaches everyone without a new version (Battery did, right after 0.5.0;
 tried with made-up values only). Here is what needs the program itself.
 
@@ -42,10 +42,24 @@ Done:
 - Photos, the first store widget with pictures: a slideshow of your own. Not live yet; it goes up with the release.
 - A bound, folder link or widget made from the tray menu goes to a free place near the middle of the screen. It used to
   go where the pointer was, half behind the taskbar.
+- The desktop and every linked folder are read on threads of their own, icons included (`src/app/folders.rs`). Before, an
+  Explorer window that showed Bounds' data folder set off an endless round: saving where the icons are was a change, after
+  which everything was read and saved again. Tried with files changing, the Recycle Bin, a drive that goes and comes back,
+  a computer that is not there, Explorer restarting, search, renaming, tabs and dragging.
 
-Next:
-- A size for the icons of each bound.
-- Perhaps: a double-click on a `.bwidget` or `.btheme` file adds it.
+## The version after that
+Asked for:
+- A settings page for custom widgets: the script says what can be set, and the widget's menu opens it.
+- How often the system widgets look again, faster than every two seconds if wanted.
+- A size for the icons of each bound. The hard part is display scaling.
+
+Found on the way:
+- A file in a bound that is renamed in an Explorer window drops out of the bound, and its icon goes to the top left corner,
+  even if another one is there. (Programs that save by renaming have to be told apart from that: the old name is back a
+  moment later.)
+
+Perhaps:
+- A double-click on a `.bwidget` or `.btheme` file adds it.
 
 ## Version 0.5.0
 Done:

@@ -771,6 +771,7 @@ pub(crate) fn watch_icons() {
         let hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(icon_events), pid, thread, WINEVENT_OUTOFCONTEXT);
         ICON_HOOK.with(|h| h.set((thread as isize, hook.0 as isize)));
     }
+    folders::watch(); // (a new Explorer has not been asked for word of changes yet)
 }
 
 /// The names of the icons that should be out of sight.

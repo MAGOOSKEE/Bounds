@@ -4,6 +4,20 @@ Newest first. The settings window shows these notes on its What's new page, and 
 them after an update. Keep each item to one plain sentence, give a long list headings (###), and
 show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 
+## 0.5.1
+### New
+- Now Playing, a widget with the song or video that is playing and its cover. Its buttons go back, pause and go on.
+  <br><img src="assets/demos/playing.gif" width="520" alt="Two Now Playing widgets of different shapes: a click goes to the next song, another pauses it, and both show the new cover.">
+- Widgets can have pictures of their own. Right-click one that uses them and choose Add pictures.
+- Photos, a slideshow of your own pictures in any size, is the first of these in the store.
+  <br><img src="assets/demos/photos.gif" width="520" alt="The Photos widget: a click shows the next picture, and the picture fills the widget as it is made wider and taller.">
+- A widget you made can be shared as one file, pictures and all. Right-click it and choose Save as a file to share. To add one you were given, choose Create Widget in the tray menu, then Add From a File.
+- What you create from the tray menu now appears in a free spot near the middle of the screen.
+- A folder link says so when its folder can’t be reached, and shows it again when it is back.
+### Fixed
+- The desktop could stutter and Bounds keep the processor busy for as long as an Explorer window showed its data folder, for example after Open widgets folder.
+- Folders and icons are read in the background, so a slow or distant folder no longer holds up the desktop.
+
 ## 0.5.0
 ### On your desktop
 - Pictures, films and PDFs show a small preview instead of a plain icon, as they do in Explorer.

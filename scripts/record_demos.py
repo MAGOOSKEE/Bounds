@@ -952,6 +952,59 @@ def write(d, text):
     user32.SendMessageW(edit, WM_KEYDOWN, 0x1B, 0)
 
 
+def scene_playing(exe):
+    """Now Playing in two sizes: the next song, pause and go on. (Have a few songs playing before this scene, with covers.)"""
+    ini = ("[bound 1]\ntitle=Now Playing\nx=80\ny=110\nw=520\nh=290\ntheme=dark\nwidget=playing\n"
+           "[bound 2]\ntitle=Now Playing\nx=670\ny=110\nw=220\nh=330\ntheme=midnight\nbar=3\nwidget=playing\n")
+    d = Demo(exe, "playing", ini)
+    d.start()
+    l, t, r, b = window_rect(d.panel_at(*d.p(300, 250)))
+    # The buttons are under the names, right of the cover.
+    back, pause, on = ((l + int((r - l) * x), t + int((b - t) * 0.69)) for x in (0.449, 0.549, 0.65))
+    d.hold(1.0)
+    d.glide(*on, 0.8)
+    for wait in (1.8, 1.8):
+        d.click(*on, hold_after=wait)
+    d.glide(*pause, 0.4)
+    d.click(*pause, hold_after=1.3)
+    d.click(*pause, hold_after=0.9)
+    d.glide(*back, 0.5)
+    d.click(*back, hold_after=1.3)
+    d.glide(*d.p(630, 480), 0.6)
+    d.hold(0.8)
+    return d
+
+
+def scene_photos(exe):
+    """The widget Photos of the store: a click shows the next picture, and it fills any size."""
+    d = Demo(exe, "photos", "[bound 1]\ntitle=Photos\nx=90\ny=80\nw=430\nh=320\ntheme=dark\nwidget=custom 1 photos\n"
+             "[bound 2]\ntitle=Photos\nx=650\ny=150\nw=230\nh=230\ntheme=dark\nbar=3\nwidget=custom 2 photos\n")
+    widgets = os.path.join(d.data, "Bounds", "widgets")
+    os.makedirs(os.path.join(widgets, "photos"))
+    package = os.path.join(ROOT, "site", "packages", "photos")
+    shutil.copy(os.path.join(package, "widget.lua"), os.path.join(widgets, "photos.lua"))
+    shutil.copy(os.path.join(package, "hills.jpg"), os.path.join(widgets, "photos"))
+    for f in sorted(os.listdir(os.path.join(d.files, "Photos"))):
+        if f.lower().endswith((".jpg", ".png")):
+            shutil.copy(os.path.join(d.files, "Photos", f), os.path.join(widgets, "photos"))
+    d.start()
+    h = d.panel_at(*d.p(300, 250))
+    l, t, r, b = window_rect(h)
+    d.hold(0.8)
+    d.glide((l + r) // 2, (t + b) // 2, 0.8)
+    for _ in range(3):
+        d.click(*d.cursor, hold_after=1.1)
+    d.glide(r - 3, b - 3, 0.6)
+    d.drag_title(h, (r - 3, b - 3), (r + int(d.s(70)), b - int(d.s(60))), 1.2)
+    d.hold(0.7)
+    l, t, r, b = window_rect(h)
+    d.drag_title(h, (r - 3, b - 3), (r - int(d.s(190)), b + int(d.s(100))), 1.4)
+    d.hold(0.7)
+    d.glide(*d.p(600, 490), 0.6)
+    d.hold(0.6)
+    return d
+
+
 def scene_fill(exe):
     """Drag icons from the desktop into a bound."""
     w, h = cells(5, 2)
@@ -1596,7 +1649,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
-          "widgets": scene_widgets, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
+          "widgets": scene_widgets, "playing": scene_playing, "photos": scene_photos, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,

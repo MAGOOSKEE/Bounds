@@ -90,6 +90,14 @@
     <td align="center"><sub><b>Opens your way</b>: at once, after a pause or on a click</sub></td>
   </tr>
   <tr>
+    <td><img src="assets/demos/playing.gif" alt="Two Now Playing widgets with the cover of a song, going to the next one."></td>
+    <td><img src="assets/demos/photos.gif" alt="A widget with a slideshow of pictures, being made wider and taller."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Now Playing</b>: the song or video, with its buttons</sub></td>
+    <td align="center"><sub><b>Photos</b>: your own pictures, from the store</sub></td>
+  </tr>
+  <tr>
     <td><img src="assets/demos/hide.gif" alt="Double-clicking the desktop to hide everything on it and to bring it back."></td>
     <td><img src="assets/demos/layouts.gif" alt="Bounds moved about, and put back where they were by restoring a saved layout."></td>
   </tr>
