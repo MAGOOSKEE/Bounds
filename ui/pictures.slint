@@ -803,6 +803,8 @@ export component ColorField inherits Rectangle {
     private property <float> sat;
     private property <float> val;
     in-out property <bool> pad;
+    // (In a narrow window the name needs the room more than the code does.)
+    private property <length> code-w: root.width < 270px ? 82px : 96px;
     function flip() {
         root.open = !root.open;
         if root.open {
@@ -825,15 +827,15 @@ export component ColorField inherits Rectangle {
     animate height { duration: Look.slow; easing: ease-out; }
     Text { x: 0px; y: 0px; height: 38px; text: root.label; color: Look.text; font-size: 13px; vertical-alignment: center; }
     Field {
-        x: parent.width - 96px;
+        x: parent.width - root.code-w;
         y: 3px;
-        width: 96px;
+        width: root.code-w;
         label: root.label + ", colour code";
         text: root.hex;
         accepted(t) => { root.hex-edited(t); }
     }
     Rectangle {
-        x: parent.width - 96px - 44px;
+        x: parent.width - root.code-w - 44px;
         y: 5px;
         width: 36px;
         height: 28px;

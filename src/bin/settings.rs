@@ -115,7 +115,7 @@ const SLOTS: [(&str, &str); 10] = [
     ("band", "Title bar"),
     ("rule", "Divider line"),
     ("text", "Text"),
-    ("dim", "Dim text and icons"),
+    ("dim", "Dim text"),
     ("sel", "Selection"),
     ("sel_edge", "Selection edge"),
     ("tab", "Tab and hover"),

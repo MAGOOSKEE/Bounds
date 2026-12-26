@@ -1536,7 +1536,7 @@ export component SettingsWindow inherits Window {
                                 VerticalLayout {
                                     spacing: 8px;
                                     Note { text: "Pictures that go round a bound and can stick out of it. Clicks on the parts outside go through to the desktop."; }
-                                    HorizontalLayout { alignment: start; Segment { label: "Decoration"; options: ["None", "Along the top", "All the way round"]; current: root.edit-deco; picked(i) => { root.edit-deco = i; root.theme-edited(); } } }
+                                    HorizontalLayout { alignment: start; Segment { label: "Decoration"; options: ["None", "Top", "All round"]; current: root.edit-deco; picked(i) => { root.edit-deco = i; root.theme-edited(); } } }
                                 }
                                 if root.edit-deco == 2: VerticalLayout {
                                     padding-top: 14px;

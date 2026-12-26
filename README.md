@@ -167,10 +167,11 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 - Draw one anywhere on the desktop, or make one from the icons you have selected.
 - Drag icons in and out, select several, rename in place, and use Explorer's own right-click menu on every item.
 - Resize to any size; bounds snap to whole icon cells and to screen edges and each other.
-- Roll a bound up into its title bar so it opens when you point at it, on the desktop, on the taskbar or at the top of the screen.
+- Roll a bound up into its title bar, on the desktop, on the taskbar or at the top of the screen. It opens when you point at it, after a pause or on a click.
+- Draw a box round several bounds and move them together.
 - Stack bounds as tabs, and lock a bound so it can't be moved or changed by accident.
 - Arrow keys, Enter, F2 and Delete work in a bound, and screen readers such as Narrator can read it.
-- Sort by type: choose a bound for folders, documents, pictures and so on, or for any file ending, and new items on the desktop go straight into it.
+- Sort by type: choose a bound for folders, documents, pictures and so on, or for any file ending, and new items on the desktop go straight into it. Or sort by words in the name, such as “invoice”.
 
 </details>
 
@@ -178,6 +179,7 @@ Windows 10 and 11. Take the `x86_64` setup for most PCs, `arm64` for PCs with an
 <summary><b>Folder links</b></summary>
 
 - Show any folder on the desktop, and explore its folders in place with a clickable path.
+- Search in a folder and the folders inside it with Ctrl+F.
 - Small previews of pictures, films and PDFs, and an order for each folder link: name, newest first, type or size.
 - Drag files out to move them, or delete them to the Recycle Bin.
 

@@ -56,10 +56,8 @@ Done:
   setting for thumbnails and never make OneDrive download a file. (Eleven files in three folder links: under 1 MB more.)
 - A folder link has an order of its own: by name, the newest first, by type or the largest first. The icons of a bound can be
   sorted the same ways, once. Names are in Explorer's order, with "Part 2" before "Part 10".
-
 - The bounds, their names, looks and contents are the same on every set of screens; only their places and sizes belong to
   one. (Up to 0.4.1 each set had bounds of its own. The first time an old set comes back, bounds only it has join the others.)
-
 - A search in every folder link (Ctrl+F, or its title bar menu). The folders inside are looked through on a thread of its
   own, the nearest first, up to 100 finds. Esc or a click elsewhere ends it, so no bound stays half empty.
 - Several bounds move together: a box drawn round two or more picks them, dragging one takes the others along. They keep
