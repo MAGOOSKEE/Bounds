@@ -7,6 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::pack::{self, Package};
 use crate::script::{self, Header};
 use crate::theme::{self, Theme};
 
@@ -50,20 +51,23 @@ impl Link {
         plain.then(|| Link { what, name: name.to_string() })
     }
 
-    /// Where it is on the website.
-    fn path(&self) -> String {
+    /// Where it can be on the website, and how large it may be. A widget is a script, or a file with its pictures in it.
+    fn paths(&self) -> Vec<(String, u64)> {
         match self.what {
-            What::Widget => format!("wiki/files/widgets/{}.lua", self.name),
-            What::Theme => format!("themes/{}.btheme", self.name),
+            What::Widget => [("lua", script::LONGEST), (pack::EXTENSION, pack::LARGEST)].map(|(e, most)| (format!("wiki/files/widgets/{}.{e}", self.name), most)).to_vec(),
+            What::Theme => vec![(format!("themes/{}.btheme", self.name), LARGEST_THEME)],
         }
     }
 
     /// Get what the link names from the website.
-    pub fn fetch(&self) -> Result<String, String> {
-        get(&self.path(), if self.what == What::Widget { script::LONGEST } else { LARGEST_THEME }).map_err(|e| match e.as_str() {
-            MISSING => format!("There is no {} called “{}” on the Bounds website.", if self.what == What::Widget { "widget" } else { "theme" }, self.name),
-            _ => e,
-        })
+    pub fn fetch(&self) -> Result<Vec<u8>, String> {
+        for (path, most) in self.paths() {
+            match get_file(&path, most) {
+                Err(e) if e == MISSING => {}
+                r => return r,
+            }
+        }
+        Err(format!("There is no {} called “{}” on the Bounds website.", if self.what == What::Widget { "widget" } else { "theme" }, self.name))
     }
 }
 
@@ -80,8 +84,17 @@ pub(crate) fn quiet(c: &mut Command) -> &mut Command {
     c.stdin(Stdio::null()).creation_flags(NO_WINDOW)
 }
 
+/// A file from the website as text.
+pub fn as_text(data: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(data).map(|t| t.trim_start_matches('\u{feff}').to_string()).map_err(|_| "This file cannot be read.".into())
+}
+
 /// Get a text file from the website.
 pub(crate) fn get(path: &str, most: u64) -> Result<String, String> {
+    get_file(path, most).and_then(as_text)
+}
+
+fn get_file(path: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut c = Command::new(curl());
     c.args(CAREFUL).args(["--max-filesize", &most.to_string(), "-w", "\n%{http_code}", "--url", &address_of(path)]);
     let o = quiet(&mut c).output().map_err(|e| e.to_string())?;
@@ -93,10 +106,12 @@ pub(crate) fn get(path: &str, most: u64) -> Result<String, String> {
             _ => String::from_utf8_lossy(&o.stderr).trim().to_string(),
         });
     }
-    let text = String::from_utf8(o.stdout).map_err(|_| "This file cannot be read.")?;
-    let (body, code) = text.rsplit_once('\n').ok_or("The website gave no answer.")?;
+    // (After the file comes one more line with the code.)
+    let mut body = o.stdout;
+    let end = body.iter().rposition(|b| *b == b'\n').ok_or("The website gave no answer.")?;
+    let code = String::from_utf8_lossy(&body.split_off(end)).into_owned();
     match code.trim() {
-        "200" if body.len() as u64 <= most => Ok(body.trim_start_matches('\u{feff}').to_string()),
+        "200" if body.len() as u64 <= most => Ok(body),
         "200" => Err(TOO_BIG.into()),
         "404" => Err(MISSING.into()),
         n => Err(format!("The website answered with error {n}.")),
@@ -114,42 +129,51 @@ pub fn curl() -> PathBuf {
 
 // ---------------------------------------------------------------- widgets
 
-/// What the top of a script says, if it is one that can be used.
-pub fn widget_head(text: &str) -> Result<Header, String> {
+/// Whether this is a file with a widget and its pictures in it, not only a script.
+fn is_package(data: &[u8]) -> bool {
+    data.starts_with(b"PK")
+}
+
+/// What the top of a widget's script says, if it is one that can be used.
+pub fn widget_head(data: &[u8]) -> Result<Header, String> {
+    let text = if is_package(data) { Package::read(data.to_vec())?.script()? } else { String::from_utf8_lossy(data).trim_start_matches('\u{feff}').to_string() };
     if text.trim_start().starts_with('<') || !text.contains("draw") {
         return Err("This is not a widget.".into());
     }
-    match Header::parse(text) {
+    match Header::parse(&text) {
         (_, Some(f)) => Err(format!("This version of Bounds cannot read it. Line {}: {}", f.line, f.text)),
         (h, None) => Ok(h),
     }
 }
 
-/// Where a script goes: the file that has exactly this script already, or a name nothing has yet. One that is there
+/// Where a widget goes: the file that has exactly this one already, or a name nothing has yet. One that is there
 /// is never written over: it may have been changed by hand, and what it was allowed is remembered by its name.
-fn place_for(dir: &Path, name: &str, text: &str) -> Option<(String, bool)> {
-    let same = |a: &str| a.trim_start_matches('\u{feff}').lines().eq(text.lines());
+fn place_for(dir: &Path, name: &str, data: &[u8]) -> Option<(String, bool)> {
+    let lines = |d: &[u8]| String::from_utf8_lossy(d).trim_start_matches('\u{feff}').lines().map(|l| l.to_string()).collect::<Vec<_>>();
+    let same = |there: &[u8]| there == data || (!is_package(data) && !is_package(there) && lines(there) == lines(data));
     for i in 1..200 {
         let file = if i == 1 { name.to_string() } else { format!("{name} {i}") };
-        match std::fs::read(dir.join(format!("{file}.lua"))) {
-            Ok(b) if same(&String::from_utf8_lossy(&b)) => return Some((file, false)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some((file, true)),
-            _ => {}
+        if pack::is_free(dir, &file) {
+            return Some((file, true));
+        }
+        // (Only what is in use under that name counts: a file that was unpacked to change it is another one now.)
+        if pack::find(dir, &file).and_then(|(_, p)| std::fs::read(p).ok()).is_some_and(|there| same(&there)) {
+            return Some((file, false));
         }
     }
     None
 }
 
-/// Put a script in the widgets folder. Returns its file name (without `.lua`).
-pub fn save_widget(name: &str, text: &str) -> Result<String, String> {
+/// Put a widget in the widgets folder. Returns the name of its file, without the ending.
+pub fn save_widget(name: &str, data: &[u8]) -> Result<String, String> {
     let dir = script::folder();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (file, new) = place_for(&dir, name, text).ok_or("There are too many widgets of this name.")?;
+    let (file, new) = place_for(&dir, name, data).ok_or("There are too many widgets of this name.")?;
     if new {
         // (An answer can be left from a script of this name that was deleted. It was not about this one.)
         script::Answers::forget(&file).map_err(|e| e.to_string())?;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("{file}.lua"))).map_err(|e| e.to_string())?;
-        f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(format!("{file}.{}", if is_package(data) { pack::EXTENSION } else { "lua" }))).map_err(|e| e.to_string())?;
+        f.write_all(data).map_err(|e| e.to_string())?;
     }
     Ok(file)
 }
@@ -250,8 +274,9 @@ mod tests {
         is("BOUNDS://Widgets/hands/", What::Widget, "hands");
         is("bounds:widgets/hands", What::Widget, "hands");
         is(r"bounds:\\themes\terminal", What::Theme, "terminal");
-        assert_eq!(address_of(&Link::parse("bounds://widgets/hands").unwrap().path()), "https://magooskee.github.io/Bounds/wiki/files/widgets/hands.lua");
-        assert_eq!(address_of(&Link::parse("bounds://themes/terminal").unwrap().path()), "https://magooskee.github.io/Bounds/themes/terminal.btheme");
+        let at = |s: &str| Link::parse(s).unwrap().paths().iter().map(|p| address_of(&p.0)).collect::<Vec<_>>();
+        assert_eq!(at("bounds://widgets/hands"), ["https://magooskee.github.io/Bounds/wiki/files/widgets/hands.lua", "https://magooskee.github.io/Bounds/wiki/files/widgets/hands.bwidget"]);
+        assert_eq!(at("bounds://themes/terminal"), ["https://magooskee.github.io/Bounds/themes/terminal.btheme"]);
     }
 
     #[test]
@@ -298,7 +323,7 @@ mod tests {
     fn a_script_is_never_written_over() {
         let dir = std::env::temp_dir().join(format!("bounds-link-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let place = |t: &str| place_for(&dir, "hands", t).unwrap();
+        let place = |t: &str| place_for(&dir, "hands", t.as_bytes()).unwrap();
         assert_eq!(place("one\ntwo"), ("hands".into(), true));
         std::fs::write(dir.join("hands.lua"), "one\r\ntwo\r\n").unwrap();
         // The same one again, however its lines end; and another one.
@@ -306,15 +331,23 @@ mod tests {
         assert_eq!(place("one\nthree"), ("hands 2".into(), true));
         std::fs::write(dir.join("hands 2.lua"), "one\nthree").unwrap();
         assert_eq!(place("one\nthree"), ("hands 2".into(), false));
+        // A file with pictures, and the same once it was unpacked to change it.
+        std::fs::write(dir.join("hands 3.bwidget"), "PK1").unwrap();
+        assert_eq!((place("PK1"), place("PK2")), (("hands 3".into(), false), ("hands 4".into(), true)));
+        std::fs::write(dir.join("hands 3.lua"), "one").unwrap();
+        assert_eq!(place("PK1"), ("hands 4".into(), true));
+        std::fs::create_dir(dir.join("hands 4")).unwrap();
+        assert_eq!(place("PK1"), ("hands 5".into(), true));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn only_widgets_and_themes_are_taken() {
-        assert!(widget_head("<!DOCTYPE html><p>draw</p>").is_err());
-        assert!(widget_head("print(1)").is_err());
-        assert!(widget_head("-- needs: everything\nfunction draw() end").is_err());
-        assert_eq!(widget_head("-- name: Hands\nfunction draw() end").unwrap().name, "Hands");
+        assert!(widget_head(b"<!DOCTYPE html><p>draw</p>").is_err());
+        assert!(widget_head(b"print(1)").is_err());
+        assert!(widget_head(b"PK\x03\x04 draw").is_err());
+        assert!(widget_head(b"-- needs: everything\nfunction draw() end").is_err());
+        assert_eq!(widget_head(b"-- name: Hands\nfunction draw() end").unwrap().name, "Hands");
         assert!(theme_name("<html>\nname=x").is_err());
         assert!(theme_name("hello").is_err());
         assert_eq!(theme_name("name=Ter\u{202e}minal\n").unwrap(), "Terminal");
@@ -327,14 +360,16 @@ mod tests {
         for (kind, dir, ext) in [("widgets", "site/wiki/files/widgets", "lua"), ("themes", "site/themes", "btheme")] {
             for e in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)).unwrap().flatten() {
                 let p = e.path();
-                assert_eq!(p.extension().unwrap(), ext);
+                let package = kind == "widgets" && p.extension().unwrap() == pack::EXTENSION;
+                assert!(package || p.extension().unwrap() == ext);
                 let link = Link::parse(&format!("bounds://{kind}/{}", p.file_stem().unwrap().to_str().unwrap())).unwrap_or_else(|| panic!("{p:?}"));
-                assert!(link.path().ends_with(&format!("/{}", p.file_name().unwrap().to_str().unwrap())));
-                let text = std::fs::read_to_string(&p).unwrap();
+                assert!(link.paths().iter().any(|(at, _)| at.ends_with(&format!("/{}", p.file_name().unwrap().to_str().unwrap()))));
+                assert!(!package || !p.with_extension("lua").exists(), "{p:?} is there twice");
+                let data = std::fs::read(&p).unwrap();
                 if ext == "lua" {
-                    assert!(!widget_head(&text).unwrap().name.is_empty());
+                    assert!(!widget_head(&data).unwrap().name.is_empty());
                 } else {
-                    theme_name(&text).unwrap();
+                    theme_name(&as_text(data).unwrap()).unwrap();
                 }
                 n += 1;
             }

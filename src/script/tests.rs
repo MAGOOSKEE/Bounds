@@ -55,6 +55,16 @@ impl World for Pc {
     fn open(&mut self, what: &str) {
         self.did.push(format!("open {what}"));
     }
+    /// Two pictures and a text, as long as there is something to read.
+    fn pictures(&mut self) -> Vec<String> {
+        if self.answers.is_empty() { vec![] } else { vec!["beach.jpg".into(), "cat.png".into()] }
+    }
+    fn picture(&mut self, name: &str) -> Result<(f32, f32), String> {
+        if is_name(name) && name != "none.png" { Ok((400.0, 300.0)) } else { Err(format!("This widget has no picture called \"{name}\"")) }
+    }
+    fn included(&mut self, name: &str) -> Result<String, String> {
+        if name == "none.txt" { Err("none".into()) } else { Ok("One\nTwo\nThree".into()) }
+    }
 }
 
 struct Run {
@@ -324,6 +334,9 @@ fn the_widgets_of_the_wiki_run() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/site/wiki/files/widgets");
     let mut all: Vec<(String, String)> = std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
     assert!(all.len() >= 6);
+    // (And those with pictures.)
+    let packages = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/site/packages")).unwrap().flatten();
+    all.extend(packages.map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path().join("widget.lua")).unwrap())));
     all.push(("first.lua".into(), include_str!("first.lua").into()));
     let weather = r#"{"current":{"temperature_2m":7.6,"weather_code":61},"daily":{"weather_code":[61,3,0,95],"temperature_2m_max":[9.1,8.0,6.5,-1.2],"temperature_2m_min":[4.0,3.1,0.4,-6.0]}}"#;
     let answers: [&[(&str, &str)]; 3] = [&[], &[("open-meteo", weather), ("todo.txt", "x Bread\r\nCall Mum\r\nWater the plants\r\n"), ("nvidia-smi", "46, 12, [N/A]"), ("rss", NEWS)], &[("open-meteo", "<html>"), ("todo.txt", ""), ("nvidia-smi", "failed"), ("rss", "<rss></rss>")]];
@@ -370,6 +383,34 @@ fn what_is_opened() {
         }
     }
     assert_eq!(plain_path("a€b.txt").as_deref(), Some("a€b.txt"));
+}
+
+/// Where a picture goes: 400 x 300 is what each of the made-up ones has.
+#[test]
+fn pictures_are_placed() {
+    let first = |line: &str| {
+        let r = run(&format!("function draw() {line} end"));
+        r.result.unwrap();
+        let Some(Shape::Picture { x, y, w, h, round, turn, opacity, .. }) = r.shapes.first().cloned() else { panic!("{line}") };
+        ((x, y, w, h), (round, turn, opacity), r.said.first().cloned().unwrap_or_default())
+    };
+    // All of it in the middle of its place, or the place filled.
+    assert_eq!(first("print(picture('cat.png', 10, 20, 300, 150))"), ((60.0, 20.0, 200.0, 150.0), (0.0, 0.0, 1.0), "200  150".into()));
+    assert_eq!(first("picture('cat.png', 10, 20, 200, 100, { fill = true, round = 8, turn = -90, opacity = 50 })"), ((10.0, 20.0, 200.0, 100.0), (8.0, -90.0, 0.5), String::new()));
+    // As high as its proportions make it, as large as it is, and at the top left.
+    assert_eq!(first("picture('cat.png', 0, 0, 200, { round = 4 })").0, (0.0, 0.0, 200.0, 150.0));
+    assert_eq!(first("picture('cat.png', 5, 6)").0, (5.0, 6.0, 400.0, 300.0));
+    assert_eq!(first("picture('cat.png')").0, (0.0, 0.0, 400.0, 300.0));
+    assert_eq!(first("picture('cat.png', 0, 0, nil, 150)").0, (0.0, 0.0, 200.0, 150.0));
+    let draws = |line: &str| fails(&format!("function draw() {line} end"));
+    assert!(draws("picture('none.png', 0, 0, 10, 10)").contains("no picture called"));
+    assert!(draws("picture('cat.png', 0, 0, 5000, 5000)").contains("at most"));
+    assert!(draws("picture('cat.png', 0, 0, 10, 10, { rund = 4 })").contains("no option called rund"));
+    assert!(draws("picture('cat.png', 0, 0, 0/0, 10)").contains("width"));
+    assert!(run("function draw() picture('cat.png', 0, 0, 0, 10) picture('cat.png', 0, 0, 10, 10, { opacity = 0 }) end").shapes.is_empty());
+    assert_eq!(prints("print(picture_size('cat.png')) print(picture_size('none.png'))").split('|').map(|s| s.starts_with("400") || s.starts_with("nil")).collect::<Vec<_>>(), [true, true]);
+    assert_eq!(prints("print(#pictures(), included('a.txt'), included('none.txt'))"), "0  One\nTwo\nThree  nil  none");
+    assert_eq!(run_as("function draw() end\nprint(table.concat(pictures(), '+'))", true, &[("a", "b")], (240.0, 130.0)).said, ["beach.jpg+cat.png"]);
 }
 
 /// The lines of the paper: the first one that text fits above, and none without ruled paper.

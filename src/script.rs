@@ -1,4 +1,5 @@
-//! Custom widgets: a script in Lua that draws itself, in the `widgets` folder beside the bounds file.
+//! Custom widgets: a script in Lua that draws itself, in the `widgets` folder beside the bounds file. Pictures and texts can
+//! come with it (see `pack.rs`).
 //!
 //! A script can draw, read the clock and remember things. Anything else it has to ask for, in lines at its top
 //! (`-- needs: internet api.example.com`), and gets only if the user said yes to exactly those lines. The parts of
@@ -6,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::path::PathBuf;
+
+use crate::pack;
 
 /// What passes between a script and Bounds.
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +183,9 @@ pub enum Shape {
     Icon { name: &'static str, x: f32, y: f32, size: f32, color: Color, second: Color },
     /// What lies within a line from corner to corner and back to the first.
     Area { corners: Vec<(f32, f32)>, color: Color },
+    /// One of the widget's own pictures, so large that it fills this place; what does not fit in is cut off. `round` is the
+    /// radius of its corners, `turn` how far it is turned about its middle, in degrees, and `opacity` goes from 0 to 1.
+    Picture { name: String, x: f32, y: f32, w: f32, h: f32, round: f32, turn: f32, opacity: f32 },
 }
 
 /// The names of the icons a script can draw, sorted. (The pictures are in assets/icons/widgets.)
@@ -187,6 +193,8 @@ pub const ICONS: &[&str] = include!(concat!(env!("OUT_DIR"), "/widget_icon_names
 
 const MOST_SHAPES: usize = 1000;
 const MOST_CORNERS: usize = 500;
+/// The widest and highest a picture can be drawn.
+const LARGEST_SIDE: f32 = 4000.0;
 /// How often a script may paint over its whole widget in one go.
 const MOST_LAYERS: f32 = 40.0;
 
@@ -574,29 +582,19 @@ pub fn is_name(s: &str) -> bool {
 
 /// A script's text, whichever program wrote it.
 pub fn read_script(file: &str) -> Option<String> {
-    let p = folder().join(format!("{file}.lua"));
-    if !is_name(file) || std::fs::metadata(&p).ok()?.len() > LONGEST {
-        return None;
-    }
-    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string())
+    pack::Source::open(&folder(), file)?.script()
 }
 
-/// The scripts in the widgets folder: file name (without `.lua`) and what its top says.
+/// The widgets in the folder: the name of the file (without its ending) and what the top of the script says.
 pub fn list() -> Vec<(String, Header)> {
-    let Ok(dir) = std::fs::read_dir(folder()) else { return vec![] };
-    let mut v: Vec<(String, Header)> = dir
-        .flatten()
-        .filter_map(|e| {
-            let n = e.file_name().to_string_lossy().into_owned();
-            let (stem, ext) = n.rsplit_once('.')?;
-            if !ext.eq_ignore_ascii_case("lua") || !is_name(stem) {
-                return None;
-            }
-            let mut h = Header::parse(&read_script(stem)?).0;
+    let mut v: Vec<(String, Header)> = pack::all(&folder())
+        .into_iter()
+        .filter_map(|file| {
+            let mut h = Header::parse(&read_script(&file)?).0;
             if h.name.is_empty() {
-                h.name = stem.to_string();
+                h.name = file.clone();
             }
-            Some((stem.to_string(), h))
+            Some((file, h))
         })
         .collect();
     v.sort_by_key(|(_, h)| h.name.to_lowercase());
@@ -734,6 +732,12 @@ pub trait World {
     fn get(&mut self, kind: Kind, what: &str, every: u32, at_once: bool) -> Result<Option<String>, String>;
     fn write(&mut self, path: &str, text: &str) -> Result<(), String>;
     fn open(&mut self, what: &str);
+    /// The names of the widget's own pictures.
+    fn pictures(&mut self) -> Vec<String>;
+    /// How wide and high one of them is.
+    fn picture(&mut self, name: &str) -> Result<(f32, f32), String>;
+    /// One of the widget's own texts.
+    fn included(&mut self, name: &str) -> Result<String, String>;
 }
 
 pub struct Stage<'a> {
@@ -894,6 +898,44 @@ impl<'a> Stage<'a> {
                 let (w, h) = (long(|c| c.0), long(|c| c.1));
                 self.add(Shape::Area { corners, color }, w, h)
             }
+            "picture" => {
+                let name = words(at(0), "The name of the picture")?;
+                let (x, y) = (number_or(at(1), "x", 0.0)?, number_or(at(2), "y", 0.0)?);
+                let (pw, ph) = self.world.picture(name)?;
+                // Its place: as large as asked for, or in proportion if only one side is given.
+                let (w, h) = match (any(3), any(4)) {
+                    (Value::Nil, Value::Nil) => (pw, ph),
+                    (Value::Nil, _) => (n(4, "the height")? * pw / ph, n(4, "the height")?),
+                    (_, Value::Nil) => (n(3, "the width")?, n(3, "the width")? * ph / pw),
+                    _ => (n(3, "the width")?, n(4, "the height")?),
+                };
+                let fill = *any(5) == Value::Bool(true);
+                let (round, turn) = (number_or(at(6), "round", 0.0)?.max(0.0), number_or(at(7), "turn", 0.0)? % 360.0);
+                let opacity = number_or(at(8), "opacity", 100.0)?.clamp(0.0, 100.0) / 100.0;
+                if w < 1.0 || h < 1.0 {
+                    return Ok(vec![Value::Num(0.0), Value::Num(0.0)]);
+                }
+                // All of it in the middle of that place, or the place filled and the rest of the picture cut off.
+                let k = (w / pw).min(h / ph);
+                let (nw, nh) = if fill { (w, h) } else { (pw * k, ph * k) };
+                if nw > LARGEST_SIDE || nh > LARGEST_SIDE {
+                    return Err(format!("A picture can be drawn {LARGEST_SIDE} wide and high at most"));
+                }
+                if opacity > 0.0 {
+                    self.add(Shape::Picture { name: name.into(), x: x + (w - nw) / 2.0, y: y + (h - nh) / 2.0, w: nw, h: nh, round, turn, opacity }, nw, nh)?;
+                }
+                Ok(vec![Value::Num(nw as f64), Value::Num(nh as f64)])
+            }
+            "picture_size" => Ok(match self.world.picture(words(at(0), "The name of the picture")?) {
+                Ok((w, h)) => vec![Value::Num(w as f64), Value::Num(h as f64)],
+                Err(e) => vec![Value::Nil, Value::Str(e)],
+            }),
+            // (No name has the end of a line in it.)
+            "pictures" => Ok(vec![Value::Str(self.world.pictures().iter().take(1000).map(|n| format!("{n}\n")).collect())]),
+            "included" => Ok(match self.world.included(words(at(0), "The name of the text")?) {
+                Ok(s) => vec![Value::Str(s)],
+                Err(e) => vec![Value::Nil, Value::Str(e)],
+            }),
             "now" => {
                 let m = match any(0) {
                     Value::Nil => self.world.now(),

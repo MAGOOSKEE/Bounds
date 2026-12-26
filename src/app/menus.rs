@@ -625,8 +625,8 @@ pub(crate) fn app_menu() {
         let mut pictures = Pictures::default();
         add(menu, 50, w!("Settings…"), false);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        add(menu, 1, w!("Create Bound Here"), false);
-        add(menu, 5, w!("Create Folder Link Here…"), false);
+        add(menu, 1, w!("Create Bound"), false);
+        add(menu, 5, w!("Create Folder Link…"), false);
         pictures.icon(menu, 1, icons::BOUND);
         pictures.icon(menu, 5, icons::FOLDER);
         if let Ok(m) = CreatePopupMenu() {
@@ -638,9 +638,10 @@ pub(crate) fn app_menu() {
                 add(m, 3000 + i, PCWSTR(name.as_ptr()), false);
                 pictures.icon(m, 3000 + i, r.icon);
             }
+            add(m, 62, w!("Add From a File…"), false);
             add(m, 60, w!("Open Widgets Folder"), false);
             add(m, 61, w!("More in the Store…"), false);
-            let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, w!("Create Widget Here"));
+            let _ = AppendMenuW(menu, MF_POPUP, m.0 as usize, w!("Create Widget"));
             pictures.icon_last(menu, icons::WIDGET);
         }
         let Ok(btn) = CreatePopupMenu() else { return };
@@ -696,10 +697,10 @@ pub(crate) fn app_menu() {
             1 => create_default(false),
             5 => create_default(true),
             60 => custom::open_folder(),
+            62 => custom::add_from_file(),
             61 => open_settings_with(&["--page", "18"]),
             c if (3000..3000 + kinds.len() as i32).contains(&c) => {
-                let p = cursor_pos();
-                widgets::place_row(RECT { left: p.x, top: p.y, right: p.x, bottom: p.y }, &kinds[(c - 3000) as usize], false);
+                widgets::place_row(None, &kinds[(c - 3000) as usize]);
             }
             2 => toggle_quick_hide(),
             3 => reload_all(),

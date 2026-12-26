@@ -30,16 +30,22 @@ settings window is a separate program that only loads while it is open.
   widget but what it lists and the user allows.
 - Settings window, self-update from GitHub releases, start at sign-in, installer.
 
-## Version 0.6.0, being made
+## Version 0.5.1, being made
 What a script can do goes in the store, where it reaches everyone without a new version (Battery did, right after 0.5.0;
 tried with made-up values only). Here is what needs the program itself.
 
 Done:
 - Now Playing, a widget with the song or video that is playing, its cover, and buttons to go back, pause and go on.
+- Custom widgets with pictures and texts of their own: `picture`, `pictures`, `picture_size` and `included` for scripts,
+  Add pictures and Save as a file to share in the menu, Add From a File in the tray menu. A `.bwidget` file is a zip with
+  all of it (`src/pack.rs`). The store takes them from `site/packages`; Bounds 0.5.0 leaves them out of its list.
+- Photos, the first store widget with pictures: a slideshow of your own. Not live yet; it goes up with the release.
+- A bound, folder link or widget made from the tray menu goes to a free place near the middle of the screen. It used to
+  go where the pointer was, half behind the taskbar.
 
 Next:
-- A slideshow of the pictures in a folder.
 - A size for the icons of each bound.
+- Perhaps: a double-click on a `.bwidget` or `.btheme` file adds it.
 
 ## Version 0.5.0
 Done:

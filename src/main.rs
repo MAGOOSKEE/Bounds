@@ -54,6 +54,8 @@ mod notes;
 mod playing;
 #[path = "app/custom.rs"]
 mod custom;
+#[path = "app/widget_pictures.rs"]
+mod widget_pictures;
 #[path = "app/keys.rs"]
 mod keys;
 #[path = "app/links.rs"]

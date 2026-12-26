@@ -3,7 +3,6 @@
 //! What a link can say at all is decided in `link.rs`.
 use super::*;
 use bounds_core::link::{self, Link, What};
-use bounds_core::script::{self, Header};
 
 const FROM: &str = "It comes from Bounds' own website.";
 
@@ -22,7 +21,7 @@ pub(crate) fn open(text: &str) {
         return;
     };
     log(&format!("link: {link:?}"));
-    let done = link.fetch().and_then(|text| if link.what == What::Widget { add_widget(&link, &text) } else { add_theme(&link, &text) });
+    let done = link.fetch().and_then(|data| if link.what == What::Widget { add_widget(&link, &data) } else { link::as_text(data).and_then(|text| add_theme(&link, &text)) });
     if let Err(e) = done {
         log(&format!("link: {e}"));
         message_box(&format!("Nothing was added.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
@@ -33,15 +32,15 @@ fn yes(question: &str) -> bool {
     message_box(question, "Add to Bounds", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES
 }
 
-fn add_widget(link: &Link, text: &str) -> Result<(), String> {
-    let head = link::widget_head(text)?;
+fn add_widget(link: &Link, data: &[u8]) -> Result<(), String> {
+    let head = link::widget_head(data)?;
     let name = if head.name.is_empty() { &link.name } else { &head.name };
     let needs: String = head.needs.iter().map(|n| format!("\n•  {}", n.describe())).collect();
     let more = if needs.is_empty() { "It asks for no permissions.".into() } else { format!("Bounds will then ask whether it may do this:\n{needs}") };
     if !yes(&format!("Add the widget “{name}” to your desktop?\n\n{FROM} {more}")) {
         return Ok(());
     }
-    let file = link::save_widget(&link.name, text)?;
+    let file = link::save_widget(&link.name, data)?;
     if !running()? || !ipc::send(&format!("add-widget\t{file}")) {
         return Err("Bounds is not running.".into());
     }
@@ -92,10 +91,9 @@ fn add_theme(link: &Link, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Put a widget that came with a link or from the store on the main screen: near the middle, where nothing is in its way.
-pub(crate) fn place(file: &str) {
-    let Some(text) = script::read_script(file) else { return };
-    let size = Header::parse(&text).0.size;
+/// Where something new goes that was not drawn on the desktop (from the tray menu, a link or the store): on the main
+/// screen, near the middle, where nothing is in its way. `size` is as at 100 %, what comes back is in pixels.
+pub(crate) fn spot(size: (i32, i32)) -> RECT {
     let mut area = RECT::default();
     let dpi = unsafe {
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
@@ -113,7 +111,7 @@ pub(crate) fn place(file: &str) {
     let (x, y) = empty_spot(area, (w, h), &all, step)
         .or_else(|| empty_spot(area, (w, h), settings.as_slice(), step).map(|at| free_spot(at, &corners(&bounds), 2 * step)))
         .unwrap_or_else(|| free_spot(((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2), &corners(&bounds), 2 * step));
-    custom::place(RECT { left: x, top: y, right: x, bottom: y }, file, false);
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
 }
 
 fn corners(all: &[RECT]) -> Vec<(i32, i32)> {

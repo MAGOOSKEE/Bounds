@@ -23,6 +23,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: pictures
+    attributes:
+      label: Its pictures
+      description: Only if it has some. Right-click the widget, choose Save as a file to share, put that file in a zip (GitHub does not take .bwidget files), and drop the zip here.
+    validations:
+      required: false
+  - type: textarea
     id: about
     attributes:
       label: What it does

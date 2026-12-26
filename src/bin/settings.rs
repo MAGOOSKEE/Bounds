@@ -1552,7 +1552,7 @@ fn main() {
             enum News {
                 List(Result<Vec<store::Item>, String>),
                 Pictures(Vec<(String, std::path::PathBuf)>),
-                Got(store::Item, Result<String, String>),
+                Got(store::Item, Result<Vec<u8>, String>),
             }
             let (tell, news) = std::sync::mpsc::channel::<News>();
             let open = {
@@ -1626,17 +1626,17 @@ fn main() {
                             }
                         }
                         News::Pictures(all) => shelf.borrow_mut().pictures = all.into_iter().filter_map(|(k, p)| Some((k, slint::Image::load_from_path(&p).ok()?.to_rgb8()?))).collect(),
-                        News::Got(item, text) => {
+                        News::Got(item, data) => {
                             let k = key(&item);
                             shelf.borrow_mut().busy.retain(|b| *b != k);
                             let done = if item.link.what == link::What::Widget {
-                                text.and_then(|t| { link::widget_head(&t)?; link::save_widget(&item.link.name, &t) }).map(|file| {
+                                data.and_then(|d| { link::widget_head(&d)?; link::save_widget(&item.link.name, &d) }).map(|file| {
                                     if need() && ipc::send(&format!("add-widget\t{file}")) {
                                         toast(&format!("“{}” is on your desktop", item.title));
                                     }
                                 })
                             } else {
-                                text.and_then(|t| { link::theme_name(&t)?; link::take_theme(&item.link, &t) }).map(|_| {
+                                data.and_then(link::as_text).and_then(|t| { link::theme_name(&t)?; link::take_theme(&item.link, &t) }).map(|_| {
                                     ipc::send("reload-themes");
                                     refresh();
                                     toast(&format!("“{}” is in your themes, under Imported", item.title));

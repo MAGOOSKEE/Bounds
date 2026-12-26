@@ -407,6 +407,7 @@ dependencies = [
  "cc",
  "embed-resource",
  "gif 0.13.3",
+ "miniz_oxide 0.8.9",
  "png 0.17.16",
  "resvg 0.45.1",
  "rfd",

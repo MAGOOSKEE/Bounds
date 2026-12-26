@@ -357,22 +357,21 @@ fn leaf(hwnd: HWND, by: i32) {
 
 // ---------------------------------------------------------------- creating one
 
-pub(crate) fn add_widget(r: RECT, which: usize, drawn: bool) {
+pub(crate) fn add_widget(drawn: Option<RECT>, which: usize) {
     let (Some(k), Some((id, _))) = (KINDS.get(which), model::WIDGETS.get(which)) else { return };
     // (Each note has its own file, named after the moment it was made.)
     let widget = if *id == "notes" { format!("notes {:x}", now_ms()) } else { id.to_string() };
-    add(r, k.name, widget, k.size, drawn);
+    add(drawn, k.name, widget, k.size);
 }
 
-/// Put a widget at `r`: that large if it was drawn, else `size` (at 100% scaling).
-pub(crate) fn add(r: RECT, name: &str, widget: String, size: (i32, i32), drawn: bool) {
+/// A new widget, as large as it was drawn, or (with nothing drawn) of its own size in a free place.
+pub(crate) fn add(drawn: Option<RECT>, name: &str, widget: String, size: (i32, i32)) {
+    let r = drawn.unwrap_or_else(|| links::spot(size));
     let mut p = POINT { x: r.left, y: r.top };
     unsafe {
         let _ = ScreenToClient(PARENT.with(|x| x.get()), &mut p);
     }
-    let dpi = dpi_at(POINT { x: r.left, y: r.top });
-    let (w, h) = if drawn { (r.right - r.left, r.bottom - r.top) } else { (size.0 * dpi / 96, size.1 * dpi / 96) };
-    add_bound_as(p.x, p.y, w, h, None, Some((name, widget)));
+    add_bound_as(p.x, p.y, r.right - r.left, r.bottom - r.top, None, Some((name, widget)));
     wake();
 }
 
@@ -424,11 +423,11 @@ pub(crate) fn rows(from: usize, most: usize) -> Vec<Row> {
     v
 }
 
-pub(crate) fn place_row(r: RECT, row: &Row, drawn: bool) {
+pub(crate) fn place_row(drawn: Option<RECT>, row: &Row) {
     match &row.what {
-        What::Kind(i) => add_widget(r, *i, drawn),
-        What::Script(file) => custom::place(r, file, drawn),
-        What::NewScript => custom::place_new(r, drawn),
+        What::Kind(i) => add_widget(drawn, *i),
+        What::Script(file) => custom::place(drawn, file),
+        What::NewScript => custom::place_new(drawn),
         What::More(_) => {}
     }
 }

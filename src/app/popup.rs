@@ -318,7 +318,7 @@ pub(crate) unsafe extern "system" fn pop_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
                 if kinds {
                     let rows = POP_LIST_ROWS.with(|r| std::mem::take(&mut *r.borrow_mut()));
                     if let Some(row) = rows.get(row as usize) {
-                        widgets::place_row(target, row, true);
+                        widgets::place_row(Some(target), row);
                     }
                 } else {
                     create_from_rect(target, row == 1);
@@ -597,6 +597,54 @@ pub(crate) fn create_from_selection(r: RECT, names: Vec<String>) {
     }
 }
 
+/// A list of file kinds for the dialogs of Windows: what they are called, and `*.png;*.jpg`.
+fn with_kinds(dlg: &IFileDialog, title: &str, (name, kinds): (&str, &str)) -> Option<()> {
+    let (title, name, kinds) = (wide(title), wide(name), wide(kinds));
+    unsafe {
+        dlg.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(kinds.as_ptr()) }]).ok()?;
+        dlg.SetTitle(PCWSTR(title.as_ptr())).ok()?;
+        MODAL.with(|m| m.set(m.get() + 1));
+        let shown = dlg.Show(Some(CTL.with(|c| c.get())));
+        MODAL.with(|m| m.set(m.get().saturating_sub(1)));
+        shown.ok()
+    }
+}
+
+fn path_of(item: &IShellItem) -> Option<PathBuf> {
+    unsafe {
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
+    }
+}
+
+/// The standard dialog to choose files.
+pub(crate) fn pick_files(title: &str, kinds: (&str, &str), many: bool) -> Vec<PathBuf> {
+    let pick = || unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = dlg.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+        dlg.SetOptions(if many { o | FOS_ALLOWMULTISELECT } else { o }).ok()?;
+        with_kinds(&dlg.cast().ok()?, title, kinds)?;
+        let all = dlg.GetResults().ok()?;
+        Some((0..all.GetCount().ok()?).filter_map(|i| path_of(&all.GetItemAt(i).ok()?)).collect())
+    };
+    pick().unwrap_or_default()
+}
+
+/// The standard dialog to save a file: `kind` is what it is, and its ending.
+pub(crate) fn pick_new_file(title: &str, name: &str, kind: (&str, &str)) -> Option<PathBuf> {
+    unsafe {
+        let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let (name, ending) = (wide(name), wide(kind.1));
+        dlg.SetOptions(dlg.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+        dlg.SetFileName(PCWSTR(name.as_ptr())).ok()?;
+        dlg.SetDefaultExtension(PCWSTR(ending.as_ptr())).ok()?;
+        with_kinds(&dlg.cast().ok()?, title, (kind.0, &format!("*.{}", kind.1)))?;
+        path_of(&dlg.GetResult().ok()?)
+    }
+}
+
 /// The standard Windows folder picker.
 pub(crate) fn pick_folder(title: &str) -> Option<String> {
     unsafe {
@@ -632,10 +680,9 @@ pub(crate) fn create_from_rect(r: RECT, portal: bool) {
     }
 }
 
-/// Menu fallback (hamburger / tray): a default-size bound at the pointer.
+/// From the tray menu: a bound of the usual size, where there is room for it.
 pub(crate) fn create_default(portal: bool) {
-    let c = cursor_pos();
-    create_from_rect(RECT { left: c.x, top: c.y, right: c.x + 420, bottom: c.y + 300 }, portal);
+    create_from_rect(links::spot((420, 300)), portal);
 }
 
 #[cfg(test)]

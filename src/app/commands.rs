@@ -110,10 +110,10 @@ pub(crate) fn run_commands() {
                 restore_layout(id);
             }
             ["preview-layout", id] => show_preview(id),
-            ["new-bound"] => add_bound(120, 120, 420, 300, None),
+            ["new-bound"] => create_default(false),
             ["reload-themes"] => refresh_themes(),
             // A link on the website: the user has said yes to it, and the script is in the widgets folder.
-            ["add-widget", file] => links::place(file),
+            ["add-widget", file] if bounds_core::script::read_script(file).is_some() => custom::place(None, file),
             ["sort-now"] => sorting::sort_now(),
             ["theme-all", id] => {
                 app(|a| {

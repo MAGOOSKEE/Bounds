@@ -74,6 +74,8 @@ windows = { version = "0.62", features = [
 ] }
 
 windows-core = "0.62"
+# (Packing and unpacking the files of widgets: src/pack.rs.)
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 rfd = { version = "0.15", default-features = false }
 slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-software", "software-renderer-systemfonts", "compat-1-2"] }
 

@@ -18,13 +18,33 @@ foreach ($p in 'themes-day.webp','restore-dialog.png') {
 $og = Join-Path $root 'site\assets\og.png'
 if (Test-Path $og) { Copy-Item $og (Join-Path $out 'assets\og.png') -Force }
 
+# Widgets with pictures: each folder in site\packages becomes one file. (An ordinary zip, and always the same one, so that
+# Bounds knows it again: no dates in it, and the script first.)
+Add-Type -AssemblyName System.IO.Compression
+$packed = @{}
+foreach ($d in Get-ChildItem (Join-Path $out 'packages') -Directory) {
+    $zip = New-Object IO.Compression.ZipArchive ([IO.File]::Create((Join-Path $out "wiki\files\widgets\$($d.Name).bwidget"))), ([IO.Compression.ZipArchiveMode]::Create)
+    foreach ($f in Get-ChildItem $d.FullName -File | Sort-Object @{ e = { $_.Name -ne 'widget.lua' } }, Name) {
+        $entry = $zip.CreateEntry($f.Name)
+        $entry.LastWriteTime = [DateTimeOffset]'2026-01-01'
+        $to = $entry.Open()
+        $bytes = [IO.File]::ReadAllBytes($f.FullName)
+        $to.Write($bytes, 0, $bytes.Length)
+        $to.Dispose()
+    }
+    $zip.Dispose()
+    $packed[$d.Name] = [IO.File]::ReadAllText((Join-Path $d.FullName 'widget.lua'))
+}
+Remove-Item (Join-Path $out 'packages') -Recurse -Force
+
 # The store. Its list (store.txt, which the program shows: see src\store.rs) and its page are made from the widgets and
 # themes themselves, so a new one needs only its own file and a picture (590 x 440) in site\store.
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $inFull = @{ internet = 'use the internet ({0})'; open = 'open {0}'; read = 'read {0}'; write = 'change {0}'; run = 'run {0}' }
-$items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'), (Join-Path $out 'themes\*.btheme')) {
-    $text = [IO.File]::ReadAllText($f.FullName)
-    $widget = $f.Extension -eq '.lua'
+$items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'), (Join-Path $out 'wiki\files\widgets\*.bwidget'), (Join-Path $out 'themes\*.btheme')) {
+    $package = $f.Extension -eq '.bwidget'
+    $text = if ($package) { $packed[$f.BaseName] } else { [IO.File]::ReadAllText($f.FullName) }
+    $widget = $package -or $f.Extension -eq '.lua'
     $line = { param($key) if ($text -match "(?m)^$key\s*(.+?)\s*$") { $Matches[1] } }
     $kind = if ($widget) { 'widgets' } else { 'themes' }
     $asks = foreach ($m in [regex]::Matches($text, '(?m)^-- needs:\s*(\w+)\s+(\S+)')) {
@@ -33,7 +53,7 @@ $items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'
         $what -f ($m.Groups[2].Value -replace '^https://')
     }
     $item = [pscustomobject]@{
-        Kind = $kind; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
+        Kind = $kind; Package = $package; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
         Title = & $line $(if ($widget) { '-- name:' } else { 'name=' })
         By = & $line $(if ($widget) { '-- by:' } else { 'author=' })
         About = & $line $(if ($widget) { '-- about:' } else { 'description=' })
@@ -48,7 +68,7 @@ $items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'
     $item
 }
 $items = @($items | Sort-Object @{ e = 'Kind'; Descending = $true }, Title)
-$list = @('# The store of Bounds. Made by scripts\build_site.ps1.') + @($items | ForEach-Object { $_.Kind, $_.Id, $_.Hash, $_.Title, $_.By, $_.About, $_.Asks -join "`t" })
+$list = @('# The store of Bounds. Made by scripts\build_site.ps1.') + @($items | ForEach-Object { $(if ($_.Package) { 'packages' } else { $_.Kind }), $_.Id, $_.Hash, $_.Title, $_.By, $_.About, $_.Asks -join "`t" })
 [IO.File]::WriteAllText((Join-Path $out 'store.txt'), ($list -join "`n") + "`n", $utf8)
 $shop = [IO.File]::ReadAllText((Join-Path $out 'store.html'))
 foreach ($kind in 'widgets', 'themes') {
@@ -57,6 +77,7 @@ foreach ($kind in 'widgets', 'themes') {
         $one = if ($kind -eq 'widgets') { 'widget' } else { 'theme' }
         "<li>`n<img src=""$($i.Picture)"" alt=""The $one $t."" width=""590"" height=""440"" loading=""lazy"">`n<h3>$t</h3>`n<p class=""by"">by $by</p>`n<p>$about</p>"
         if ($asks) { "<p class=""asks"">Asks to $asks.</p>" }
+        if ($i.Package) { '<p class="asks">Needs Bounds 0.5.1 or newer.</p>' }
         "<p class=""get""><a class=""btn"" href=""bounds://$kind/$($i.Id)"" aria-label=""Add $t to Bounds"">Add to Bounds</a> <a href=""$($i.File)"" aria-label=""Download $t"" download>Download</a></p>`n</li>"
     }
     $shop = $shop.Replace("{{$kind}}", ($cards -join "`n"))
@@ -124,7 +145,7 @@ foreach ($f in Get-ChildItem $out -Recurse -Filter *.html | Where-Object { $_.Na
     # (An "Add to Bounds" link names a file of this website: see src\link.rs.)
     foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), 'href="(bounds:[^"]*)"')) {
         $file = $m.Groups[1].Value -creplace '^bounds://widgets/([a-z0-9-]+)$', 'wiki\files\widgets\$1.lua' -creplace '^bounds://themes/([a-z0-9-]+)$', 'themes\$1.btheme'
-        if ($file -like 'bounds:*' -or -not (Test-Path (Join-Path $out $file))) { $bad += "$($f.Name): $($m.Groups[1].Value) adds nothing" }
+        if ($file -like 'bounds:*' -or -not ((Test-Path (Join-Path $out $file)) -or (Test-Path (Join-Path $out ($file -replace '\.lua$', '.bwidget'))))) { $bad += "$($f.Name): $($m.Groups[1].Value) adds nothing" }
     }
     foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '(?:href|src)="(?!https?:|bounds:|#)([^"#]+)(?:#[^"]*)?"')) {
         if (-not (Test-Path (Join-Path $f.DirectoryName $m.Groups[1].Value))) { $bad += "$($f.Name): $($m.Groups[1].Value) does not exist" }

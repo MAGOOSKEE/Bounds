@@ -40,6 +40,29 @@ function click(x, y)
 end</code></pre>
 <p>Ordinary variables keep their value too, but only until Bounds closes or the script changes.</p>
 
+<h2 id="pictures">Pictures of its own</h2>
+<p>Right-click the widget, choose <b>Add pictures</b> and pick some: photos, drawings, or icons you made. From then on they belong to it, and the script can draw them by their name:</p>
+<pre><code>-- name: My cat
+-- size: 260 x 220
+
+function draw()
+  picture("cat.png", 0, 0, width, height - 24, { round = 8 })
+  text("Minka", width / 2, height - 18, { align = "center" })
+end</code></pre>
+<p>A picture keeps its proportions and is made as large as fits in the place you give it. With <code>fill = true</code> it fills that place, and what sticks out is cut off.</p>
+<p>This one goes through all of them, a new one every 10 seconds:</p>
+<pre><code>-- every: 10 seconds
+
+function draw()
+  local all = pictures()
+  if #all == 0 then
+    text("Add some pictures", 0, 0, { fit = width })
+  else
+    picture(all[seconds() // 10 % #all + 1], 0, 0, width, height, { fill = true })
+  end
+end</code></pre>
+<p>The pictures are in the widgets folder, in a folder with the same name as the script. You can put them there yourself, and texts too: a list of sayings in <code>sayings.txt</code> is read with <code>included("sayings.txt")</code>. The widget needs no permission for its own files. This needs Bounds 0.5.1 or newer.</p>
+
 <h2 id="needs">When it needs more</h2>
 <p>At first a script can only draw, tell the time, see how busy the PC is, and remember. For anything else it has to ask, with a line at its top that says exactly what for:</p>
 <table class="keys">
@@ -62,7 +85,9 @@ end</code></pre>
 <p>In the script itself every <code>\</code> is written twice, because a single one has a meaning of its own in Lua. In the lines at the top, write it once.</p>
 
 <h2>Share it</h2>
-<p>Send the <code>.lua</code> file, or <a href="send.html">send it in</a> for the store. To use one that you were given, right-click the tray icon, choose <b>Create Widget Here</b>, <b>Open Widgets Folder</b>, and put the file there. It is then in the list with the others.</p>
+<p>Right-click the widget, choose <b>Save as a file to share</b>, and send that file, or <a href="send.html">send it in</a> for the store. A widget with pictures becomes one <code>.bwidget</code> file with everything in it, any other a <code>.lua</code> file.</p>
+<p>To use one that you were given, right-click the tray icon and choose <b>Create Widget</b>, <b>Add From a File</b>. If you want to change it, <b>Edit script</b> works as for your own: a <code>.bwidget</code> file is unpacked first, into the widgets folder. Delete the script there, and the widget is as it came.</p>
+<p>A <code>.bwidget</code> file is an ordinary zip with another ending. You can make one without Bounds: put the script, called <code>widget.lua</code>, in a zip together with its pictures and texts.</p>
 <p>Before you allow what a widget asks for, think about who wrote it. One that asks for nothing cannot reach your files, your programs or the internet. One that may <code>run</code> a command can do whatever that command does.</p>
 
 <p>Next: <a href="widget-reference.html">everything a script can use</a>, or <a href="more-widgets.html">finished widgets</a> to take apart.</p>

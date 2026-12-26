@@ -19,11 +19,13 @@ pub struct Item {
     pub asks: String,
 }
 
-/// A line is: widgets or themes, name, picture, title, who made it, what it is, what it asks for. With tabs between.
+/// A line is: widgets, packages or themes, name, picture, title, who made it, what it is, what it asks for. With tabs between.
+/// (A package is a widget with pictures. Bounds 0.5.0 cannot use one, does not know the word, and leaves the line out.)
 fn parse(text: &str) -> Vec<Item> {
     let item = |l: &str| {
         let mut f = l.split('\t');
-        let link = Link::parse(&format!("bounds://{}/{}", f.next()?, f.next()?))?;
+        let kind = f.next().map(|k| if k == "packages" { "widgets" } else { k })?;
+        let link = Link::parse(&format!("bounds://{kind}/{}", f.next()?))?;
         let picture = f.next().filter(|p| (4..=64).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))?.to_string();
         let mut words = |most: usize| f.next().unwrap_or_default().chars().filter(|c| !script::hidden(*c)).take(most).collect::<String>().trim().to_string();
         let i = Item { link, picture, title: words(60), by: words(60), about: words(200), asks: words(200) };
@@ -91,6 +93,7 @@ mod tests {
     fn reads_the_list() {
         let all = parse("# made by a script\nwidgets\tweather\t0a1b2c3d\tWeather\tBounds\tNow and later.\tuse the internet (example.org)\r\nthemes\tterminal\tffff0000\tTerminal\tBounds\tGreen on black.\n");
         assert_eq!(all.len(), 2);
+        assert_eq!(parse("packages\tphotos\t0a1b2c3d\tPhotos\tBounds\tYours.\t")[0].link, Link { what: What::Widget, name: "photos".into() });
         assert_eq!((all[0].title.as_str(), all[0].asks.as_str(), all[0].file().as_str()), ("Weather", "use the internet (example.org)", "widget-weather-0a1b2c3d.jpg"));
         assert_eq!((all[1].link.what, all[1].by.as_str(), all[1].asks.as_str()), (What::Theme, "Bounds", ""));
     }

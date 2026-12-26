@@ -33,6 +33,7 @@ Each library keeps its own copyright and licence; the source of every version is
 | --- | --- | --- |
 | [windows](https://github.com/microsoft/windows-rs) | Windows API bindings | MIT OR Apache-2.0 |
 | [slint](https://slint.dev) | Settings window | see above |
+| [miniz_oxide](https://github.com/Frommi/miniz_oxide) | Packing and unpacking widget files | MIT OR Zlib OR Apache-2.0 |
 | [resvg](https://github.com/linebender/resvg) | Rendering icons while building (not shipped) | MPL-2.0 |
 | [png](https://github.com/image-rs/image-png) | Writing the program icon while building (not shipped) | MIT OR Apache-2.0 |
 | [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource) | Embedding the icon while building (not shipped) | MIT |

@@ -1,6 +1,6 @@
 <!-- title: Widget reference -->
 <!-- description: Every line, function, option and limit of a Bounds widget script. -->
-<p>Scripts are in <code>%APPDATA%\Bounds\widgets</code> and end in <code>.lua</code>. <b>Open Widgets Folder</b> in the tray menu, under Create Widget Here, takes you there (the Microsoft Store version has the folder elsewhere). New to this? Read <a href="make-widgets.html">Make a widget</a> first.</p>
+<p>Scripts are in <code>%APPDATA%\Bounds\widgets</code> and end in <code>.lua</code>. A <code>.bwidget</code> file there is a script with its pictures. <b>Open Widgets Folder</b> in the tray menu, under Create Widget Here, takes you there (the Microsoft Store version has the folder elsewhere). New to this? Read <a href="make-widgets.html">Make a widget</a> first.</p>
 
 <h2>At the top</h2>
 <p>Comment lines before the first line of code:</p>
@@ -35,6 +35,7 @@
 <tr><td><code>bar(x, y, w, h, percent, { color, back })</code></td><td>A bar that is filled so far.</td></tr>
 <tr><td><code>icon(name, x, y, size, { color, second, align, middle })</code></td><td>One of the <a href="#icons">icons below</a>, with its top left corner at <code>x</code>, <code>y</code>. <code>size</code> is usually 24. Some have parts that can take a <code>second</code> colour. <code>align</code> and <code>middle</code> work as they do for text. Needs Bounds 0.5.0 or newer.</td></tr>
 <tr><td><code>shape({ x1, y1, x2, y2, x3, y3 }, { color })</code></td><td>Fills what lies within a line from corner to corner and back to the first. Up to 500 corners, so a curve can be made of many short lines. Needs Bounds 0.5.0 or newer.</td></tr>
+<tr><td><code>picture(name, x, y, w, h, { fill, round, turn, opacity })</code></td><td>One of the widget's <a href="#pictures-and-texts">own pictures</a>, in the middle of this place and as large as fits in. Without <code>h</code> it gets as high as its proportions make it. With <code>fill = true</code> it fills the place, and what sticks out is cut off. <code>round</code> is the radius of its corners, <code>turn</code> turns it clockwise about its middle, in degrees, and <code>opacity</code> is in percent. Gives back how wide and high it became. Needs Bounds 0.5.1 or newer.</td></tr>
 <tr><td><code>paper()</code></td><td>For themes with ruled paper: how far down the first line is that has room for text above it, and how far apart the lines are. <code>nil</code> in other themes.</td></tr>
 </table>
 <p>Colours are <code>"text"</code>, <code>"dim"</code>, <code>"accent"</code> and <code>"back"</code> from the theme, plain names (<code>"white"</code>, <code>"black"</code>, <code>"red"</code>, <code>"orange"</code>, <code>"yellow"</code>, <code>"green"</code>, <code>"blue"</code>, <code>"purple"</code>, <code>"pink"</code>), or a code such as <code>"#FF8800"</code>. You can write <code>colour</code> too.</p>
@@ -42,6 +43,15 @@
 <h2 id="icons">Icons</h2>
 <p>For example <code>icon("rain", 0, 0, 40, { second = "blue" })</code>. The parts shown here in orange are those that take the second colour.</p>
 {{icons}}
+
+<h2>Pictures and texts</h2>
+<p>A script can have files of its own. They are in a folder beside it with the same name: for <code>Cat.lua</code> it is the folder <code>Cat</code>. In a <code>.bwidget</code> file they are in there with the script. No permission is needed for them. All of this needs Bounds 0.5.1 or newer.</p>
+<table class="keys">
+<tr><td><code>pictures()</code></td><td>A table with the names of all its pictures, sorted as in Explorer.</td></tr>
+<tr><td><code>picture_size(name)</code></td><td>How wide and high a picture is, or <code>nil</code> and the reason if there is none of that name.</td></tr>
+<tr><td><code>included(name)</code></td><td>What is in a text: <code>.txt</code>, <code>.csv</code>, <code>.json</code> or <code>.md</code>. <code>nil</code> and the reason if there is none of that name.</td></tr>
+</table>
+<p>Pictures can be PNG, JPG, GIF and BMP. Of a GIF the first picture is shown. <b>Add pictures</b> in the menu of the widget takes other kinds too, such as HEIC and WebP if your PC can show them, and makes large photos smaller.</p>
 
 <h2>Date and time</h2>
 <table class="keys">
@@ -99,6 +109,8 @@
 <tr><td>Memory</td><td>8 MB.</td></tr>
 <tr><td>Drawing</td><td>1,000 shapes, and no more than 40 times over the whole widget.</td></tr>
 <tr><td>Answers and files</td><td>512 KB each. For <code>fetch</code> and <code>run</code> together, 12 new ones a minute.</td></tr>
+<tr><td>Pictures</td><td>4 MB and 25 million pixels each. A text can have 512 KB.</td></tr>
+<tr><td><code>.bwidget</code> file</td><td>8 MB and 300 files.</td></tr>
 <tr><td>Remembered</td><td>256 KB.</td></tr>
 <tr><td><code>needs</code></td><td>10 lines, 300 letters each.</td></tr>
 </table>

@@ -2,12 +2,15 @@
 //! in the background what the user has allowed them. What a script may do at all is decided in `script.rs`.
 use super::*;
 use bounds_core::integration::path_for_others;
-use bounds_core::script::{self, Answers, Color, Fault, Header, Kind, Machine, Memory, Moment, Shape, Stage, Value, World};
+use bounds_core::pack::{self, Form, Source};
+use bounds_core::script::{self, Answers, Color, Fault, Header, Kind, Machine, Memory, Moment, Need, Shape, Stage, Value, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use widget_pictures::{Drawn, Key};
 use windows::Win32::Globalization::{MultiByteToWideChar, CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
@@ -46,13 +49,19 @@ struct Run {
     id: String,
     file: String,
     head: Header,
-    written: Option<std::time::SystemTime>,
+    written: Written,
     allowed: bool,
     state: State,
     machine: Option<Machine>,
     text: String,
     memory: Memory,
     shapes: Vec<Shape>,
+    /// What it wants to show next, while a picture for that is still on its way.
+    next: Option<Vec<Shape>>,
+    /// Its pictures in the sizes they are drawn in (None: Windows could not read it), and those it waits for.
+    pictures: HashMap<Key, Option<Arc<Drawn>>>,
+    asked: HashSet<Key>,
+    known: Known,
     said: VecDeque<String>,
     look: Option<Look>,
     /// Where it was last drawn, in its window.
@@ -64,6 +73,13 @@ struct Run {
     uses: HashSet<(u8, String)>,
     waits: bool,
     starts: VecDeque<Instant>,
+}
+
+/// What is known of the files that come with a widget: how large its pictures are, and its texts.
+#[derive(Default)]
+struct Known {
+    sizes: HashMap<String, Result<(f32, f32), String>>,
+    texts: HashMap<String, Result<String, String>>,
 }
 
 #[derive(Default)]
@@ -93,9 +109,15 @@ thread_local! {
 }
 static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
 
-fn file_time(file: &str) -> Option<std::time::SystemTime> {
-    std::fs::metadata(script::folder().join(format!("{file}.lua"))).and_then(|m| m.modified()).ok()
+type Written = Option<(std::time::SystemTime, u64)>;
+
+/// Changes with the script and what comes with it. (Not with its texts if it writes files itself: one could be among them.)
+fn written(file: &str, needs: &[Need]) -> Written {
+    pack::stamp(&script::folder(), file, !needs.iter().any(|n| n.kind == Kind::Write))
 }
+
+/// Pictures that were put beside a script: which one, their names there, and what went wrong.
+static ADDED: Mutex<Vec<(String, Vec<String>, Vec<String>)>> = Mutex::new(Vec::new());
 
 fn memory_dir() -> PathBuf {
     model::data_dir().join("widget-data")
@@ -115,6 +137,10 @@ struct Pc<'a> {
     dc: HDC,
     look: &'a Look,
     id: &'a str,
+    file: &'a str,
+    /// The file of the widget, once something in it was needed.
+    source: Option<Source>,
+    known: &'a mut Known,
     uses: &'a mut HashSet<(u8, String)>,
     waits: &'a mut bool,
     starts: &'a mut VecDeque<Instant>,
@@ -296,6 +322,46 @@ impl World for Pc<'_> {
     fn open(&mut self, what: &str) {
         self.opens = vec![what.to_string()];
     }
+
+    fn pictures(&mut self) -> Vec<String> {
+        self.source().map(|s| s.pictures()).unwrap_or_default()
+    }
+
+    fn picture(&mut self, name: &str) -> Result<(f32, f32), String> {
+        if let Some(r) = self.known.sizes.get(name) {
+            return r.clone();
+        }
+        let r = self.source().ok_or(NO_FILES.to_string()).and_then(|s| s.picture(name)).map(|d| pack::about_picture(&d).map_or((1.0, 1.0), |(w, h, _)| (w as f32, h as f32)));
+        keep(&mut self.known.sizes, name, r.clone(), 2000);
+        r
+    }
+
+    fn included(&mut self, name: &str) -> Result<String, String> {
+        if let Some(r) = self.known.texts.get(name) {
+            return r.clone();
+        }
+        let r = self.source().ok_or(NO_FILES.to_string()).and_then(|s| s.text(name));
+        keep(&mut self.known.texts, name, r.clone(), 20);
+        r
+    }
+}
+
+const NO_FILES: &str = "The files of this widget cannot be read";
+
+fn keep<T>(all: &mut HashMap<String, T>, name: &str, what: T, most: usize) {
+    if all.len() >= most {
+        all.clear();
+    }
+    all.insert(name.to_string(), what);
+}
+
+impl Pc<'_> {
+    fn source(&mut self) -> Option<&Source> {
+        if self.source.is_none() {
+            self.source = Source::open(&script::folder(), self.file);
+        }
+        self.source.as_ref()
+    }
 }
 
 fn finished(d: Done) {
@@ -400,6 +466,19 @@ fn console_text(b: &[u8]) -> String {
 pub(crate) fn data_came() {
     let all = DONE.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
     let mut again = vec![];
+    for (id, key, picture) in widget_pictures::came() {
+        RUNS.with(|r| {
+            if let Some(run) = r.borrow_mut().values_mut().find(|r| r.id == id) {
+                if picture.is_none() {
+                    log(&format!("widget {}: the picture {} cannot be read", run.file, key.0));
+                    run.said.push_back(format!("Windows cannot read the picture {}", key.0));
+                }
+                run.asked.remove(&key);
+                run.pictures.insert(key, picture);
+                again.push(HWND(run.hwnd as *mut c_void));
+            }
+        });
+    }
     for d in all {
         let key = (d.kind as u8, d.what);
         let mut problem = None;
@@ -444,6 +523,9 @@ pub(crate) fn data_came() {
     for h in again {
         invalidate(h);
     }
+    for (file, names, problems) in ADDED.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default() {
+        pictures_added(&file, &names, &problems);
+    }
 }
 
 // ---------------------------------------------------------------- running
@@ -456,13 +538,17 @@ impl Run {
             id: id.to_string(),
             file: file.to_string(),
             head: Header::default(),
-            written: file_time(file),
+            written: None,
             allowed: false,
             state: State::Runs,
             machine: None,
             text: String::new(),
             memory: Memory::parse(&std::fs::read_to_string(memory_path(id)).unwrap_or_default()),
             shapes: vec![],
+            next: None,
+            pictures: HashMap::new(),
+            asked: HashSet::new(),
+            known: Known::default(),
             said: VecDeque::new(),
             look: None,
             area: RECT::default(),
@@ -472,11 +558,19 @@ impl Run {
             waits: false,
             starts: VecDeque::new(),
         };
+        r.written = written(file, &[]);
         let Some(text) = script::read_script(file) else {
-            r.state = State::Stopped(format!("Its script “{file}.lua” is not in the widgets folder"));
+            r.state = State::Stopped(match pack::find(&script::folder(), file) {
+                Some((Form::Package, p)) => {
+                    let why = std::fs::read(p).map_err(|e| e.to_string()).and_then(pack::Package::read).and_then(|p| p.script()).err().unwrap_or_default();
+                    format!("Its file “{file}.{}” cannot be used. {why}", pack::EXTENSION)
+                }
+                _ => format!("Its script “{file}.lua” is not in the widgets folder"),
+            });
             return r;
         };
         let (head, fault) = Header::parse(&text);
+        r.written = written(file, &head.needs);
         (r.head, r.text) = (head, text);
         if r.head.name.is_empty() {
             r.head.name = file.to_string();
@@ -503,7 +597,7 @@ impl Run {
         let Some(look) = self.look.clone() else { return vec![] };
         let t0 = Instant::now();
         let k = 96.0 / look.s.max(1) as f32;
-        let mut pc = Pc { dc, look: &look, id: &self.id, uses: &mut self.uses, waits: &mut self.waits, starts: &mut self.starts, opens: vec![] };
+        let mut pc = Pc { dc, look: &look, id: &self.id, file: &self.file, source: None, known: &mut self.known, uses: &mut self.uses, waits: &mut self.waits, starts: &mut self.starts, opens: vec![] };
         let mut stage = Stage::new(&mut pc, &self.head.needs, self.allowed, &mut self.memory, (look.size.0 as f32 * k, look.size.1 as f32 * k));
         let mut result = Ok(());
         if self.machine.is_none() {
@@ -521,7 +615,7 @@ impl Run {
         let (shapes, said) = (std::mem::take(&mut stage.shapes), std::mem::take(&mut stage.said));
         let opens = pc.opens;
         if click.is_none() {
-            self.shapes = shapes;
+            self.next = Some(shapes);
         }
         self.said.extend(said);
         while self.said.len() > 30 {
@@ -547,6 +641,38 @@ impl Run {
     }
 }
 
+/// The pictures among these shapes, in the sizes they have on the screen.
+fn pictures_in(shapes: &[Shape], s: i32) -> HashSet<Key> {
+    shapes.iter().filter_map(|x| if let Shape::Picture { name, w, h, .. } = x { Some(picture_key(name, *w, *h, s)) } else { None }).collect()
+}
+
+fn picture_key(name: &str, w: f32, h: f32, s: i32) -> Key {
+    let px = |x: f32| ((x * s as f32 / 96.0).round() as i32).clamp(1, 16_000);
+    (name.to_string(), px(w), px(h))
+}
+
+impl Run {
+    /// Show what the script drew last, once its pictures are there: until then what it drew before stays, so that nothing
+    /// blinks. (`moved`: that would no longer fit in.)
+    fn settle(&mut self, s: i32, moved: bool) {
+        let next = self.next.as_ref().map(|n| pictures_in(n, s));
+        if let Some(wanted) = &next {
+            if moved || self.shapes.is_empty() || wanted.iter().all(|k| self.pictures.contains_key(k)) {
+                self.shapes = self.next.take().unwrap_or_default();
+            }
+        }
+        let shown = pictures_in(&self.shapes, s);
+        let wanted: HashSet<Key> = shown.iter().cloned().chain(next.into_iter().flatten()).collect();
+        let missing: HashSet<Key> = wanted.iter().filter(|k| !self.pictures.contains_key(k)).cloned().collect();
+        // (One of another size does until the right one is there.)
+        self.pictures.retain(|k, _| wanted.contains(k) || missing.iter().any(|m| m.0 == k.0));
+        if missing != self.asked {
+            widget_pictures::ask(&self.id, &self.file, missing.iter().cloned().collect());
+            self.asked = missing;
+        }
+    }
+}
+
 /// Draw a custom widget into `r`, running its script first if it is time to.
 pub(crate) fn draw(hwnd: HWND, p: &widgets::Pen, r: RECT, widget: &str, rules: Option<(f32, i32)>) {
     RUNS.with(|m| {
@@ -555,15 +681,17 @@ pub(crate) fn draw(hwnd: HWND, p: &widgets::Pen, r: RECT, widget: &str, rules: O
         (run.hwnd, run.area) = (hwnd.0 as isize, r);
         let paper = rules.map(|(first, apart)| (first.round() as i32 - r.top, apart));
         let look = Look { size: (r.right - r.left, r.bottom - r.top), s: p.s, base: p.base.0 as isize, family: p.st.title_font.clone(), paper };
-        if run.look.as_ref() != Some(&look) {
+        let moved = run.look.as_ref() != Some(&look);
+        if moved {
             (run.look, run.stale) = (Some(look), true);
         }
         if std::mem::take(&mut run.stale) && matches!(run.state, State::Runs) {
             run.beat = beat_of(&run.head, &widgets::now());
             run.act(p.dc, None);
         }
+        run.settle(p.s, moved);
         match &run.state {
-            State::Runs => run.shapes.iter().for_each(|s| shape(p, &r, s)),
+            State::Runs => run.shapes.iter().for_each(|s| shape(p, &r, s, &run.pictures)),
             State::Asks => {
                 let list: Vec<String> = run.head.needs.iter().map(|n| n.describe()).collect();
                 message(p, &r, &format!("{} asks for permission", run.head.name), &format!("{}\n\nClick to answer", list.join("\n")));
@@ -584,7 +712,24 @@ fn color(st: &Style, c: Color) -> COLORREF {
 }
 
 /// Blend a colour into the picture, as much at each pixel as `cover` says (0 to 1).
-fn shade(dc: HDC, (l, t, r, b): (f32, f32, f32, f32), c: COLORREF, cover: impl Fn(f32, f32) -> f32) {
+fn shade(dc: HDC, area: (f32, f32, f32, f32), c: COLORREF, cover: impl Fn(f32, f32) -> f32) {
+    let ink = [c.0 >> 16 & 255, c.0 >> 8 & 255, c.0 & 255]; // blue, green, red: the order of the picture
+    each_pixel(dc, area, |x, y, p| {
+        let a = cover(x, y);
+        if a <= 0.0 {
+            return;
+        }
+        let mut v = *p & 0xFF00_0000;
+        for (i, k) in ink.iter().enumerate() {
+            let under = (*p >> (8 * i) & 255) as f32;
+            v |= ((under + (*k as f32 - under) * a.min(1.0)).round() as u32) << (8 * i);
+        }
+        *p = v;
+    });
+}
+
+/// Go through the pixels of a part of the picture that can be seen, with where the middle of each is.
+pub(crate) fn each_pixel(dc: HDC, (l, t, r, b): (f32, f32, f32, f32), mut what: impl FnMut(f32, f32, &mut u32)) {
     unsafe {
         let Some((bits, w, h, stride)) = dib_pixels(dc) else { return };
         let mut clip = RECT::default();
@@ -593,20 +738,9 @@ fn shade(dc: HDC, (l, t, r, b): (f32, f32, f32, f32), c: COLORREF, cover: impl F
         }
         let (x0, y0) = ((l.floor() as i32).max(clip.left).max(0), (t.floor() as i32).max(clip.top).max(0));
         let (x1, y1) = ((r.ceil() as i32).min(clip.right).min(w), (b.ceil() as i32).min(clip.bottom).min(h));
-        let ink = [c.0 >> 16 & 255, c.0 >> 8 & 255, c.0 & 255]; // blue, green, red: the order of the picture
         for y in y0..y1 {
             for x in x0..x1 {
-                let a = cover(x as f32 + 0.5, y as f32 + 0.5);
-                if a <= 0.0 {
-                    continue;
-                }
-                let p = bits.add((y * stride + x) as usize);
-                let mut v = *p & 0xFF00_0000;
-                for (i, k) in ink.iter().enumerate() {
-                    let under = (*p >> (8 * i) & 255) as f32;
-                    v |= ((under + (*k as f32 - under) * a.min(1.0)).round() as u32) << (8 * i);
-                }
-                *p = v;
+                what(x as f32 + 0.5, y as f32 + 0.5, &mut *bits.add((y * stride + x) as usize));
             }
         }
     }
@@ -637,7 +771,7 @@ fn line_cover(px: f32, py: f32, a: (f32, f32), b: (f32, f32), thick: f32) -> f32
     (0.5 + thick.max(1.0) / 2.0 - d).clamp(0.0, 1.0) * thick.min(1.0)
 }
 
-fn shape(p: &widgets::Pen, area: &RECT, what: &Shape) {
+fn shape(p: &widgets::Pen, area: &RECT, what: &Shape, pictures: &HashMap<Key, Option<Arc<Drawn>>>) {
     let k = p.s as f32 / 96.0;
     let (ox, oy) = (area.left as f32, area.top as f32);
     let at = |x: f32, y: f32| (ox + x * k, oy + y * k);
@@ -686,6 +820,15 @@ fn shape(p: &widgets::Pen, area: &RECT, what: &Shape) {
                 let part = icons::cover_shape(&moved, w as usize, h as usize);
                 shade(p.dc, (x, y, x + w, y + h), color(p.st, *c), |px, py| part[(py - y) as usize * w as usize + (px - x) as usize]);
             }
+        }
+        Shape::Picture { name, x, y, w, h, round, turn, opacity } => {
+            let key = picture_key(name, *w, *h, p.s);
+            let (w, h) = (key.1, key.2);
+            // (Until it is there in this size, one of another size does.)
+            let Some(d) = pictures.get(&key).or_else(|| pictures.iter().find(|(k, d)| k.0 == *name && d.is_some()).map(|f| f.1)).and_then(|d| d.as_ref()) else { return };
+            // On whole pixels, so that it is sharp.
+            let (l, t) = at(*x, *y);
+            d.draw(p.dc, (l.round() + w as f32 / 2.0, t.round() + h as f32 / 2.0), (w, h), round * k, *turn, *opacity);
         }
         Shape::Icon { name, x, y, size, color: c, second } => {
             let ((x, y), side) = (at(*x, *y), ((size * k).round() as i32).max(1));
@@ -763,7 +906,7 @@ pub(crate) fn beat(hwnd: HWND, widget: &str, t: &SYSTEMTIME, in_view: impl Fn() 
 
 /// Scripts that were changed start anew.
 pub(crate) fn look_again() {
-    RUNS.with(|m| m.borrow_mut().retain(|_, r| file_time(&r.file) == r.written));
+    RUNS.with(|m| m.borrow_mut().retain(|_, r| written(&r.file, &r.head.needs) == r.written));
 }
 
 /// Windows' own settings changed, such as 12 or 24 hours.
@@ -902,10 +1045,12 @@ pub(crate) const ID_EDIT: usize = 710;
 pub(crate) const ID_FOLDER: usize = 711;
 pub(crate) const ID_MAY: usize = 712;
 pub(crate) const ID_SAID: usize = 713;
+pub(crate) const ID_PICTURES: usize = 714;
+pub(crate) const ID_SHARE: usize = 715;
 
 /// Its own lines in the menu of the bound.
 pub(crate) fn menu_lines(widget: &str) -> Vec<(usize, &'static str)> {
-    let mut v = vec![(ID_EDIT, "Edit script"), (ID_FOLDER, "Open widgets folder")];
+    let mut v = vec![(ID_EDIT, "Edit script"), (ID_PICTURES, "Add pictures…"), (ID_SHARE, "Save as a file to share…"), (ID_FOLDER, "Open widgets folder")];
     RUNS.with(|m| {
         if let Some(r) = m.borrow().get(widget) {
             if !r.head.needs.is_empty() {
@@ -926,6 +1071,11 @@ pub(crate) fn menu_chosen(widget: &str, id: usize) {
                 edit(file);
             }
         }
+        ID_PICTURES | ID_SHARE => {
+            if let Some((_, file)) = script::parts(widget) {
+                if id == ID_SHARE { share(file) } else { add_pictures(file) }
+            }
+        }
         ID_FOLDER => open_folder(),
         ID_MAY => ask_user(widget),
         ID_SAID => {
@@ -938,6 +1088,14 @@ pub(crate) fn menu_chosen(widget: &str, id: usize) {
 
 /// (In Notepad: on many PCs a `.lua` file has no program, and on some it would be run.)
 fn edit(file: &str) {
+    // What came as one file is put beside it first. From then on that is what runs, and the one file stays as it was.
+    let dir = script::folder();
+    if pack::find(&dir, file).is_some_and(|f| f.0 == Form::Package) {
+        if let Err(e) = pack::unpack(&dir, file) {
+            message_box(&format!("The widget could not be unpacked, so its script cannot be edited.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
+            return;
+        }
+    }
     let p = wide(&format!("\"{}\"", path_for_others(&script::folder().join(format!("{file}.lua"))).display()));
     unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), PCWSTR(p.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL) };
 }
@@ -947,28 +1105,102 @@ pub(crate) fn open_folder() {
     open_path(&script::folder());
 }
 
+/// Put pictures from this PC beside a script. (In the background: a large photo is made smaller first.)
+fn add_pictures(file: &str) {
+    let from = pick_files("Add pictures to the widget", ("Pictures", "*.png;*.jpg;*.jpeg;*.jfif;*.gif;*.bmp;*.webp;*.heic;*.heif;*.avif;*.tif;*.tiff"), true);
+    if from.is_empty() {
+        return;
+    }
+    let file = file.to_string();
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let (mut names, mut problems) = (vec![], vec![]);
+        for p in from {
+            match widget_pictures::prepared(&p).and_then(|(name, data)| pack::add_picture(&script::folder(), &file, &name, &data)) {
+                Ok(n) => names.push(n),
+                Err(e) => problems.push(e),
+            }
+        }
+        unsafe { CoUninitialize() };
+        if let Ok(mut l) = ADDED.lock() {
+            l.push((file, names, problems));
+        }
+        post_ctl(WM_WIDGET_DATA, 0, LPARAM(0));
+    });
+}
+
+fn pictures_added(file: &str, names: &[String], problems: &[String]) {
+    log(&format!("widget {file}: {} pictures added, {} not", names.len(), problems.len()));
+    if !names.is_empty() {
+        restart(file);
+    }
+    if !problems.is_empty() {
+        let some: Vec<&str> = problems.iter().take(8).map(|s| s.as_str()).collect();
+        message_box(&format!("Not every picture could be added.\n\n{}", some.join("\n")), "Bounds", MB_OK | MB_ICONWARNING);
+    }
+    // A script that shows none yet: say how it can.
+    let shows = script::read_script(file).is_some_and(|t| t.contains("picture"));
+    if let Some(name) = names.first().filter(|_| !shows) {
+        let what = if names.len() == 1 { format!("“{name}” now belongs to this widget") } else { format!("These pictures now belong to this widget: {}", names.iter().take(12).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ")) };
+        message_box(&format!("{what}. Its script does not show any yet. Choose Edit script, and put this line in the function draw:\n\npicture(\"{name}\", 0, 0, width, height)"), "Bounds", MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+/// Write a widget to a file for someone else: a script as it is, or with what belongs to it in one file.
+fn share(file: &str) {
+    let dir = script::folder();
+    let packed = pack::has_files(&dir, file);
+    let (kind, ending) = if packed { ("Bounds widget", pack::EXTENSION) } else { ("Script of a Bounds widget", "lua") };
+    let Some(to) = pick_new_file("Save the widget", file, (kind, ending)) else { return };
+    let data = if packed { pack::package(&dir, file) } else { std::fs::read(dir.join(format!("{file}.lua"))).map_err(|e| e.to_string()) };
+    if let Err(e) = data.and_then(|d| std::fs::write(&to, d).map_err(|e| e.to_string())) {
+        message_box(&format!("The widget could not be saved.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
+    }
+}
+
+/// Add a widget someone sent, from wherever its file is.
+pub(crate) fn add_from_file() {
+    let kinds = format!("*.{};*.lua", pack::EXTENSION);
+    let Some(from) = pick_files("Add a widget from a file", ("Bounds widgets", &kinds), false).pop() else { return };
+    let read = || -> Result<String, String> {
+        if std::fs::metadata(&from).map_err(|e| e.to_string())?.len() > pack::LARGEST {
+            return Err("This file is too big.".into());
+        }
+        let data = std::fs::read(&from).map_err(|e| e.to_string())?;
+        bounds_core::link::widget_head(&data)?;
+        let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).filter(|n| script::is_name(n)).unwrap_or("Widget".into());
+        bounds_core::link::save_widget(&name, &data)
+    };
+    match read() {
+        Ok(file) => place(None, &file),
+        Err(e) => {
+            message_box(&format!("This widget could not be added.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
+        }
+    }
+}
+
 /// Put a widget of this script on the desktop, and ask for what it needs.
-pub(crate) fn place(r: RECT, file: &str, drawn: bool) {
+pub(crate) fn place(drawn: Option<RECT>, file: &str) {
     let head = script::read_script(file).map(|t| Header::parse(&t).0).unwrap_or_default();
     let name = if head.name.is_empty() { file.to_string() } else { head.name.clone() };
     let widget = format!("custom {:x} {file}", now_ms());
-    widgets::add(r, &name, widget.clone(), head.size, drawn);
+    widgets::add(drawn, &name, widget.clone(), head.size);
     if !head.needs.is_empty() && Answers::load().of(file, &head.needs).is_none() {
         ask_user(&widget);
     }
 }
 
 /// Write a small script to begin with, show it on the desktop and open it.
-pub(crate) fn place_new(r: RECT, drawn: bool) {
+pub(crate) fn place_new(drawn: Option<RECT>) {
     const FIRST: &str = include_str!("../script/first.lua");
     let dir = script::folder();
     let _ = std::fs::create_dir_all(&dir);
-    let Some(file) = (1..1000).map(|i| if i == 1 { "My widget".to_string() } else { format!("My widget {i}") }).find(|f| !dir.join(format!("{f}.lua")).exists()) else { return };
+    let Some(file) = (1..1000).map(|i| if i == 1 { "My widget".to_string() } else { format!("My widget {i}") }).find(|f| pack::is_free(&dir, f)) else { return };
     if let Err(e) = std::fs::write(dir.join(format!("{file}.lua")), FIRST.replace("My widget", &file).replace("\r\n", "\n").replace('\n', "\r\n")) {
         message_box(&format!("The script could not be written.\n\n{e}"), "Bounds", MB_OK | MB_ICONWARNING);
         return;
     }
-    place(r, &file, drawn);
+    place(drawn, &file);
     edit(&file);
 }
 

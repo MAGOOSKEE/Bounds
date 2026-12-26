@@ -25,6 +25,7 @@ local RING = names("color", "colour", "thick", "from", "to")
 local BAR = names("color", "colour", "back")
 local ICON = names("color", "colour", "second", "align", "middle")
 local FILL = names("color", "colour")
+local PICTURE = names("fill", "round", "turn", "opacity")
 local EVERY = names("every")
 local function color(o) return o.color or o.colour or nil end
 
@@ -91,6 +92,29 @@ end
 function bar(x, y, w, h, percent, o)
   o = options(o, BAR)
   host("bar", x, y, w, h, percent, color(o), o.back or nil)
+end
+
+-- The widget's own pictures and texts.
+function picture(name, x, y, w, h, o)
+  if type(x) == "table" then x, o = nil, x
+  elseif type(w) == "table" then w, o = nil, w
+  elseif type(h) == "table" then h, o = nil, h end
+  o = options(o, PICTURE)
+  local pw, ph = host("picture", tostring(name), x, y, w, h, o.fill or nil, o.round or nil, o.turn or nil, o.opacity or nil)
+  return pw, ph
+end
+function picture_size(name)
+  local w, h = host("picture_size", tostring(name))
+  return w, h
+end
+function pictures()
+  local all = {}
+  for name in gmatch(host("pictures"), "[^\n]+") do all[#all + 1] = name end
+  return all
+end
+function included(name)
+  local s, problem = host("included", tostring(name))
+  return s, problem
 end
 
 -- The lines of ruled paper, if the theme has them.
