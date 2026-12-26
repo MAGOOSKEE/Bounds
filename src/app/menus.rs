@@ -703,7 +703,7 @@ pub(crate) fn app_menu() {
                 widgets::place_row(None, &kinds[(c - 3000) as usize]);
             }
             2 => toggle_quick_hide(),
-            3 => reload_all(),
+            3 => folders::refresh(),
             30 => {
                 save_layout(layouts::Kind::Manual, None);
             }

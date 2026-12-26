@@ -906,7 +906,20 @@ pub(crate) fn beat(hwnd: HWND, widget: &str, t: &SYSTEMTIME, in_view: impl Fn() 
 
 /// Scripts that were changed start anew.
 pub(crate) fn look_again() {
-    RUNS.with(|m| m.borrow_mut().retain(|_, r| written(&r.file, &r.head.needs) == r.written));
+    let mut anew = vec![];
+    RUNS.with(|m| {
+        m.borrow_mut().retain(|widget, r| {
+            let same = written(&r.file, &r.head.needs) == r.written;
+            if !same {
+                anew.push(widget.clone());
+            }
+            same
+        })
+    });
+    let shown = |a: &App, w: &Win| a.data.iter().any(|d| d.id == w.active && anew.contains(&d.widget));
+    for h in app(|a| a.wins.iter().filter(|w| shown(a, w)).map(|w| w.hwnd).collect::<Vec<_>>()).unwrap_or_default() {
+        invalidate(h);
+    }
 }
 
 /// Windows' own settings changed, such as 12 or 24 hours.

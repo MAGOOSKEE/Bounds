@@ -124,7 +124,7 @@ pub(crate) fn render_preview(mons: &[layouts::Mon]) -> Option<HBITMAP> {
             let isz = ((a.icon_px as f32 * scale) as i32).max(8);
             for (name, x, y) in &loose {
                 if let Some(it) = a.desk.iter().find(|i| &i.name == name) {
-                    let _ = DrawIconEx(dc, (*x as f32 * scale) as i32, (*y as f32 * scale) as i32, it.icon, isz, isz, 0, None, DI_NORMAL);
+                    let _ = DrawIconEx(dc, (*x as f32 * scale) as i32, (*y as f32 * scale) as i32, it.icon.handle(), isz, isz, 0, None, DI_NORMAL);
                 }
             }
         });
@@ -187,11 +187,7 @@ pub(crate) fn save_layout(kind: layouts::Kind, name: Option<String>) -> Option<S
 pub(crate) fn replace_bounds(new: Vec<BoundData>) {
     let old = app(|a| {
         let hs: Vec<HWND> = a.wins.iter().map(|w| w.hwnd).collect();
-        for w in a.wins.drain(..) {
-            for it in w.items {
-                it.free();
-            }
-        }
+        a.wins.clear();
         a.next_id = new.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         a.data = new;
         hs

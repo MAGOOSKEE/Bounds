@@ -23,6 +23,10 @@ pub(crate) fn native_assign(a: &App) -> std::collections::HashMap<String, Option
 
 /// Bring Explorer's icons in line with the bounds (only what changed is sent).
 pub(crate) fn native_layout(force: bool) {
+    // (Before the desktop has been read, all of its icons would look as if they were in no bound.)
+    if app(|a| a.desk_read) != Some(true) {
+        return;
+    }
     let assign = app(|a| native_assign(a)).unwrap_or_default();
     let same = LAST_ASSIGN.with(|l| *l.borrow() == assign);
     if !same || force {
@@ -592,11 +596,7 @@ pub(crate) fn delete_bound(id: u32) {
             None
         } else {
             a.data.retain(|d| d.id != id);
-            let w = a.wins.remove(wi);
-            for it in w.items {
-                it.free();
-            }
-            Some(w.hwnd)
+            Some(a.wins.remove(wi).hwnd)
         }
     })
     .flatten();

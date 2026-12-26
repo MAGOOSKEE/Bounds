@@ -753,7 +753,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
                 let iy = r.top + (l.s * 4 / 96);
                 let picture = match thumbs::get(&it.parse, it.changed.wrapping_mul(31).wrapping_add(it.size), l.icon) {
                     Some(p) => Picture::Thumb(p),
-                    None => Picture::Icon(it.icon.0 as isize),
+                    None => Picture::Icon(it.icon.clone()),
                 };
                 ICON_JOBS.with(|j| j.borrow_mut().push((picture, ix, iy, l.icon)));
                 let editing = matches!(w.edit, Some((_, EditKind::Item(k))) if k == i);
@@ -826,7 +826,7 @@ pub(crate) unsafe fn render(hwnd: HWND, mem: HDC, cr_in: &RECT) {
             // (A demo recording can ask for the empty-bound hint to be left out.)
             if w.items.is_empty() && std::env::var_os("BOUNDS_DEMO_NOHINT").is_none() {
                 let mut r = RECT { top: l.title_h, ..cr };
-                let msg = if let Some(f) = &w.find { search::nothing(f) } else if portal { "This folder is empty" } else { "Drag icons here" };
+                let msg = if let Some(f) = &w.find { search::nothing(f) } else if portal { folders::nothing(a, &portal_folder(d, &w.nav)) } else { "Drag icons here" };
                 text_at(mem, msg, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, st.dim, false);
             }
         }

@@ -1095,11 +1095,7 @@ pub(crate) fn merge_into(hwnd: HWND, target: HWND) {
         }
         was_lit = Some(a.wins[ti].active);
         a.wins[ti].active = a.wins[si].active;
-        let w = a.wins.remove(si);
-        for it in w.items {
-            it.free();
-        }
-        gone = Some(w.hwnd);
+        gone = Some(a.wins.remove(si).hwnd);
         if let Some(ti) = win_index(a, target) {
             a.wins[ti].scroll = 0;
             rebuild_win_items(a, ti);

@@ -2,7 +2,7 @@
 //! name, from the folder it shows at once and from the ones inside it as they are looked through. Esc ends it, and so
 //! does a click anywhere else: a bound never stays half empty because of a search that somebody forgot.
 use bounds_core::order::{arrange, Order};
-use bounds_core::seek::{self, Found};
+use bounds_core::seek;
 
 use super::*;
 
@@ -26,7 +26,7 @@ pub(crate) struct Find {
     words: Vec<String>,
     /// Everything in that folder, and what was found in the ones inside it.
     all: Vec<Item>,
-    found: Vec<Found>,
+    found: Vec<Item>,
     run: u64,
     busy: bool,
 }
@@ -35,9 +35,6 @@ impl Drop for Find {
     fn drop(&mut self) {
         if let Ok(mut r) = RUNS.lock() {
             r.remove(&self.hwnd);
-        }
-        for it in self.all.drain(..) {
-            it.free();
         }
         // (Nothing in here asks for the app, which can be in use now: the box only posts its messages.)
         unsafe {
@@ -54,7 +51,7 @@ impl Drop for Find {
 static RUNS: Mutex<std::collections::BTreeMap<isize, u64>> = Mutex::new(std::collections::BTreeMap::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Bound, number of the search, what it found so far, and whether that is all.
-static FOUND: Mutex<Vec<(isize, u64, Vec<Found>, bool)>> = Mutex::new(Vec::new());
+static FOUND: Mutex<Vec<(isize, u64, Vec<Item>, bool)>> = Mutex::new(Vec::new());
 
 /// Is something being looked for in this bound?
 pub(crate) fn on(hwnd: HWND) -> bool {
@@ -128,7 +125,7 @@ pub(crate) fn begin(hwnd: HWND) {
         let wi = win_index(a, hwnd)?;
         let w = &a.wins[wi];
         let folder = portal_folder(a.data.iter().find(|d| d.id == w.active)?, &w.nav);
-        let all = w.items.iter().map(|i| i.duplicate()).collect();
+        let all = w.items.clone();
         a.wins[wi].find = Some(Find { hwnd: hwnd.0 as isize, edit, folder, words: vec![], all, found: vec![], run: 0, busy: false });
         Some(())
     })
@@ -247,12 +244,13 @@ fn typed(hwnd: HWND) {
     }
     let words = seek::words(&edit_text(edit));
     app(|a| {
+        let px = a.icon_px * a.max_dpi / 96;
         let wi = win_index(a, hwnd)?;
         let f = a.wins[wi].find.as_mut().filter(|f| f.words != words)?;
         // What no longer fits goes; the rest stays until there is word from the new search.
         f.words = words;
-        f.found.retain(|x| seek::fits(&name_of(&x.path), &f.words) && !f.words.is_empty());
-        look(f);
+        f.found.retain(|x| seek::fits(file_name(&x.parse), &f.words) && !f.words.is_empty());
+        look(f, px);
         a.wins[wi].scroll = 0;
         a.wins[wi].sel.clear();
         fill(a, wi);
@@ -261,12 +259,12 @@ fn typed(hwnd: HWND) {
     invalidate(hwnd);
 }
 
-fn name_of(path: &std::path::Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+fn file_name(path: &str) -> &str {
+    path.rsplit('\\').next().unwrap_or("")
 }
 
 /// Have the folders inside looked through, on a thread of its own.
-fn look(f: &mut Find) {
+fn look(f: &mut Find, px: i32) {
     let Ok(mut runs) = RUNS.lock() else { return };
     if f.words.is_empty() {
         runs.remove(&f.hwnd);
@@ -278,9 +276,24 @@ fn look(f: &mut Find) {
     (f.busy, f.run) = (true, run);
     std::thread::spawn(move || {
         let wanted = || RUNS.lock().is_ok_and(|r| r.get(&hwnd) == Some(&run));
-        let tell = |found: Vec<Found>, all: bool| {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        // What was found, with its icons: making them takes a moment too, so that is done here and once for each.
+        let mut made: std::collections::HashMap<PathBuf, Item> = Default::default();
+        let mut tell = |found: &[seek::Found], all: bool| {
+            let mut items = vec![];
+            for x in found {
+                if !made.contains_key(&x.path) && wanted() {
+                    let path = x.path.to_string_lossy();
+                    if let Some(p) = parse_path(&path) {
+                        made.insert(x.path.clone(), folders::make_item(p, path.into_owned(), px, (x.changed, x.size)));
+                    }
+                }
+                items.extend(made.get(&x.path).cloned());
+            }
             if let Ok(mut l) = FOUND.lock() {
-                l.push((hwnd, run, found, all));
+                l.push((hwnd, run, items, all));
             }
             post_ctl(WM_FOUND, 0, LPARAM(0));
         };
@@ -289,13 +302,15 @@ fn look(f: &mut Find) {
         let found = seek::look(&folder, &words, |so_far| {
             if so_far.len() > said && now_ms().saturating_sub(told) > TELL_MS {
                 (told, said) = (now_ms(), so_far.len());
-                tell(so_far.to_vec(), false);
+                tell(so_far, false);
             }
             wanted()
         });
         if wanted() {
-            tell(found, true);
+            tell(&found, true);
         }
+        drop(made);
+        unsafe { CoUninitialize() };
     });
 }
 
@@ -321,18 +336,17 @@ pub(crate) fn arrived() {
 
 /// The folder was read again. None: the bound shows these now, or what fits of them. Otherwise nothing is looked for.
 pub(crate) fn reloaded(a: &mut App, wi: usize, items: Vec<Item>) -> Option<Vec<Item>> {
+    let px = a.icon_px * a.max_dpi / 96;
     let w = &a.wins[wi];
     let here = a.data.iter().find(|d| d.id == w.active && !d.portal.is_empty()).map(|d| portal_folder(d, &w.nav));
     let w = &mut a.wins[wi];
     match &mut w.find {
         None => return Some(items),
         Some(f) if here.as_ref() == Some(&f.folder) => {
-            for it in std::mem::replace(&mut f.all, items) {
-                it.free();
-            }
+            f.all = items;
             // (A search that is still going on is not begun again: files that change all the time would never let it end.)
             if !f.busy {
-                look(f);
+                look(f, px);
             }
         }
         Some(_) => {
@@ -346,23 +360,13 @@ pub(crate) fn reloaded(a: &mut App, wi: usize, items: Vec<Item>) -> Option<Vec<I
 
 /// Show what fits.
 fn fill(a: &mut App, wi: usize) {
-    let px = a.icon_px * a.max_dpi / 96;
     let order = a.data.iter().find(|d| d.id == a.wins[wi].active).map(|d| d.order).unwrap_or(Order::Name);
     let w = &mut a.wins[wi];
     let Some(f) = &w.find else { return };
     // (By the file's own name too: Explorer can hide its ending.)
-    let fits = |i: &&Item| seek::fits(&i.name, &f.words) || seek::fits(i.parse.rsplit('\\').next().unwrap_or(""), &f.words);
-    let mut items: Vec<Item> = f.all.iter().filter(fits).map(|i| i.duplicate()).collect();
-    let mut more: Vec<Item> = vec![];
-    for x in &f.found {
-        let path = x.path.to_string_lossy();
-        // Those that are shown already stay as they are: making one again takes a moment.
-        if let Some(there) = w.items.iter().find(|i| i.parse.eq_ignore_ascii_case(&path)) {
-            more.push(there.duplicate());
-        } else if let Some(p) = parse_path(&path) {
-            more.push(make_item(p, px, (x.changed, x.size)));
-        }
-    }
+    let fits = |i: &&Item| seek::fits(&i.name, &f.words) || seek::fits(file_name(&i.parse), &f.words);
+    let mut items: Vec<Item> = f.all.iter().filter(fits).cloned().collect();
+    let mut more = f.found.clone();
     arrange(&mut more, order, Item::entry);
     items.extend(more);
     put(w, items);
@@ -371,9 +375,7 @@ fn fill(a: &mut App, wi: usize) {
 /// Give a bound these icons; those that were chosen stay so.
 pub(crate) fn put(w: &mut Win, items: Vec<Item>) {
     let kept: Vec<String> = w.sel.iter().filter_map(|&i| w.items.get(i).map(|it| it.parse.to_lowercase())).collect();
-    for it in std::mem::replace(&mut w.items, items) {
-        it.free();
-    }
+    w.items = items;
     w.sel = (0..w.items.len()).filter(|&i| kept.contains(&w.items[i].parse.to_lowercase())).collect();
     w.anchor = w.anchor.filter(|&i| i < w.items.len());
 }

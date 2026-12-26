@@ -290,6 +290,7 @@ fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
         let _ = std::fs::remove_file(pos_file());
         return;
     }
+    // (Written in order, and only when it says something new: this is called often.)
     let mut s = String::new();
     if f.auto {
         s.push_str("#autoarrange\n");
@@ -297,10 +298,12 @@ fn write_saved(m: &HashMap<String, (i32, i32)>, f: Flags) {
     if f.snap {
         s.push_str("#snap\n");
     }
-    for (n, (x, y)) in m {
+    for (n, (x, y)) in m.iter().collect::<std::collections::BTreeMap<_, _>>() {
         s.push_str(&format!("{n}\t{x}\t{y}\n"));
     }
-    let _ = std::fs::write(pos_file(), s);
+    if std::fs::read_to_string(pos_file()).ok().as_ref() != Some(&s) {
+        let _ = std::fs::write(pos_file(), s);
+    }
 }
 
 /// Make the desktop match the bounds, icon by icon: `Some(spot)` puts an icon at that spot (Explorer

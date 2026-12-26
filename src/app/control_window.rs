@@ -25,39 +25,6 @@ pub(crate) fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
     nid
 }
 
-pub(crate) fn register_notify() {
-    let ctl = CTL.with(|c| c.get());
-    if ctl.is_invalid() {
-        return;
-    }
-    unsafe {
-        for id in NOTIFY.with(|n| n.borrow_mut().drain(..).collect::<Vec<_>>()) {
-            let _ = SHChangeNotifyDeregister(id);
-        }
-        let mut pidls: Vec<*mut ITEMIDLIST> = vec![];
-        if let Ok(d) = SHGetKnownFolderIDList(&FOLDERID_Desktop, 0, None) {
-            pidls.push(d);
-        }
-        if let Ok(d) = SHGetKnownFolderIDList(&FOLDERID_PublicDesktop, 0, None) {
-            pidls.push(d);
-        }
-        let portals = app(|a| a.data.iter().filter(|d| !d.portal.is_empty()).map(|d| d.portal.clone()).collect::<Vec<_>>()).unwrap_or_default();
-        // The scripts of custom widgets, so that a change is seen at once.
-        let scripts = app(|a| a.data.iter().any(|d| d.widget_kind() == "custom")).unwrap_or(false).then(|| bounds_core::script::folder().to_string_lossy().into_owned());
-        for p in portals.into_iter().chain(scripts) {
-            if let Some(pi) = parse_path(&p) {
-                pidls.push(pi);
-            }
-        }
-        let entries: Vec<SHChangeNotifyEntry> = pidls.iter().map(|p| SHChangeNotifyEntry { pidl: *p, fRecursive: BOOL(1) }).collect();
-        let id = SHChangeNotifyRegister(ctl, SHCNRF_SOURCE(0x0003), 0x7FFF_FFFF, WM_SHELLCHG, entries.len() as i32, entries.as_ptr());
-        NOTIFY.with(|n| n.borrow_mut().push(id));
-        for p in pidls {
-            ILFree(Some(p));
-        }
-    }
-}
-
 pub(crate) unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let t0 = std::time::Instant::now();
     let r = unsafe { ctl_proc_inner(hwnd, msg, wp, lp) };
@@ -388,8 +355,12 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             }
             LRESULT(0)
         }
-        WM_SHELLCHG => {
-            unsafe { SetTimer(Some(hwnd), T_RELOAD, 250, None) };
+        m if (folders::WM_CHANGED..=folders::WM_CHANGED + folders::MOST as u32).contains(&m) => {
+            folders::told(hwnd, (m - folders::WM_CHANGED) as usize, wp, lp);
+            LRESULT(0)
+        }
+        folders::WM_READ => {
+            folders::arrived();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_ANIM => {
@@ -405,9 +376,12 @@ pub(crate) unsafe extern "system" fn ctl_proc_inner(hwnd: HWND, msg: u32, wp: WP
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_RELOAD => {
-            unsafe { let _ = KillTimer(Some(hwnd), T_RELOAD); }
+            folders::tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == folders::T_SCRIPTS => {
+            unsafe { let _ = KillTimer(Some(hwnd), folders::T_SCRIPTS); }
             custom::look_again();
-            reload_all();
             LRESULT(0)
         }
         m if m == WM_APP + 4 => {
