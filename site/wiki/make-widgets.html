@@ -72,6 +72,7 @@ end</code></pre>
 <tr><td><code>-- needs: write C:\Lists\todo.txt</code></td><td>Write this file, or files in this folder. Only text: <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code> and <code>.log</code>.</td></tr>
 <tr><td><code>-- needs: open https://example.com</code></td><td>Open this website, file or program when the widget is clicked.</td></tr>
 <tr><td><code>-- needs: run nvidia-smi -L</code></td><td>Run exactly this command, without a window, and read what it prints.</td></tr>
+<tr><td><code>-- needs: playing</code></td><td>See which song or video is playing, and pause or skip it when the widget is clicked. Needs Bounds 0.5.1 or newer.</td></tr>
 </table>
 <p>Bounds shows this list to whoever adds the widget and asks whether to allow it. Until they answer, the script does not run at all. If they say no, it runs without these things, so it can still show something useful. If the script later asks for something new, Bounds asks again.</p>
 <img src="img/widget-permission.png" alt="A weather widget that waits, and the question whether it may get data from api.open-meteo.com and open open-meteo.com. A to-do list below it waits to be asked about its file." loading="lazy" width="860" height="550">

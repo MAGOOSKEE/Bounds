@@ -206,7 +206,9 @@ export component SettingsWindow inherits Window {
     in property <bool> update-found;
     // The Microsoft Store build: the Store updates it, and it has no desktop right-click entry.
     in property <bool> store-build;
-    in property <string> data-dir;
+    // Bounds' data folder: what it is in, and its own name with the backslash before it.
+    in property <string> data-in;
+    in property <string> data-name;
     in property <image> owner-avatar;
     in property <bool> has-owner-avatar;
     in property <[Person]> contributors;
@@ -760,6 +762,7 @@ export component SettingsWindow inherits Window {
                         Tips {
                             tips: [[
                                 { lead: "Now Playing", rest: "The song or video that is playing, with its cover. Draw an area on the desktop and choose it under Create Widget Here." },
+                                { lead: "Now Playing on Vinyl", rest: "The song as a record, on the Store page. A click on the record stops it and lets it go on." },
                                 { lead: "Photos", rest: "A slideshow of your own pictures, on the Store page. Right-click it to add them; a click shows the next one." },
                             ][max(0, root.demo-current)]];
                         }
@@ -1763,7 +1766,8 @@ export component SettingsWindow inherits Window {
                     Group {
                         Row {
                             label: "Your data";
-                            hint: root.data-dir;
+                            place: root.data-in;
+                            place-end: root.data-name;
                             Button { text: "Open the folder"; icon: @image-url("../assets/icons/folder.svg"); clicked => { root.open-folder(); } }
                         }
                         Divider { }

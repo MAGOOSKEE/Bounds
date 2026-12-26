@@ -975,6 +975,31 @@ def scene_playing(exe):
     return d
 
 
+def scene_vinyl(exe):
+    """The widget Now Playing on Vinyl of the store, in two sizes: the next song, and the record stops and goes on. (Have a
+    few songs playing before this scene, with covers, the first one near its end.)"""
+    d = Demo(exe, "vinyl", "[bound 1]\ntitle=Now Playing on Vinyl\nx=80\ny=110\nw=530\nh=280\ntheme=dark\nwidget=custom 1 vinyl\n"
+             "[bound 2]\ntitle=Now Playing on Vinyl\nx=670\ny=90\nw=226\nh=340\ntheme=midnight\nbar=3\nwidget=custom 2 vinyl\n")
+    widgets = os.path.join(d.data, "Bounds", "widgets")
+    os.makedirs(widgets)
+    shutil.copy(os.path.join(ROOT, "site", "wiki", "files", "widgets", "vinyl.lua"), widgets)
+    with open(os.path.join(d.data, "Bounds", "widget-permissions.txt"), "w") as f:
+        f.write("allow\tvinyl\tplaying\n")
+    d.start()
+    l, t, r, b = window_rect(d.panel_at(*d.p(300, 250)))
+    record, on = ((l + int((r - l) * x), t + int((b - t) * y)) for x, y in ((0.235, 0.55), (0.756, 0.72)))
+    d.hold(1.8)
+    d.glide(*on, 0.8)
+    for wait in (2.2, 2.0):
+        d.click(*on, hold_after=wait)
+    d.glide(*record, 0.7)
+    d.click(*record, hold_after=1.4)
+    d.click(*record, hold_after=1.2)
+    d.glide(*d.p(630, 480), 0.7)
+    d.hold(1.4)
+    return d
+
+
 def scene_photos(exe):
     """The widget Photos of the store: a click shows the next picture, and it fills any size."""
     d = Demo(exe, "photos", "[bound 1]\ntitle=Photos\nx=90\ny=80\nw=430\nh=320\ntheme=dark\nwidget=custom 1 photos\n"
@@ -1649,7 +1674,7 @@ def scene_restore(exe):
 
 
 SCENES = {"welcome": scene_welcome, "create": scene_create, "fill": scene_fill, "gather": scene_gather, "sort": scene_sort,
-          "widgets": scene_widgets, "playing": scene_playing, "photos": scene_photos, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
+          "widgets": scene_widgets, "playing": scene_playing, "vinyl": scene_vinyl, "photos": scene_photos, "order": scene_order, "names": scene_names, "search": scene_search, "several": scene_several, "opening": scene_opening,
           "rollup": scene_rollup, "dock": scene_dock, "dropdown": scene_dropdown, "tabs": scene_tabs, "tabstyles": scene_tabstyles,
           "titlebar": scene_titlebar, "portal": scene_portal, "snap": scene_snap, "resize": scene_resize, "layouts": scene_layouts,
           "hide": scene_hide, "themes": scene_themes, "decor": scene_decor, "fit": scene_fit, "colours": scene_colours,

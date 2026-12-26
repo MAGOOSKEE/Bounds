@@ -88,10 +88,23 @@
 <tr><td><code>read(path)</code></td><td>The text of a file. A path without a drive is in the widgets folder. Files on other computers can be read from a drive with a letter, not from a path that starts with <code>\\</code>.</td></tr>
 <tr><td><code>write(path, words)</code></td><td>Replaces the text of a file.</td></tr>
 <tr><td><code>open(what)</code></td><td>Opens a website, file, folder or program. Only in <code>click</code>. Paths work as for <code>read</code>. To start a program with something after its name, use <code>run</code>.</td></tr>
+<tr><td><code>playing()</code></td><td>What a program or website is playing, as a table (<a href="#what-is-playing">see below</a>). <code>nil</code> and <code>"nothing"</code> if nothing is.</td></tr>
+<tr><td><code>player(what)</code></td><td><code>player("pause")</code> pauses it or goes on, <code>player("next")</code> and <code>player("back")</code> change the song. Only in <code>click</code>.</td></tr>
 <tr><td><code>allowed()</code></td><td>Whether the user said yes.</td></tr>
 </table>
 <p>In <code>click</code>, <code>fetch</code>, <code>run</code> and <code>read</code> ask again right away.</p>
 <p>The widget looks for a new answer only when it is drawn. With <code>-- every: 1 hour</code> at the top, <code>fetch</code> cannot be more recent than an hour.</p>
+
+<h3>What is playing</h3>
+<p><code>playing()</code> and <code>player()</code> need the line <code>-- needs: playing</code>, and Bounds 0.5.1 or newer. The table has:</p>
+<table class="keys">
+<tr><td><code>title</code>, <code>artist</code>, <code>album</code></td><td>Texts, empty if the program does not say.</td></tr>
+<tr><td><code>on</code></td><td><code>true</code> while it plays, <code>false</code> while it is paused.</td></tr>
+<tr><td><code>can_back</code>, <code>can_pause</code>, <code>can_next</code></td><td>Which of the buttons work right now.</td></tr>
+<tr><td><code>cover</code></td><td>The name of the cover, for <code>picture</code>: <code>picture(song.cover, 0, 0, 80, 80, { round = 6 })</code>. It is always square. <code>nil</code> if there is none.</td></tr>
+<tr><td><code>position</code>, <code>length</code></td><td>How far it is and how long it takes, in seconds. Both are <code>nil</code> if the program does not say, and for live streams.</td></tr>
+</table>
+<p>The widget is drawn again when another song begins or it is paused. To follow <code>position</code> as well, put <code>-- every: 1 second</code> at the top.</p>
 
 <h2>Reading the answer</h2>
 <table class="keys">

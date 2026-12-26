@@ -60,10 +60,24 @@ impl World for Pc {
         if self.answers.is_empty() { vec![] } else { vec!["beach.jpg".into(), "cat.png".into()] }
     }
     fn picture(&mut self, name: &str) -> Result<(f32, f32), String> {
+        if name.starts_with(COVER) {
+            return if name == "*cover 7" { Ok((512.0, 512.0)) } else { Err("gone".into()) };
+        }
         if is_name(name) && name != "none.png" { Ok((400.0, 300.0)) } else { Err(format!("This widget has no picture called \"{name}\"")) }
     }
     fn included(&mut self, name: &str) -> Result<String, String> {
         if name == "none.txt" { Err("none".into()) } else { Ok("One\nTwo\nThree".into()) }
+    }
+    /// A song that says everything, a stream that says next to nothing, or nothing.
+    fn playing(&mut self) -> Option<Vec<Value>> {
+        let words = |s: &str| Value::Str(s.into());
+        match self.answers.iter().find(|a| a.0 == "playing")?.1 {
+            "song" => Some(vec![words("A song with a name that is far too long for any widget there is"), words("Somebody and the Others"), words("Album"), Value::Bool(true), Value::Bool(false), Value::Bool(true), Value::Bool(true), words("*cover 7"), Value::Num(83.4), Value::Num(3725.0)]),
+            _ => Some(vec![words("Radio"), words(""), words(""), Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::Nil, Value::Nil, Value::Nil]),
+        }
+    }
+    fn player(&mut self, button: usize) {
+        self.did.push(format!("player {button}"));
     }
 }
 
@@ -339,7 +353,7 @@ fn the_widgets_of_the_wiki_run() {
     all.extend(packages.map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path().join("widget.lua")).unwrap())));
     all.push(("first.lua".into(), include_str!("first.lua").into()));
     let weather = r#"{"current":{"temperature_2m":7.6,"weather_code":61},"daily":{"weather_code":[61,3,0,95],"temperature_2m_max":[9.1,8.0,6.5,-1.2],"temperature_2m_min":[4.0,3.1,0.4,-6.0]}}"#;
-    let answers: [&[(&str, &str)]; 3] = [&[], &[("open-meteo", weather), ("todo.txt", "x Bread\r\nCall Mum\r\nWater the plants\r\n"), ("nvidia-smi", "46, 12, [N/A]"), ("rss", NEWS)], &[("open-meteo", "<html>"), ("todo.txt", ""), ("nvidia-smi", "failed"), ("rss", "<rss></rss>")]];
+    let answers: [&[(&str, &str)]; 3] = [&[], &[("open-meteo", weather), ("todo.txt", "x Bread\r\nCall Mum\r\nWater the plants\r\n"), ("nvidia-smi", "46, 12, [N/A]"), ("rss", NEWS), ("playing", "song")], &[("open-meteo", "<html>"), ("todo.txt", ""), ("nvidia-smi", "failed"), ("rss", "<rss></rss>"), ("playing", "stream")]];
     for (name, text) in &all {
         let head = Header::parse(text).0;
         for (w, h) in [(head.size.0 as f32 - 24.0, head.size.1 as f32 - 40.0), (150.0, 70.0), (700.0, 500.0), (40.0, 20.0)] {
@@ -411,6 +425,33 @@ fn pictures_are_placed() {
     assert_eq!(prints("print(picture_size('cat.png')) print(picture_size('none.png'))").split('|').map(|s| s.starts_with("400") || s.starts_with("nil")).collect::<Vec<_>>(), [true, true]);
     assert_eq!(prints("print(#pictures(), included('a.txt'), included('none.txt'))"), "0  One\nTwo\nThree  nil  none");
     assert_eq!(run_as("function draw() end\nprint(table.concat(pictures(), '+'))", true, &[("a", "b")], (240.0, 130.0)).said, ["beach.jpg+cat.png"]);
+}
+
+/// What is playing, its cover and its buttons: only for a script that asks for it, and only with a yes.
+#[test]
+fn what_is_playing() {
+    let song: &[(&str, &str)] = &[("playing", "song")];
+    let with = |line: &str, allowed: bool, got: &[(&'static str, &'static str)]| run_as(&format!("-- needs: playing\nfunction draw() {line} end\nfunction click() print(player('next')) end"), allowed, got, (240.0, 130.0));
+    let r = with("local p = playing() print(p.title:sub(1, 6), p.artist, p.on, p.can_back, p.can_next, p.position, p.length) picture(p.cover, 0, 0, 50, 50)", true, song);
+    assert_eq!((r.result, r.said[0].as_str(), r.said[1].as_str(), r.pc.did), (Ok(()), "A song  Somebody and the Others  true  false  true  83.4  3725", "true  nil", vec!["player 2".to_string()]));
+    assert!(matches!(&r.shapes[..], [Shape::Picture { name, w, .. }] if name == "*cover 7" && *w == 50.0));
+    // Nothing is playing, or the user said no. (Knowing what a cover is called does not help.)
+    assert_eq!(with("print(playing())", true, &[]).said[0], "nil  nothing");
+    let r = with("print(playing()) print(picture_size('*cover 7')) picture('*cover 7', 0, 0, 50, 50)", false, song);
+    assert_eq!((r.result, r.shapes.len(), &r.said[..3], r.pc.did.len()), (Ok(()), 0, &["nil  not allowed".to_string(), "nil  not allowed".into(), "nil  not allowed".into()][..], 0));
+    // The cover of the last song is no fault.
+    let r = with("picture('*cover 6', 0, 0, 50, 50)", true, song);
+    assert_eq!((r.result, r.shapes.len()), (Ok(()), 0));
+    for line in ["playing()", "picture('*cover 7', 0, 0, 9, 9)", "player('next')"] {
+        assert!(fails(&format!("function draw() {line} end")).ends_with("-- needs: playing"), "{line}");
+    }
+    assert!(with("player('next')", true, song).result.unwrap_err().text.contains("click"));
+    assert!(with("player('stop')", true, song).result.unwrap_err().text.contains("\"pause\""));
+    assert!(Need::parse("playing music").is_err());
+    let asked = [Need::parse("playing").unwrap()];
+    let mut a = Answers::default();
+    a.set("vinyl", &asked, true);
+    assert_eq!(Answers::parse(&a.text()).of("vinyl", &asked), Some(true));
 }
 
 /// The lines of the paper: the first one that text fits above, and none without ruled paper.

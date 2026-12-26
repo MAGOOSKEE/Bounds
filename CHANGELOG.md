@@ -8,9 +8,12 @@ show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 ### New
 - Now Playing, a widget with the song or video that is playing and its cover. Its buttons go back, pause and go on.
   <br><img src="assets/demos/playing.gif" width="520" alt="Two Now Playing widgets of different shapes: a click goes to the next song, another pauses it, and both show the new cover.">
+- Now Playing on Vinyl, in the store, shows the song as a record. The arm moves inwards until the song ends, and a click on the record stops it.
+  <br><img src="assets/demos/vinyl.gif" width="520" alt="Two record players of different shapes with the cover of the song in the middle: the next song goes on, the arm goes back to the edge, and a click stops the record.">
 - Widgets can have pictures of their own. Right-click one that uses them and choose Add pictures.
 - Photos, a slideshow of your own pictures in any size, is the first of these in the store.
   <br><img src="assets/demos/photos.gif" width="520" alt="The Photos widget: a click shows the next picture, and the picture fills the widget as it is made wider and taller.">
+- Widgets you write can show what is playing too, once you allow it.
 - A widget you made can be shared as one file, pictures and all. Right-click it and choose Save as a file to share. To add one you were given, choose Create Widget in the tray menu, then Add From a File.
 - What you create from the tray menu now appears in a free spot near the middle of the screen.
 - A folder link says so when its folder can’t be reached, and shows it again when it is back.
@@ -18,6 +21,7 @@ show what is new: [how the notes are made](CONTRIBUTING.md#release-notes).
 - The desktop could stutter and Bounds keep the processor busy for as long as an Explorer window showed its data folder, for example after Open widgets folder.
 - Folders and icons are read in the background, so a slow or distant folder no longer holds up the desktop.
 - A file in a bound keeps its place when it is renamed in Explorer or by another program. It used to drop out of the bound.
+- The About page no longer slides sideways when your data folder has a long name, as it has in the Microsoft Store version.
 
 ## 0.5.0
 ### On your desktop

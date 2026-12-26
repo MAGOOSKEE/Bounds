@@ -9,7 +9,7 @@ Copy-Item (Join-Path $root 'site\*') $out -Recurse -Force
 Copy-Item (Join-Path $root 'site\.nojekyll') $out -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root 'assets\icons\Logo.svg') (Join-Path $out 'assets\logo.svg')
 Copy-Item (Join-Path $root 'assets\fonts\Lexend-VariableFont_wght.ttf') (Join-Path $out 'assets\Lexend.ttf')
-foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'photos') {
+foreach ($g in 'welcome','create','gather','fill','resize','snap','rollup','dock','dropdown','tabs','tab-styles','titlebar','portal','order', 'search', 'names', 'several', 'opening','sort','layouts','hide','fit','colours','widgets', 'playing', 'vinyl', 'photos') {
     Copy-Item (Join-Path $root "assets\demos\$g.gif") (Join-Path $out 'assets\demos')
 }
 foreach ($p in 'themes-day.webp','restore-dialog.png') {
@@ -40,20 +40,22 @@ Remove-Item (Join-Path $out 'packages') -Recurse -Force
 # The store. Its list (store.txt, which the program shows: see src\store.rs) and its page are made from the widgets and
 # themes themselves, so a new one needs only its own file and a picture (590 x 440) in site\store.
 $utf8 = New-Object System.Text.UTF8Encoding $false
-$inFull = @{ internet = 'use the internet ({0})'; open = 'open {0}'; read = 'read {0}'; write = 'change {0}'; run = 'run {0}' }
+$inFull = @{ internet = 'use the internet ({0})'; open = 'open {0}'; read = 'read {0}'; write = 'change {0}'; run = 'run {0}'; playing = 'see and control what is playing' }
 $items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'), (Join-Path $out 'wiki\files\widgets\*.bwidget'), (Join-Path $out 'themes\*.btheme')) {
     $package = $f.Extension -eq '.bwidget'
     $text = if ($package) { $packed[$f.BaseName] } else { [IO.File]::ReadAllText($f.FullName) }
     $widget = $package -or $f.Extension -eq '.lua'
     $line = { param($key) if ($text -match "(?m)^$key\s*(.+?)\s*$") { $Matches[1] } }
     $kind = if ($widget) { 'widgets' } else { 'themes' }
-    $asks = foreach ($m in [regex]::Matches($text, '(?m)^-- needs:\s*(\w+)\s+(\S+)')) {
+    $asks = foreach ($m in [regex]::Matches($text, '(?m)^-- needs:[ \t]*(\w+)[ \t]*(\S*)')) {
         $what = $inFull[$m.Groups[1].Value]
         if (-not $what) { throw "$($f.Name) needs something this script has no words for: $($m.Value)" }
         $what -f ($m.Groups[2].Value -replace '^https://')
     }
+    # (What Bounds 0.5.0 cannot use goes into the list under a word it does not know, so that it leaves the line out.)
+    $new = $package -or ($widget -and $text -match '(?m)^-- needs:[ \t]*playing')
     $item = [pscustomobject]@{
-        Kind = $kind; Package = $package; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
+        Kind = $kind; New = $new; Id = $f.BaseName; File = $(if ($widget) { "wiki/files/widgets/$($f.Name)" } else { "themes/$($f.Name)" })
         Title = & $line $(if ($widget) { '-- name:' } else { 'name=' })
         By = & $line $(if ($widget) { '-- by:' } else { 'author=' })
         About = & $line $(if ($widget) { '-- about:' } else { 'description=' })
@@ -68,7 +70,7 @@ $items = foreach ($f in Get-ChildItem (Join-Path $out 'wiki\files\widgets\*.lua'
     $item
 }
 $items = @($items | Sort-Object @{ e = 'Kind'; Descending = $true }, Title)
-$list = @('# The store of Bounds. Made by scripts\build_site.ps1.') + @($items | ForEach-Object { $(if ($_.Package) { 'packages' } else { $_.Kind }), $_.Id, $_.Hash, $_.Title, $_.By, $_.About, $_.Asks -join "`t" })
+$list = @('# The store of Bounds. Made by scripts\build_site.ps1.') + @($items | ForEach-Object { $(if ($_.New) { 'packages' } else { $_.Kind }), $_.Id, $_.Hash, $_.Title, $_.By, $_.About, $_.Asks -join "`t" })
 [IO.File]::WriteAllText((Join-Path $out 'store.txt'), ($list -join "`n") + "`n", $utf8)
 $shop = [IO.File]::ReadAllText((Join-Path $out 'store.html'))
 foreach ($kind in 'widgets', 'themes') {
@@ -77,7 +79,7 @@ foreach ($kind in 'widgets', 'themes') {
         $one = if ($kind -eq 'widgets') { 'widget' } else { 'theme' }
         "<li>`n<img src=""$($i.Picture)"" alt=""The $one $t."" width=""590"" height=""440"" loading=""lazy"">`n<h3>$t</h3>`n<p class=""by"">by $by</p>`n<p>$about</p>"
         if ($asks) { "<p class=""asks"">Asks to $asks.</p>" }
-        if ($i.Package) { '<p class="asks">Needs Bounds 0.5.1 or newer.</p>' }
+        if ($i.New) { '<p class="asks">Needs Bounds 0.5.1 or newer.</p>' }
         "<p class=""get""><a class=""btn"" href=""bounds://$kind/$($i.Id)"" aria-label=""Add $t to Bounds"">Add to Bounds</a> <a href=""$($i.File)"" aria-label=""Download $t"" download>Download</a></p>`n</li>"
     }
     $shop = $shop.Replace("{{$kind}}", ($cards -join "`n"))

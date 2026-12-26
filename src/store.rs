@@ -20,7 +20,8 @@ pub struct Item {
 }
 
 /// A line is: widgets, packages or themes, name, picture, title, who made it, what it is, what it asks for. With tabs between.
-/// (A package is a widget with pictures. Bounds 0.5.0 cannot use one, does not know the word, and leaves the line out.)
+/// (`packages` are widgets that need 0.5.1, such as those with pictures. Bounds 0.5.0 does not know the word, and leaves the
+/// line out.)
 fn parse(text: &str) -> Vec<Item> {
     let item = |l: &str| {
         let mut f = l.split('\t');

@@ -823,6 +823,7 @@ const NAMES: Demo = ("By name", reel!("names"));
 const OPENING: Demo = ("When it opens", reel!("opening"));
 const WIDGETS: Demo = ("Widgets", reel!("widgets"));
 const PLAYING: Demo = ("Now Playing", reel!("playing"));
+const VINYL: Demo = ("On vinyl", reel!("vinyl"));
 const PHOTOS: Demo = ("Photos", reel!("photos"));
 const HIDE: Demo = ("Hide", reel!("hide"));
 const DECOR: Demo = ("Decorative themes", reel!("decor"));
@@ -858,7 +859,7 @@ fn demos_for(page: i32, step: i32) -> &'static [Demo] {
         10 => &[ROLLUP, OPENING, DOCK, DROPDOWN],
         11 => &[TABS, TAB_STYLES],
         16 => &[TAB_STYLES, TITLEBAR],
-        14 => &[PLAYING, PHOTOS], // new in this version; ui/settings.slint has the words
+        14 => &[PLAYING, VINYL, PHOTOS], // new in this version; ui/settings.slint has the words
         17 => &[SORT, NAMES],
         PAGE_TUTORIAL => TUTORIAL.get(step.max(0) as usize).map(|t| t.3).unwrap_or_default(),
         _ => &[],
@@ -1135,7 +1136,10 @@ fn main() {
     ui.set_desktop_menu_possible(integration::desktop_entry_possible());
     ui.set_desktop_shortcut(integration::desktop_shortcut());
     ui.set_links(integration::opens_links(&exe));
-    ui.set_data_dir(bounds_core::integration::path_for_others(&model::data_dir()).display().to_string().into());
+    let data = bounds_core::integration::path_for_others(&model::data_dir()).display().to_string();
+    let (start, name) = data.split_at(data.rfind('\\').unwrap_or(0));
+    ui.set_data_in(start.into());
+    ui.set_data_name(name.into());
     ui.set_store_build(update::store_managed());
     ui.set_update_status("Not checked yet.".into());
 

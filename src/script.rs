@@ -292,6 +292,8 @@ pub enum Kind {
     Write,
     Open,
     Run,
+    /// What a program or website plays, and its buttons.
+    Playing,
 }
 
 /// One `-- needs:` line: what for, and exactly which website, file or command.
@@ -301,7 +303,9 @@ pub struct Need {
     pub what: String,
 }
 
-const KINDS: [(&str, Kind); 5] = [("internet", Kind::Internet), ("read", Kind::Read), ("write", Kind::Write), ("open", Kind::Open), ("run", Kind::Run)];
+const KINDS: [(&str, Kind); 6] = [("internet", Kind::Internet), ("read", Kind::Read), ("write", Kind::Write), ("open", Kind::Open), ("run", Kind::Run), ("playing", Kind::Playing)];
+/// The cover of what is playing goes by this and a number, a new one for each cover. (No file can have such a name.)
+pub const COVER: &str = "*cover ";
 /// The kinds of files a widget can write: none that Windows would run.
 const WRITES: [&str; 5] = ["txt", "md", "csv", "json", "log"];
 
@@ -374,8 +378,11 @@ impl Need {
         let s = s.trim();
         let (word, what) = s.split_once(char::is_whitespace).map_or((s, ""), |(a, b)| (a, b.trim()));
         let Some((_, kind)) = KINDS.iter().find(|k| k.0.eq_ignore_ascii_case(word)) else {
-            return Err(format!("This version of Bounds knows no need called \"{word}\" (internet, read, write, open, run)"));
+            return Err(format!("This version of Bounds knows no need called \"{word}\" (internet, read, write, open, run, playing)"));
         };
+        if *kind == Kind::Playing {
+            return if what.is_empty() { Ok(Need { kind: *kind, what: String::new() }) } else { Err("Nothing goes after \"playing\"".into()) };
+        }
         if what.is_empty() || what.chars().any(hidden) {
             return Err(format!("After \"{word}\" goes what exactly it is for"));
         }
@@ -423,6 +430,7 @@ impl Need {
             // Of a website all pages below the one that is named; everything else exactly as it stands there.
             Kind::Open => what == self.what || (website(&self.what).is_some() && website(what).is_some() && what.strip_prefix(self.what.as_str()).is_some_and(|r| self.what.ends_with('/') || r.starts_with(['/', '?', '#']))),
             Kind::Run => what == self.what,
+            Kind::Playing => true,
         }
     }
 
@@ -437,11 +445,12 @@ impl Need {
             Kind::Write => format!("Write the file {w}"),
             Kind::Open => format!("Open {w} when you click it"),
             Kind::Run => format!("Run this command: {w}"),
+            Kind::Playing => "See what is playing, and pause or skip it when you click".into(),
         }
     }
 
     fn line(&self) -> String {
-        format!("{} {}", KINDS.iter().find(|k| k.1 == self.kind).map_or("", |k| k.0), self.what)
+        format!("{} {}", KINDS.iter().find(|k| k.1 == self.kind).map_or("", |k| k.0), self.what).trim_end().to_string()
     }
 }
 
@@ -734,10 +743,15 @@ pub trait World {
     fn open(&mut self, what: &str);
     /// The names of the widget's own pictures.
     fn pictures(&mut self) -> Vec<String>;
-    /// How wide and high one of them is.
+    /// How wide and high one of them is, or a cover.
     fn picture(&mut self, name: &str) -> Result<(f32, f32), String>;
     /// One of the widget's own texts.
     fn included(&mut self, name: &str) -> Result<String, String>;
+    /// What is playing, if anything is: title, artist, album, whether it is on, whether it can go back, be paused and go to
+    /// the next one, the name of its cover, how far it is and how long it takes (in seconds).
+    fn playing(&mut self) -> Option<Vec<Value>>;
+    /// Go back (0), pause or go on (1), or play the next one (2).
+    fn player(&mut self, button: usize);
 }
 
 pub struct Stage<'a> {
@@ -777,7 +791,7 @@ impl<'a> Stage<'a> {
         if !self.needs.iter().any(|n| n.covers(kind, what)) {
             // (Say what is wrong with it, if it could not be asked for at all.)
             Need::parse(&format!("{word} {ask}"))?;
-            return Err(format!("The script has to ask for this first, with this line at its top:\n-- needs: {word} {ask}"));
+            return Err(format!("The script has to ask for this first, with this line at its top:\n-- needs: {}", format!("{word} {ask}").trim_end()));
         }
         Ok(self.allowed)
     }
@@ -901,7 +915,13 @@ impl<'a> Stage<'a> {
             "picture" => {
                 let name = words(at(0), "The name of the picture")?;
                 let (x, y) = (number_or(at(1), "x", 0.0)?, number_or(at(2), "y", 0.0)?);
-                let (pw, ph) = self.world.picture(name)?;
+                let cover = name.starts_with(COVER);
+                let (pw, ph) = match if cover && !self.may(Kind::Playing, "")? { Err(String::new()) } else { self.world.picture(name) } {
+                    Ok(size) => size,
+                    // (Something else is playing by now.)
+                    Err(_) if cover => return Ok(vec![Value::Num(0.0), Value::Num(0.0)]),
+                    Err(e) => return Err(e),
+                };
                 // Its place: as large as asked for, or in proportion if only one side is given.
                 let (w, h) = match (any(3), any(4)) {
                     (Value::Nil, Value::Nil) => (pw, ph),
@@ -926,10 +946,16 @@ impl<'a> Stage<'a> {
                 }
                 Ok(vec![Value::Num(nw as f64), Value::Num(nh as f64)])
             }
-            "picture_size" => Ok(match self.world.picture(words(at(0), "The name of the picture")?) {
-                Ok((w, h)) => vec![Value::Num(w as f64), Value::Num(h as f64)],
-                Err(e) => vec![Value::Nil, Value::Str(e)],
-            }),
+            "picture_size" => {
+                let name = words(at(0), "The name of the picture")?;
+                if name.starts_with(COVER) && !self.may(Kind::Playing, "")? {
+                    return refused();
+                }
+                Ok(match self.world.picture(name) {
+                    Ok((w, h)) => vec![Value::Num(w as f64), Value::Num(h as f64)],
+                    Err(e) => vec![Value::Nil, Value::Str(e)],
+                })
+            }
             // (No name has the end of a line in it.)
             "pictures" => Ok(vec![Value::Str(self.world.pictures().iter().take(1000).map(|n| format!("{n}\n")).collect())]),
             "included" => Ok(match self.world.included(words(at(0), "The name of the text")?) {
@@ -1035,6 +1061,28 @@ impl<'a> Stage<'a> {
                     return Err("open works only in the function click: nothing opens by itself".into());
                 }
                 self.world.open(what);
+                Ok(vec![Value::Bool(true)])
+            }
+            "playing" => {
+                if !self.may(Kind::Playing, "")? {
+                    return refused();
+                }
+                Ok(self.world.playing().unwrap_or_else(|| vec![Value::Nil, Value::Str("nothing".into())]))
+            }
+            "player" => {
+                let button = match words(at(0), "What to do")? {
+                    "back" => 0,
+                    "pause" => 1,
+                    "next" => 2,
+                    _ => return Err("player takes \"back\", \"pause\" or \"next\"".into()),
+                };
+                if !self.may(Kind::Playing, "")? {
+                    return refused();
+                }
+                if !self.clicking {
+                    return Err("player works only in the function click".into());
+                }
+                self.world.player(button);
                 Ok(vec![Value::Bool(true)])
             }
             _ => Err(format!("Bounds knows nothing called {name}")),

@@ -36,6 +36,8 @@ tried with made-up values only). Here is what needs the program itself.
 
 Done:
 - Now Playing, a widget with the song or video that is playing, its cover, and buttons to go back, pause and go on.
+- Now Playing on Vinyl for the store, a script like the others: `playing()` tells it the song, its cover and how far it is,
+  `player()` pauses and skips. A script asks for that with `-- needs: playing`. Not live yet; it goes up with the release.
 - Custom widgets with pictures and texts of their own: `picture`, `pictures`, `picture_size` and `included` for scripts,
   Add pictures and Save as a file to share in the menu, Add From a File in the tray menu. A `.bwidget` file is a zip with
   all of it (`src/pack.rs`). The store takes them from `site/packages`; Bounds 0.5.0 leaves them out of its list.
@@ -49,6 +51,7 @@ Done:
 - A file in a bound that gets another name outside of Bounds stays in its place (`src/renames.rs`): it is known by the
   number Windows gives it. Tried with one and with forty at once, files that take each other's names, folders, and programs
   that save by renaming. An icon that has no place of its own any more goes to a free one instead of the top left corner.
+- A data folder with a long name is shortened in the middle on the About page. It used to push the page out of the window.
 
 ## The version after that
 Asked for:

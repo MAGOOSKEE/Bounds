@@ -19,6 +19,11 @@ pub(crate) struct Drawn {
     h: i32,
 }
 
+/// Not one of its own, but the cover of what is playing.
+pub(crate) fn is_cover(key: &Key) -> bool {
+    key.0.starts_with(bounds_core::script::COVER)
+}
+
 struct Ask {
     widget: String,
     file: String,
@@ -65,11 +70,15 @@ fn work() {
             a
         });
         let Some(a) = next else { break };
-        if open.as_ref().is_none_or(|o| o.0 != a.file) {
-            open = Some((a.file.clone(), Source::open(&bounds_core::script::folder(), &a.file)));
-        }
-        let source = open.as_ref().and_then(|o| o.1.as_ref());
-        let made = source.and_then(|s| s.picture(&a.key.0).ok()).and_then(|d| make(&d, a.key.1, a.key.2));
+        let made = if is_cover(&a.key) {
+            playing::cover_in(&a.key.0, a.key.1, a.key.2)
+        } else {
+            if open.as_ref().is_none_or(|o| o.0 != a.file) {
+                open = Some((a.file.clone(), Source::open(&bounds_core::script::folder(), &a.file)));
+            }
+            let source = open.as_ref().and_then(|o| o.1.as_ref());
+            source.and_then(|s| s.picture(&a.key.0).ok()).and_then(|d| make(&d, a.key.1, a.key.2))
+        };
         if let Ok(mut l) = CAME.lock() {
             l.push((a.widget, a.key, made.map(Arc::new)));
         }
@@ -155,6 +164,17 @@ fn make(d: &[u8], w: i32, h: i32) -> Option<Drawn> {
         scaled(&f, &frame.cast().ok()?, d.starts_with(&[0xFF, 0xD8]), (fw, fh), if across { (h, w) } else { (w, h) })?
     };
     Some(Drawn { px: upright(px, w.max(1) as usize, h.max(1) as usize, turned), w: w.max(1), h: h.max(1) })
+}
+
+/// The same for one whose pixels are there already.
+pub(crate) fn from_pixels(px: &[u32], pw: u32, ph: u32, w: i32, h: i32) -> Option<Drawn> {
+    let f = factory()?;
+    let px = unsafe {
+        let bytes = std::slice::from_raw_parts(px.as_ptr() as *const u8, px.len() * 4);
+        let from = f.CreateBitmapFromMemory(pw, ph, &GUID_WICPixelFormat32bppPBGRA, pw * 4, bytes).ok()?;
+        scaled(&f, &from.cast().ok()?, false, (pw, ph), (w, h))?
+    };
+    Some(Drawn { px, w: w.max(1), h: h.max(1) })
 }
 
 // ---------------------------------------------------------------- drawing

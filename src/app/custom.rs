@@ -328,6 +328,9 @@ impl World for Pc<'_> {
     }
 
     fn picture(&mut self, name: &str) -> Result<(f32, f32), String> {
+        if name.starts_with(script::COVER) {
+            return playing::cover_size(name).ok_or("This is not playing any more".into());
+        }
         if let Some(r) = self.known.sizes.get(name) {
             return r.clone();
         }
@@ -343,6 +346,15 @@ impl World for Pc<'_> {
         let r = self.source().ok_or(NO_FILES.to_string()).and_then(|s| s.text(name));
         keep(&mut self.known.texts, name, r.clone(), 20);
         r
+    }
+
+    fn playing(&mut self) -> Option<Vec<Value>> {
+        self.uses.insert((Kind::Playing as u8, String::new()));
+        playing::for_script()
+    }
+
+    fn player(&mut self, button: usize) {
+        playing::press(button);
     }
 }
 
@@ -469,7 +481,7 @@ pub(crate) fn data_came() {
     for (id, key, picture) in widget_pictures::came() {
         RUNS.with(|r| {
             if let Some(run) = r.borrow_mut().values_mut().find(|r| r.id == id) {
-                if picture.is_none() {
+                if picture.is_none() && !widget_pictures::is_cover(&key) {
                     log(&format!("widget {}: the picture {} cannot be read", run.file, key.0));
                     run.said.push_back(format!("Windows cannot read the picture {}", key.0));
                 }
@@ -584,6 +596,10 @@ impl Run {
             }
         }
         r
+    }
+
+    fn shows_playing(&self) -> bool {
+        self.uses.contains(&(Kind::Playing as u8, String::new()))
     }
 
     fn stop(&mut self, f: Fault) {
@@ -890,8 +906,16 @@ pub(crate) fn beat(hwnd: HWND, widget: &str, t: &SYSTEMTIME, in_view: impl Fn() 
     RUNS.with(|m| {
         let mut m = m.borrow_mut();
         let run = m.get_mut(widget)?;
-        if run.head.every == 0 || !matches!(run.state, State::Runs) {
+        if !matches!(run.state, State::Runs) {
             return None;
+        }
+        // (One that shows what is playing hears of it by itself. This says that it is still there.)
+        let plays = run.shows_playing();
+        if plays {
+            playing::wanted();
+        }
+        if run.head.every == 0 {
+            return plays.then_some(60_000);
         }
         let every = run.head.every as i64;
         // (Those that change by the second rest while nothing of them can be seen.)
@@ -900,8 +924,14 @@ pub(crate) fn beat(hwnd: HWND, widget: &str, t: &SYSTEMTIME, in_view: impl Fn() 
             invalidate(hwnd);
         }
         let into = moment(t).seconds().rem_euclid(every) * 1000 + t.wMilliseconds as i64;
-        Some((every * 1000 - into).clamp(1, 3_600_000) as u32 + 15)
+        Some((every * 1000 - into).clamp(1, if plays { 60_000 } else { 3_600_000 }) as u32 + 15)
     })
+}
+
+/// Something else is playing: those that show it draw it.
+pub(crate) fn playing_changed() {
+    let hs: Vec<HWND> = RUNS.with(|m| m.borrow_mut().values_mut().filter(|r| r.shows_playing()).map(|r| (r.stale = true, HWND(r.hwnd as *mut c_void)).1).collect());
+    hs.into_iter().for_each(invalidate);
 }
 
 /// Scripts that were changed start anew.
@@ -1012,6 +1042,8 @@ pub(crate) fn ask_user(widget: &str) {
         "A command can do anything on this PC that you can. "
     } else if has(Kind::Read) && has(Kind::Internet) {
         "It could send what it reads to that website. "
+    } else if has(Kind::Playing) && has(Kind::Internet) {
+        "It could tell that website what you listen to. "
     } else {
         ""
     };

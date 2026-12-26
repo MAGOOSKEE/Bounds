@@ -191,6 +191,16 @@ function open(what)
   local ok, problem = host("open", what)
   return ok, problem
 end
+function playing()
+  local t = {}
+  t.title, t.artist, t.album, t.on, t.can_back, t.can_pause, t.can_next, t.cover, t.position, t.length = host("playing")
+  if t.title then return t end
+  return nil, t.artist
+end
+function player(what)
+  local ok, problem = host("player", what)
+  return ok, problem
+end
 
 function print(...)
   local t = {}
